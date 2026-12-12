@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# spec-loop の autopilot を長期トークンで回すための包み（HANDOFF.md の手順 1〜6 をまとめたもの）。
+#
+#   tools/autopilot/run.sh token          長期トークンを登録する（初回だけ。claude setup-token の出力を貼る）
+#   tools/autopilot/run.sh chat           長期トークンで対話の claude を起動する（要求・仕様の続きと autopilot の線を決める）
+#   tools/autopilot/run.sh loop           外側のループを回す（台帳が running の間）
+#   tools/autopilot/run.sh status         台帳の状態と、止まった理由・次にすることを出す
+#   tools/autopilot/run.sh resume         台帳を running に戻してからループを回す（next を済ませた後）
+#
+# 環境変数で変えられるもの:
+#   AUTOPILOT_ACCOUNT  長期トークンのアカウント名（既定 alt）
+#   AUTOPILOT_VERSION  正本の版（既定 1）
+#   AUTOPILOT_MAX_USD  ループの費用の上限（既定 50）
+#
+# どのサブコマンドも、最初に build/autopilot/settings.json を今の spec-loop の場所で作り直す
+# （プラグインを更新しても作り直しを忘れないため）。
+set -euo pipefail
+
+ACCOUNT="${AUTOPILOT_ACCOUNT:-alt}"
+VERSION="${AUTOPILOT_VERSION:-1}"
+MAX_USD="${AUTOPILOT_MAX_USD:-50}"
+
+ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+cd "$ROOT"
+
+latest() { ls -d "$HOME"/.claude/plugins/cache/claude-code-setup/"$1"/*/ 2>/dev/null | sort -V | tail -1; }
+DL_ROOT="$(latest dev-loop)"; SL_ROOT="$(latest spec-loop)"
+[ -n "$DL_ROOT" ] || { echo "dev-loop プラグインが見つからない（長期トークンの起動口が要る）" >&2; exit 2; }
+[ -n "$SL_ROOT" ] || { echo "spec-loop プラグインが見つからない" >&2; exit 2; }
+LAUNCH="$DL_ROOT/skills/dev-loop/scripts/launch-with-long-token.sh"
+SL="${SL_ROOT%/}/scripts"
+SETTINGS="$ROOT/build/autopilot/settings.json"
+
+make_settings() {
+  mkdir -p "$(dirname "$SETTINGS")"
+  sed "s|@SPEC_LOOP_ROOT@|${SL_ROOT%/}|g" "$ROOT/tools/autopilot/settings.template.json" > "$SETTINGS"
+}
+
+need_token() {
+  if ! bash "$LAUNCH" --account "$ACCOUNT" --status >/dev/null 2>&1; then
+    echo "長期トークン（--account $ACCOUNT）が登録されていない。先に: $0 token" >&2
+    exit 2
+  fi
+}
+
+ledger() { python3 "$SL/autopilot-ledger.py" "$@"; }
+
+need_ledger() {
+  set +e; ledger status "$VERSION" >/dev/null 2>&1; local code=$?; set -e
+  case $code in
+    0) ;;
+    3) echo "台帳が stopped。$0 status で next を見て済ませ、$0 resume で再開する" >&2; exit 3 ;;
+    5) echo "台帳は done（仕様レビューを抜けた）。回すものは無い" >&2; exit 0 ;;
+    *) echo "台帳が無いか読めない。先に $0 chat で /spec-loop:autopilot $VERSION を起動して線を決める" >&2; exit 4 ;;
+  esac
+}
+
+run_loop() {
+  need_token
+  need_ledger
+  echo "spec-loop: $SL_ROOT"
+  echo "アカウント: $ACCOUNT ／ 版: $VERSION ／ 費用の上限: \$$MAX_USD"
+  exec caffeinate -i python3 "$SL/autopilot-loop.py" "$VERSION" \
+    --claude "bash $LAUNCH --account $ACCOUNT" \
+    --max-total-usd "$MAX_USD" \
+    -- --settings "$SETTINGS"
+}
+
+make_settings
+
+case "${1:-}" in
+  token)
+    echo "別のタブで 'claude setup-token' を打ち、表示されたトークンを貼る"
+    bash "$LAUNCH" --account "$ACCOUNT" --store-token
+    bash "$LAUNCH" --account "$ACCOUNT" --status
+    ;;
+  chat)
+    need_token
+    echo "起動したら /status で 'Auth token: CLAUDE_CODE_OAUTH_TOKEN' を確かめる"
+    exec bash "$LAUNCH" --account "$ACCOUNT" --settings "$SETTINGS"
+    ;;
+  loop)
+    run_loop
+    ;;
+  status)
+    ledger status "$VERSION" || true
+    ;;
+  resume)
+    ledger set "$VERSION" status=running
+    run_loop
+    ;;
+  *)
+    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+    exit 2
+    ;;
+esac
