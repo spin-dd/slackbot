@@ -1,0 +1,27 @@
+{
+  "permissions": {
+    "defaultMode": "acceptEdits",
+    "allow": [
+      "Read", "Glob", "Grep", "Write", "Edit", "Agent",
+      "Bash(python3 @SPEC_LOOP_ROOT@/scripts/:*)",
+      "Bash(java -cp:*)",
+      "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)",
+      "Bash(git switch:*)", "Bash(git pull:*)", "Bash(git add:*)", "Bash(git commit:*)", "Bash(git push:*)",
+      "Bash(gh pr create:*)", "Bash(gh pr view:*)", "Bash(gh pr list:*)", "Bash(gh issue view:*)",
+      "Bash(ls:*)", "Bash(cat:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(wc:*)", "Bash(grep:*)",
+      "Bash(sed -n:*)", "Bash(diff:*)", "Bash(test:*)", "Bash(mkdir -p:*)", "Bash(cp:*)", "Bash(mktemp:*)"
+    ],
+    "deny": [
+      "Bash(git tag:*)",
+      "Bash(git push --tags:*)",
+      "Bash(git push --follow-tags:*)",
+      "Bash(gh issue create:*)",
+      "Bash(gh pr merge:*)",
+      "Bash(python3 @SPEC_LOOP_ROOT@/scripts/scaffold.py:*)",
+      "Bash(rm -rf:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)"
+    ]
+  }
+}
