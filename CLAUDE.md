@@ -12,11 +12,17 @@ TLC の呼び方: java -cp "$HOME/.local/share/formal-tools/tla2tools.jar" tlc2.
 
 ## 連携の照合先
 
-各サービスの公式の資料のリポジトリを `~/Projects/refs/` に浅く clone して置く（github/docs と cloudflare-docs は関係するフォルダだけの sparse checkout）。spec-review は fetch しないので、古ければ `git -C <パス> pull` で取り直す。
+各サービスの公式の資料を `~/Projects/refs/` に置く。spec-review は取り直さないので、古ければ取り直す。
 
+- リポジトリのあるものは浅く clone する（github/docs・cloudflare-docs・cli/cli は関係するフォルダだけの sparse checkout）。取り直しは `git -C <パス> pull`。
+- リポジトリの無い資料（docs.slack.dev・code.claude.com/docs）は、サイトの markdown 版を `fetch.sh` で取って git commit する。取り直しは `<パス>/fetch.sh` の後に commit する。
+
+連携の照合先: Slack ~/Projects/refs/slack-docs
 連携の照合先: Slack ~/Projects/refs/bolt-js/docs
-連携の照合先: GitHub ~/Projects/refs/github-docs/content
-連携の照合先: Claude Code ~/Projects/refs/claude-code-action/docs
+連携の照合先: GitHub ~/Projects/refs/github-docs
+連携の照合先: GitHub ~/Projects/refs/gh-cli
+連携の照合先: Claude Code ~/Projects/refs/claude-code-docs
+連携の照合先: Claude Code ~/Projects/refs/claude-code-action
 連携の照合先: Cloudflare ~/Projects/refs/cloudflare-docs/src/content/docs
 
 ## レビュー会のスライドの形式
