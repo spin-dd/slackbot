@@ -1,0 +1,53 @@
+{
+ "states": [
+  {
+   "when": {
+    "nextStamp": "1"
+   },
+   "label": "順番に入った依頼が 0 件"
+  },
+  {
+   "when": {
+    "nextStamp": "2"
+   },
+   "label": "順番に入った依頼が 1 件"
+  },
+  {
+   "when": {
+    "nextStamp": "3"
+   },
+   "label": "順番に入った依頼が 2 件"
+  },
+  {
+   "when": {
+    "nextStamp": "4"
+   },
+   "label": "順番に入った依頼が 3 件"
+  }
+ ],
+ "actions": {
+  "Deliver": "メンションを受け取る",
+  "Redeliver": "同じ発言が届き直す",
+  "Write": "課題を立てるか続きの依頼のコメントを付ける",
+  "Enter": "順番に入る",
+  "Promote": "順番待ちの先頭に作業を頼む",
+  "BeginRun": "workflow が起動する",
+  "PostC": "作業が課題にコメントを付ける",
+  "EditC": "コメントに印が後から付く",
+  "Notice": "受付が印のコメントの知らせを受ける（前の版の判断だけ）",
+  "EndOk": "workflow が成功で終わる",
+  "EndTout": "workflow が取り消し（cancelled）で終わる",
+  "EndBad": "workflow が失敗で終わる",
+  "EndTmo": "workflow が時間切れ（timed_out）で終わる",
+  "EndRun": "workflow が終わる（成功・取り消し・時間切れ・失敗のどれか）",
+  "Rerun": "利用者が workflow をやり直す",
+  "HandleR": "受付が workflow の終わりの知らせを受ける",
+  "DupR": "GitHub が同じ終わりの知らせを送り直す",
+  "Drop": "終わりの知らせが失われる",
+  "Timeout": "待つ時間を過ぎた作業中の依頼を失敗にする",
+  "Stray": "作業を頼むコメントで起動した実行でない実行の終わりの知らせが届く"
+ },
+ "skip": [
+  "Quiet"
+ ]
+}
