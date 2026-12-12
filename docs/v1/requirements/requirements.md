@@ -1,6 +1,6 @@
 # 要求
 
-出所は Issue #1（作者が書いたもの）と、ヒアリング 2026-12-12（bot の作者）と、Q&A 表の回答である。
+出所は Issue #1・Issue #2（作者が書いたもの）と、ヒアリング 2026-12-12（bot の作者）と、Q&A 表の回答である。
 講座に関する事情は、この案件の要求に入れない（ヒアリング 2026-12-12）。
 言葉は用語集（`shared/glossary.csv`）の意味で使う。
 
@@ -26,7 +26,9 @@
 **bot は依頼を課題に変えて Claude Code に渡すだけで、作業の中身を持たない**
 
 - チャンネルごとの作業のしかたは、作業のリポジトリのハーネス（`CLAUDE.md`・スキル・権限の設定）で決める（Issue #1）。
-- bot は Bolt の Socket Mode で動き、公開の URL を要らない（Issue #1）。
+- bot には PC の形とクラウドの形の 2 つがあり、利用者はどちらか、または両方を使う（Issue #2・Q-R-018）。
+- PC の形の bot は Bolt の Socket Mode で動き、公開の URL を要らない（Issue #1）。
+- クラウドの形は、PC を起動しておかなくても依頼を受ける（Issue #2）。
 
 ## チャンネルの設定
 
@@ -77,6 +79,50 @@
 - 同時に動かすのはチャンネルごとに 1 件ずつで、別のチャンネルの依頼は並べて動かす（Q-R-004）。
 - 順番待ちの依頼には、スレッドで待っていることを返す（Q-R-004）。
 
+## クラウドの形
+
+**受付を Cloudflare Workers、作業を作業のリポジトリの GitHub Actions に分け、PC を止めていても依頼を受ける**
+
+- PC の形とは別の形として並べ、1 つの bot に同居させない（Socket Mode は Workers に載らず、Workers ではコマンドを実行できないため。Issue #2・Q-R-018）。
+- PC の形とクラウドの形は別々の Slack のアプリ（別の名前の bot）とし、メンションされた bot だけが依頼を受ける（Q-R-019）。
+
+**受付は Slack と GitHub から送られてくるものを、署名を確かめて受ける**
+
+- Slack から Worker の URL にイベントを送らせ（Events API）、署名の無い・誤ったものは受け付けない（Issue #2）。
+- Slack には 3 秒以内に応答し、重い処理は応答の後に回す（Issue #2）。
+- 依頼した人とチャンネルを確かめ、設定に無ければ反応しない（Issue #2）。
+- 作業のリポジトリに課題を立てて `@claude` を付けてコメントし、スレッドに課題のリンクを返す（Issue #2）。
+- GitHub から課題のコメントの知らせ（webhook）を受け、署名の無い・誤ったものは受け付けない（Issue #2）。
+- 結果のコメントと確認事項が付くたびに、スレッドにそのコメントへのリンクと 3 行の要約を返す（Issue #2・Q-R-020）。
+- スレッドの続きの依頼は、同じ課題に `@claude` を付けてコメントし、作業と返信を繰り返す（確認事項への承認を含む。Issue #2）。
+- スレッドと課題の対応を、受付から読める場所に残す（Issue #2）。
+
+**作業は作業のリポジトリの GitHub Actions で claude-code-action が行う**
+
+- 作業のリポジトリに置く workflow の雛形を用意し、`@claude` を付けたコメントで起動する（Issue #2）。
+- 作業のしかたと許す操作は PC の形と同じハーネスで決め、workflow の雛形では許す操作を広げない（Q-R-025）。
+- 作業の時間の上限は workflow に書き（雛形は 30 分）、超えて止まったら、スレッドと課題の両方に打ち切ったことを書く（Q-R-021）。
+- 同じ課題の続きの依頼は前の作業が終わるまで順番待ちにし、スレッドで待っていることを返す（Q-R-022）。
+- 別の課題の作業は並べて動かす（Q-R-022）。
+- Claude Code のログインには `claude setup-token` のトークン（`CLAUDE_CODE_OAUTH_TOKEN`）を使い、作業のリポジトリの secrets に置く（Issue #2）。
+
+**設定は PC の形と同じ形で書き、slackbot のコマンドで載せる**
+
+- チャンネルの設定と許可リストは PC の形と同じ形の `channels.yml` に書き、実行の方法と作業フォルダは書かない（Issue #2・Q-R-018）。
+- `slackbot` のコマンドで、手元の設定を Worker に載せて deploy する（Q-R-023）。
+- 載せる前の設定は、設定を確かめるコマンドで確かめられる（Q-R-023）。
+- Worker が課題を立て・コメントするには、利用者の fine-grained の個人のアクセストークン（作業のリポジトリの Issues の読み書きだけ）を使う（Q-R-024）。
+
+**秘密はリポジトリ・課題・スレッドに出さない**
+
+- Slack のトークンと署名の鍵、GitHub のトークンと webhook の鍵は `wrangler secret` に置く（Issue #2）。
+- Claude Code のトークンは作業のリポジトリの GitHub の secrets に置く（Issue #2）。
+
+**クラウドの形では扱わないもの**
+
+- PC のコネクタが要る仕事（freee・Gmail など）は、PC の形で扱う（Issue #2）。
+- Cloudflare の Sandbox（コンテナで Claude Code の CLI を動かす形）は、Workers の有料プランが要るので採らない（Issue #2）。
+
 ## 入れ方とコマンド
 
 **GitHub を指定して npm で入れられるようにする**
@@ -123,22 +169,33 @@
 
 - 導入の手順・チャンネルの設定・ハーネスの書き方の例を書く（Issue #1）。
 - 作業のリポジトリは private にするよう注意を書く（依頼と結果が課題に残るため。Issue #1）。
+- クラウドの形の導入の手順（deploy・Slack のアプリの送信先の URL・GitHub の webhook・作業のリポジトリへの workflow とトークンの登録）と、PC の形との違いを書く（Issue #2）。
+- 月額契約のトークンを GitHub に登録するときも、依頼できる人を本人 1 人にし、本人のために使う範囲にとどめる注意を書く（Issue #2）。
+- GitHub の個人のアクセストークンの作り方（作業のリポジトリの Issues の読み書きだけを許す）を書く（Q-R-024）。
 - Pro・Max のログインでは依頼できる人を本人 1 人にし、本人のために使う範囲にとどめる注意を書く（Issue #1）。
 - チームで使うなら API キーかチームの契約を使う注意を書く（Issue #1）。
 
 ## 連携
 
-**bot が直接つなぐのは Slack・GitHub・Claude Code の 3 つである**
+**PC の形の bot が直接つなぐのは Slack・GitHub・Claude Code の 3 つである**
 
 - Slack とは Bolt の Socket Mode でつなぎ、依頼を受け、スレッドに返す（Issue #1）。
 - GitHub では、課題を立て、課題にコメントし、結果のコメントを読む（Issue #1）。
 - Claude Code には、`claude --cloud` か `claude -p` で作成の命令を送る（Issue #1）。
 
-**やり取りの決まりは、各サービスの公式の資料にこちらが合わせる（Q-R-009）**
+**クラウドの形の受付が直接つなぐのは Slack・GitHub・Cloudflare Workers である**
+
+- Slack からは Events API でイベントを受け、スレッドに返す（Issue #2）。
+- GitHub では、課題を立て、`@claude` を付けてコメントし、課題のコメントの知らせ（webhook）を受ける（Issue #2）。
+- Claude Code には直接つながず、作業のリポジトリの GitHub Actions（claude-code-action）が動かす（Issue #2）。
+- 受付は Cloudflare Workers で動き、秘密を `wrangler secret` に置く（Issue #2）。
+
+**やり取りの決まりは、各サービスの公式の資料にこちらが合わせる（Q-R-009・Q-R-027）**
 
 - 契約の正: 連携先の文書 Slack の公式の資料（api.slack.com・Bolt for JavaScript の資料）（Q-R-009）
 - 契約の正: 連携先の文書 GitHub の公式の資料（docs.github.com）（Q-R-009）
 - 契約の正: 連携先の文書 Claude Code の公式の資料（code.claude.com/docs）（Q-R-009）
+- 契約の正: 連携先の文書 Cloudflare の公式の資料（developers.cloudflare.com）（Q-R-027）
 
 **freee・Gmail などには bot から直接つながない**
 
@@ -165,6 +222,16 @@
 - 危ないことの確かめの結果が `safety/` に記録され、すべて防げている（防げないものは理由と対応を書く）。
 - 別の PC で `npm install -g github:spin-dd/slackbot#<タグ>`・`slackbot init`・設定を書く・`slackbot start` の手順だけで動く。
 
+**クラウドの形は、Issue #2 の受け入れの条件を、講座の事情を除いて引く（Q-R-026）**
+
+- PC を止めた状態で、設定したチャンネルの依頼が、課題の作成・GitHub Actions の対応・課題のコメント・スレッドへの返信まで通る。
+- スレッドで返信すると、同じ課題で作業が続く（確認事項への承認を含む）。
+- 設定に無い人・チャンネルの依頼には反応しない。
+- 署名の無い・誤ったリクエストは受け付けない。
+- Slack の 3 秒以内の応答の決まりを守る（重い処理は応答の後に回す）。
+- 作業のリポジトリのハーネスのルールに沿って作業する（Issue #2 の `AGENTS.md` は `CLAUDE.md` と読み替える。Q-R-025）。
+- 秘密がリポジトリ・課題・スレッドに出ない。
+
 ## 試作で確かめること
 
 **次の点は試作で確かめ、結果で仕様を決める**
@@ -173,3 +240,7 @@
 - クラウドから作業のリポジトリの課題にコメントするのに、Claude の GitHub アプリが要るか（Issue #1）。
 - 続きの依頼を同じクラウドのセッションに続けられるか（`claude --cloud <session_id>`。Issue #1）。
 - 打ち切るときに、cloud のセッションを bot から止められるか（止められなければ打ち切りの扱いを問い直す。Q-R-005）。
+- GitHub Actions の Claude Code が、作業のリポジトリのハーネスを PC と同じように読み込むか（Issue #2）。
+- 月額契約のトークン（`CLAUDE_CODE_OAUTH_TOKEN`）で claude-code-action が動くか（Issue #2）。
+- Workers の無料プランで足りるか（保存場所・リクエストの数・応答の後に回す処理の時間。Issue #2）。
+- 作業のリポジトリが private のときの、GitHub Actions の利用時間の枠（Issue #2）。
