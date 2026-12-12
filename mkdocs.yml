@@ -1,0 +1,28 @@
+# spec-loop の雛形（init-mkdocs.py が写した）。プロジェクトに合わせて直してよい。
+site_name: 要求と仕様
+docs_dir: docs
+site_dir: site
+use_directory_urls: false
+
+theme:
+  name: material
+  language: ja
+
+# Q&A 表（docs/v<n>/shared/qa.csv）を docs/qa.md に展開する。正本は CSV のまま。
+# フックはサーバーの起動時にしか読まれないので、直したら `mkdocs serve` を起動し直す。
+hooks:
+  - hooks/spec_loop_pages.py
+
+# 版の外の入力を `docs/` の下に置いても、サイトに写さない（MkDocs は `docs/` の下の .md 以外のファイルをそのまま公開する）。
+# デザインの正本の参照（docs/design/sources.csv）と UI モックの描き方の JS（docs/screen-spec/renderers/）は、道具が読む入力で、読み物ではない。
+# パターンは gitignore の書き方で、先頭の `/` は docs/ の直下を指す。
+exclude_docs: |
+  /design/sources.csv
+  /screen-spec/renderers/
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
