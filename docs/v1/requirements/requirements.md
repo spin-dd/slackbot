@@ -131,6 +131,7 @@
 - `npx github:spin-dd/slackbot` でも動く（Issue #1）。
 - コマンド名は `slackbot` で、ビルドが要るなら `prepare` で行う（Issue #1）。
 - 前提は Node.js と git である（Issue #1）。
+- PC の形では、GitHub に `gh` コマンドのログインで入るので、`gh` も前提に足す（Q-S-011）。
 
 **slackbot のコマンドで設定・起動・常駐を行う**
 
