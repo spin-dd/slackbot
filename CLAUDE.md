@@ -10,6 +10,15 @@ Slack の依頼を、チャンネルごとの GitHub リポジトリの課題に
 
 TLC の呼び方: java -cp "$HOME/.local/share/formal-tools/tla2tools.jar" tlc2.TLC
 
+## 連携の照合先
+
+各サービスの公式の資料のリポジトリを `~/Projects/refs/` に浅く clone して置く（github/docs と cloudflare-docs は関係するフォルダだけの sparse checkout）。spec-review は fetch しないので、古ければ `git -C <パス> pull` で取り直す。
+
+連携の照合先: Slack ~/Projects/refs/bolt-js/docs
+連携の照合先: GitHub ~/Projects/refs/github-docs/content
+連携の照合先: Claude Code ~/Projects/refs/claude-code-action/docs
+連携の照合先: Cloudflare ~/Projects/refs/cloudflare-docs/src/content/docs
+
 ## レビュー会のスライドの形式
 
 req-loop の手順 4 で PPTX を作るときは、同梱の `qa-to-pptx.py` で作った後に、続けて見た目を整える:
