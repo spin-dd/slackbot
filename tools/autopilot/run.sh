@@ -10,7 +10,7 @@
 # 環境変数で変えられるもの:
 #   AUTOPILOT_ACCOUNT  長期トークンのアカウント名（既定 alt）
 #   AUTOPILOT_VERSION  正本の版（既定 1）
-#   AUTOPILOT_MAX_USD  ループの費用の上限（既定 50）
+#   AUTOPILOT_MAX_USD  ループの費用の上限（既定 50。none で上限なし）
 #
 # どのサブコマンドも、最初に build/autopilot/settings.json を今の spec-loop の場所で作り直す
 # （プラグインを更新しても作り直しを忘れないため）。
@@ -34,6 +34,20 @@ SETTINGS="$ROOT/build/autopilot/settings.json"
 make_settings() {
   mkdir -p "$(dirname "$SETTINGS")"
   sed "s|@SPEC_LOOP_ROOT@|${SL_ROOT%/}|g" "$ROOT/tools/autopilot/settings.template.json" > "$SETTINGS"
+  # spec-loop のスクリプトは scaffold.py を除いて 1 本ずつ許可する（前方一致の 1 行では点検に当たらず、
+  # 点検の一覧に無いスクリプトもある。プラグインの更新で増えても作り直しで追う）。
+  # 連携の照合先（~/Projects/refs）の git -C も許可する（最後のコミットの日付を取る）。
+  python3 - "$SETTINGS" "${SL_ROOT%/}/scripts" "$HOME/Projects/refs" <<'PY'
+import json, pathlib, sys
+path, scripts, refs = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3]
+d = json.load(open(path))
+allow = d["permissions"]["allow"]
+for f in sorted(scripts.iterdir()):
+    if f.suffix in (".py", ".mjs") and f.name != "scaffold.py":
+        allow.append(f"Bash({'node' if f.suffix == '.mjs' else 'python3'} {f}:*)")
+allow.append(f"Bash(git -C {refs}/:*)")
+json.dump(d, open(path, "w"), ensure_ascii=False, indent=2)
+PY
 }
 
 need_token() {
@@ -59,10 +73,16 @@ run_loop() {
   need_token
   need_ledger
   echo "spec-loop: $SL_ROOT"
-  echo "アカウント: $ACCOUNT ／ 版: $VERSION ／ 費用の上限: \$$MAX_USD"
+  local cap=()
+  if [ "$MAX_USD" = none ]; then
+    echo "アカウント: $ACCOUNT ／ 版: $VERSION ／ 費用の上限: なし"
+  else
+    echo "アカウント: $ACCOUNT ／ 版: $VERSION ／ 費用の上限: \$$MAX_USD"
+    cap=(--max-total-usd "$MAX_USD")
+  fi
   exec caffeinate -i python3 "$SL/autopilot-loop.py" "$VERSION" \
     --claude "bash $LAUNCH --account $ACCOUNT" \
-    --max-total-usd "$MAX_USD" \
+    ${cap[@]+"${cap[@]}"} \
     -- --settings "$SETTINGS"
 }
 
@@ -86,7 +106,7 @@ case "${1:-}" in
     ledger status "$VERSION" || true
     ;;
   resume)
-    ledger set "$VERSION" status=running
+    ledger set "$VERSION" status=running reason= next=
     run_loop
     ;;
   *)
