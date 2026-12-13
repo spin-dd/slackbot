@@ -1,0 +1,16 @@
+# 形式検査のモデル: クラウドの形の業務フロー
+
+| 項目 | 記録 |
+| --- | --- |
+| 対象 | `docs/v1/spec/cloud.md` の「共通」の「依頼の状態」・「結果のコメントの印」と G1〜G5、決定表 8〜11・14 行目。クラウドの形の受け付け・課題ごとの順番待ち・作業の終わりを待つ時間（Q-S-019）・作業の終わりの後に課題のコメントを読むこと（Q-S-020）・GitHub の知らせの順不同と送り直しと喪失を形式化した |
+| 検査器 | TLC 2.19（`java -cp "$HOME/.local/share/formal-tools/tla2tools.jar" tlc2.TLC -workers auto`） |
+| 構成の大きさ | 課題 i1 に依頼 m1（新しい）・m2・m3（続き）、課題 i2 に m4。再送・やり直しは依頼 2 件の `cloud_ext`、別の課題が並ぶ場面は `cloud_par`（m1・m2・m4）。知らせの喪失・再送・やり直しは各 1 回まで |
+| 結果 | 反例なし（本体 3 本が `TmoNotFail`・`NoStrayEnd` を足した不変条件を通した。観察の性質では、受付の処理が応答の後に止まると同じ課題の順番待ちが進まなくなる `cloud_o_stuck` の行き止まりが出た——仕様の次の回の指摘） |
+| 陽性対照 | `cloud_c_promote` → `AtMostOneWorking` 違反、`cloud_c_strict` → `FIFO` 違反、`cloud_c_uniq` → `CorrectAttr` 違反、`cloud_c_terminal` → `TerminalStable` 違反、`cloud_c_dedup` → `IssueOnce` 違反、`cloud_c_tmo`（時間切れを失敗にする）→ `TmoNotFail` 違反、`cloud_c_stray`（ほかの実行の知らせを取り違える）→ `NoStrayEnd` 違反、`cloud_f_readcheck` → `NoBadFail` 違反、`cloud_f_reaccept` → `IssueOnce` 違反、`cloud_f_notimeout`・`cloud_f_loss` → Deadlock。観察 `cloud_o_lateresult`・`cloud_o_overlap`・`cloud_o_stuck`。到達の確かめ `cloud_reach1`〜`cloud_reach8` も到達した |
+| 置いた前提 | 1. 待つ時間（60 分・固定）は雛形の上限（30 分）より長い。2. 知らせの喪失・再送・やり直しは各 1 回まで。3. 課題のコメントの読み直しは知らせの処理の遅れとして表した。4. 失敗した発言の再送を受け付け直すのは、課題もコメントも作っていないとき。5. 受付の状態の読み書きは 1 件ずつ。6. 1 つの実行は成功・取り消し・時間切れ・失敗のどれかで 1 回終わる。7. ほかの実行の知らせは見分けられる。8. 印は依頼ごとに別 |
+| 前回のモデル | 直して使った（2 回目のレビューのモデルに、時間切れの終わり `EndTmo`・ほかの実行の知らせ `Stray`・不変条件 `TmoNotFail`・`NoStrayEnd` を足した） |
+| モデルのファイル | `cloud.tla`・`cloud.cfg`・`cloud_ext.tla`・`cloud_ext.cfg`・`cloud_par.tla`・`cloud_par.cfg` |
+| 陽性対照のファイル | `cloud_c_promote.tla`・`cloud_c_promote.cfg`・`cloud_c_strict.tla`・`cloud_c_strict.cfg`・`cloud_c_uniq.tla`・`cloud_c_uniq.cfg`・`cloud_c_terminal.tla`・`cloud_c_terminal.cfg`・`cloud_c_dedup.tla`・`cloud_c_dedup.cfg`・`cloud_c_tmo.tla`・`cloud_c_tmo.cfg`・`cloud_c_stray.tla`・`cloud_c_stray.cfg`・`cloud_f_readcheck.tla`・`cloud_f_readcheck.cfg`・`cloud_f_reaccept.tla`・`cloud_f_reaccept.cfg`・`cloud_f_notimeout.tla`・`cloud_f_notimeout.cfg`・`cloud_f_loss.tla`・`cloud_f_loss.cfg`・`cloud_o_lateresult.tla`・`cloud_o_lateresult.cfg`・`cloud_o_overlap.tla`・`cloud_o_overlap.cfg`・`cloud_o_stuck.tla`・`cloud_o_stuck.cfg`・`cloud_reach1.tla`・`cloud_reach1.cfg`・`cloud_reach2.tla`・`cloud_reach2.cfg`・`cloud_reach3.tla`・`cloud_reach3.cfg`・`cloud_reach4.tla`・`cloud_reach4.cfg`・`cloud_reach5.tla`・`cloud_reach5.cfg`・`cloud_reach6.tla`・`cloud_reach6.cfg`・`cloud_reach7.tla`・`cloud_reach7.cfg`・`cloud_reach8.tla`・`cloud_reach8.cfg` |
+| 図の対応のファイル | `view.json` |
+| 検査の重さ | `cloud.tla` 913,273 状態・45 秒、`cloud_ext.tla` 375,449 状態・13 秒、`cloud_par.tla` 1,433,042 状態・73 秒、`cloud_c_promote.tla` 518 状態・0 秒、`cloud_c_strict.tla` 1,961 状態・0 秒、`cloud_c_uniq.tla` 5,142 状態・0 秒、`cloud_c_terminal.tla` 106 状態・0 秒、`cloud_c_dedup.tla` 97 状態・0 秒、`cloud_c_tmo.tla` 132 状態・0 秒、`cloud_c_stray.tla` 231 状態・0 秒、`cloud_f_readcheck.tla` 91 状態・0 秒、`cloud_f_reaccept.tla` 92 状態・0 秒、`cloud_f_notimeout.tla` 78 状態・0 秒、`cloud_f_loss.tla` 284 状態・0 秒、`cloud_o_lateresult.tla` 82 状態・0 秒、`cloud_o_overlap.tla` 592 状態・0 秒、`cloud_o_stuck.tla` 22 状態・0 秒、`cloud_reach1.tla` 158,869 状態・5 秒、`cloud_reach2.tla` 233 状態・0 秒、`cloud_reach3.tla` 177 状態・0 秒、`cloud_reach4.tla` 569 状態・0 秒、`cloud_reach5.tla` 94 状態・0 秒、`cloud_reach6.tla` 168 状態・0 秒、`cloud_reach7.tla` 103 状態・0 秒、`cloud_reach8.tla` 201 状態・0 秒 |
+| 残した回 | v1・2026-12-12・狭いパス |

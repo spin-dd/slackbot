@@ -1,0 +1,78 @@
+{
+ "states": [
+  {
+   "when": {
+    "nextStamp": "1",
+    "stops": "0"
+   },
+   "label": "順番に入った依頼が 0 件（bot は止まっていない）"
+  },
+  {
+   "when": {
+    "nextStamp": "1",
+    "stops": "1"
+   },
+   "label": "順番に入った依頼が 0 件（bot が止まって起動し直した後）"
+  },
+  {
+   "when": {
+    "nextStamp": "2",
+    "stops": "0"
+   },
+   "label": "順番に入った依頼が 1 件（bot は止まっていない）"
+  },
+  {
+   "when": {
+    "nextStamp": "2",
+    "stops": "1"
+   },
+   "label": "順番に入った依頼が 1 件（bot が止まって起動し直した後）"
+  },
+  {
+   "when": {
+    "nextStamp": "3",
+    "stops": "0"
+   },
+   "label": "順番に入った依頼が 2 件（bot は止まっていない）"
+  },
+  {
+   "when": {
+    "nextStamp": "3",
+    "stops": "1"
+   },
+   "label": "順番に入った依頼が 2 件（bot が止まって起動し直した後）"
+  },
+  {
+   "when": {
+    "nextStamp": "4",
+    "stops": "0"
+   },
+   "label": "順番に入った依頼が 3 件（bot は止まっていない）"
+  },
+  {
+   "when": {
+    "nextStamp": "4",
+    "stops": "1"
+   },
+   "label": "順番に入った依頼が 3 件（bot が止まって起動し直した後）"
+  }
+ ],
+ "actions": {
+  "Deliver": "メンションを受け取る",
+  "Redeliver": "同じ発言が届き直す",
+  "Write": "課題を立てるか続きの依頼のコメントを付ける",
+  "Enter": "順番に入る",
+  "Promote": "順番待ちの先頭が対応中に進む",
+  "LaunchFail": "Claude Code を起動できず失敗する",
+  "Post": "Claude Code が結果のコメントを付ける",
+  "NoResult": "結果のコメントを付けずに実行が終わる",
+  "Expire": "時間の上限が過ぎる",
+  "Result": "結果をスレッドに返す",
+  "Cut": "打ち切る",
+  "Die": "止められなかった実行が止まる",
+  "Stop": "bot が止まって起動し直す"
+ },
+ "skip": [
+  "Quiet"
+ ]
+}
