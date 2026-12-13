@@ -28,7 +28,7 @@ Terminal == { "done", "cut", "fail" }
 HaltOn == TRUE     \* 受付の応答の後の処理が、途中で止まることがある（Q-S-034）
 PatrolOn == TRUE   \* 見回りが、止まった依頼を失敗にする（Q-S-034）。進まない順番待ちを進める Promote は見回りの動きでもある
 Arrival == TRUE    \* 来た順は届いた順: 先に届いた依頼が「受け付けた」「課題に書いた」にいる間は追い越さない（RT7・G4-13）。陽性対照は cfg で Off に差し替える
-TimerFromState == TRUE  \* 置いた前提: 作業中にした後で作業を頼むコメントを付ける前に止まった依頼にも、待つ時間が数えられる（cloud.md:252 は始まりをコメントの成功の時刻としか書かない）。観察は cfg で Off に差し替える
+TimerFromState == TRUE  \* 置いた前提: 作業中にした後で作業を頼むコメントを付ける前に止まった依頼にも、待つ時間が数えられる（cloud.md G2「測る値」の、作業中に進めたときの時刻から数える決まり）。観察は cfg で Off に差し替える
 Off == FALSE
 
 VARIABLES st, run, cm, evR, dupR, rerun, dup, issueN, comN, stamp, nextStamp,
@@ -227,7 +227,7 @@ Drop(r) ==
 
 \* 待つ時間（60 分）を過ぎた作業中の依頼を、知らせが来なくても見つけて失敗にする（G2・Q-S-019）。
 \* 待つ時間は雛形の上限（30 分）より長いので、動いている最中の workflow に対しては過ぎない。
-\* TimerFromState が偽の観察では、作業を頼むコメントを付けていない作業中の依頼（run = "none"）には待つ時間が数えられない（cloud.md:252 の字面）
+\* TimerFromState が偽の観察では、作業を頼むコメントを付けていない作業中の依頼（run = "none"）には待つ時間が数えられない（cloud.md G2「測る値」に、作業中に進めたときの時刻から数える決まりが無かったときの字面）
 Timeout(r) ==
   /\ HasTimeout
   /\ st[r] = "working" /\ run[r] # "running"
