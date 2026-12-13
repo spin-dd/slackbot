@@ -1,61 +1,19 @@
 {
  "states": [
-  {
-   "when": {
-    "nextStamp": "1",
-    "stops": "0"
-   },
-   "label": "順番に入った依頼が 0 件（bot は止まっていない）"
-  },
-  {
-   "when": {
-    "nextStamp": "1",
-    "stops": "1"
-   },
-   "label": "順番に入った依頼が 0 件（bot が止まって起動し直した後）"
-  },
-  {
-   "when": {
-    "nextStamp": "2",
-    "stops": "0"
-   },
-   "label": "順番に入った依頼が 1 件（bot は止まっていない）"
-  },
-  {
-   "when": {
-    "nextStamp": "2",
-    "stops": "1"
-   },
-   "label": "順番に入った依頼が 1 件（bot が止まって起動し直した後）"
-  },
-  {
-   "when": {
-    "nextStamp": "3",
-    "stops": "0"
-   },
-   "label": "順番に入った依頼が 2 件（bot は止まっていない）"
-  },
-  {
-   "when": {
-    "nextStamp": "3",
-    "stops": "1"
-   },
-   "label": "順番に入った依頼が 2 件（bot が止まって起動し直した後）"
-  },
-  {
-   "when": {
-    "nextStamp": "4",
-    "stops": "0"
-   },
-   "label": "順番に入った依頼が 3 件（bot は止まっていない）"
-  },
-  {
-   "when": {
-    "nextStamp": "4",
-    "stops": "1"
-   },
-   "label": "順番に入った依頼が 3 件（bot が止まって起動し直した後）"
-  }
+  { "when": { "nextStamp": "1", "stops": "0" }, "label": "bot に届いた依頼が 0 件（bot は止まっていない）" },
+  { "when": { "nextStamp": "1", "stops": "1" }, "label": "bot に届いた依頼が 0 件（bot が止まって起動し直した後）" },
+  { "when": { "nextStamp": "2", "stops": "0" }, "label": "bot に届いた依頼が 1 件（bot は止まっていない）" },
+  { "when": { "nextStamp": "2", "stops": "1" }, "label": "bot に届いた依頼が 1 件（bot が止まって起動し直した後）" },
+  { "when": { "nextStamp": "3", "stops": "0" }, "label": "bot に届いた依頼が 2 件（bot は止まっていない）" },
+  { "when": { "nextStamp": "3", "stops": "1" }, "label": "bot に届いた依頼が 2 件（bot が止まって起動し直した後）" },
+  { "when": { "nextStamp": "4", "stops": "0" }, "label": "bot に届いた依頼が 3 件（bot は止まっていない）" },
+  { "when": { "nextStamp": "4", "stops": "1" }, "label": "bot に届いた依頼が 3 件（bot が止まって起動し直した後）" },
+  { "when": { "nextStamp": "5", "stops": "0" }, "label": "bot に届いた依頼が 4 件（受け付け直しを含む。bot は止まっていない）" },
+  { "when": { "nextStamp": "5", "stops": "1" }, "label": "bot に届いた依頼が 4 件（受け付け直しを含む。bot が止まって起動し直した後）" },
+  { "when": { "nextStamp": "6", "stops": "0" }, "label": "bot に届いた依頼が 5 件（受け付け直しを含む。bot は止まっていない）" },
+  { "when": { "nextStamp": "6", "stops": "1" }, "label": "bot に届いた依頼が 5 件（受け付け直しを含む。bot が止まって起動し直した後）" },
+  { "when": { "nextStamp": "7", "stops": "0" }, "label": "bot に届いた依頼が 6 件（受け付け直しを含む。bot は止まっていない）" },
+  { "when": { "nextStamp": "7", "stops": "1" }, "label": "bot に届いた依頼が 6 件（受け付け直しを含む。bot が止まって起動し直した後）" }
  ],
  "actions": {
   "Deliver": "メンションを受け取る",
@@ -70,6 +28,7 @@
   "Result": "結果をスレッドに返す",
   "Cut": "打ち切る",
   "Die": "止められなかった実行が止まる",
+  "Reap": "上限を過ぎても止まらない実行を bot が止める",
   "Stop": "bot が止まって起動し直す"
  },
  "skip": [
