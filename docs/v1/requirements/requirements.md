@@ -92,9 +92,9 @@
 - Slack には 3 秒以内に応答し、重い処理は応答の後に回す（Issue #2）。
 - 依頼した人とチャンネルを確かめ、設定に無ければ反応しない（Issue #2）。
 - 作業のリポジトリに課題を立てて `@claude` を付けてコメントし、スレッドに課題のリンクを返す（Issue #2）。
-- GitHub から課題のコメントの知らせ（webhook）を受け、署名の無い・誤ったものは受け付けない（Issue #2）。
-- 結果のコメントと確認事項が付くたびに、スレッドにそのコメントへのリンクと 3 行の要約を返す（Issue #2・Q-R-020）。
-- スレッドの続きの依頼は、同じ課題に `@claude` を付けてコメントし、作業と返信を繰り返す（確認事項への承認を含む。Issue #2）。
+- GitHub から作業の終わりの知らせ（webhook の `workflow_run`）を受け、署名の無い・誤ったものは受け付けない（Issue #2・Q-S-020）。
+- 作業が終わったと知らされたら、その依頼の結果のコメント（確認事項を含む）の終わった後の内容から、スレッドにそのコメントへのリンクと 3 行の要約を 1 回返す（Issue #2・Q-R-020・Q-S-020）。
+- スレッドの続きの依頼は、同じ課題に続きの依頼としてコメントし、`@claude` を付けた別のコメントで作業を頼み、作業と返信を繰り返す（確認事項への承認を含む。Issue #2・Q-R-025）。
 - スレッドと課題の対応を、受付から読める場所に残す（Issue #2）。
 
 **作業は作業のリポジトリの GitHub Actions で claude-code-action が行う**
@@ -111,7 +111,7 @@
 - チャンネルの設定と許可リストは PC の形と同じ形の `channels.yml` に書き、実行の方法と作業フォルダは書かない（Issue #2・Q-R-018）。
 - `slackbot` のコマンドで、手元の設定を Worker に載せて deploy する（Q-R-023）。
 - 載せる前の設定は、設定を確かめるコマンドで確かめられる（Q-R-023）。
-- Worker が課題を立て・コメントするには、利用者の fine-grained の個人のアクセストークン（作業のリポジトリの Issues の読み書きだけ）を使う（Q-R-024）。
+- Worker が課題を立て・コメントするには、利用者の fine-grained の個人のアクセストークン（作業のリポジトリの課題の読み書きの権限だけ。GitHub の画面の権限の名前は `Issues`）を使う（Q-R-024）。
 
 **秘密はリポジトリ・課題・スレッドに出さない**
 
@@ -172,7 +172,7 @@
 - 作業のリポジトリは private にするよう注意を書く（依頼と結果が課題に残るため。Issue #1）。
 - クラウドの形の導入の手順（deploy・Slack のアプリの送信先の URL・GitHub の webhook・作業のリポジトリへの workflow とトークンの登録）と、PC の形との違いを書く（Issue #2）。
 - 月額契約のトークンを GitHub に登録するときも、依頼できる人を本人 1 人にし、本人のために使う範囲にとどめる注意を書く（Issue #2）。
-- GitHub の個人のアクセストークンの作り方（作業のリポジトリの Issues の読み書きだけを許す）を書く（Q-R-024）。
+- GitHub の個人のアクセストークンの作り方（作業のリポジトリの課題の読み書きの権限だけを許す。GitHub の画面の権限の名前は `Issues`）を書く（Q-R-024）。
 - Pro・Max のログインでは依頼できる人を本人 1 人にし、本人のために使う範囲にとどめる注意を書く（Issue #1）。
 - チームで使うなら API キーかチームの契約を使う注意を書く（Issue #1）。
 
@@ -187,14 +187,14 @@
 **クラウドの形の受付が直接つなぐのは Slack・GitHub・Cloudflare Workers である**
 
 - Slack からは Events API でイベントを受け、スレッドに返す（Issue #2）。
-- GitHub では、課題を立て、`@claude` を付けてコメントし、課題のコメントの知らせ（webhook）を受ける（Issue #2）。
+- GitHub では、課題を立て、`@claude` を付けてコメントし、作業の終わりの知らせ（webhook の `workflow_run`）を受ける（Issue #2・Q-S-020）。
 - Claude Code には直接つながず、作業のリポジトリの GitHub Actions（claude-code-action）が動かす（Issue #2）。
 - 受付は Cloudflare Workers で動き、秘密を `wrangler secret` に置く（Issue #2）。
 
 **やり取りの決まりは、各サービスの公式の資料にこちらが合わせる（Q-R-009・Q-R-027）**
 
-- 契約の正: 連携先の文書 Slack の公式の資料（api.slack.com・Bolt for JavaScript の資料）（Q-R-009）
-- 契約の正: 連携先の文書 GitHub の公式の資料（docs.github.com）（Q-R-009）
+- 契約の正: 連携先の文書 Slack の公式の資料（docs.slack.dev・Bolt for JavaScript の資料）（Q-R-009）
+- 契約の正: 連携先の文書 GitHub の公式の資料（docs.github.com。GitHub Actions のページを含む）と GitHub CLI の資料（cli.github.com）（Q-R-009）
 - 契約の正: 連携先の文書 Claude Code の公式の資料（code.claude.com/docs）（Q-R-009）
 - 契約の正: 連携先の文書 Cloudflare の公式の資料（developers.cloudflare.com）（Q-R-027）
 
