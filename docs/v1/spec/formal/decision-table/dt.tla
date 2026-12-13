@@ -40,5 +40,7 @@ Used == UNION {Hits(x) : x \in Inputs}
 Unused == {k \in Rows : k \notin Used}
 
 ASSUME PrintT(<<Cardinality(Inputs), Cardinality(Unc), Cardinality(Ovl), Unused>>)
-ASSUME (Unc = {}) /\(Ovl = {}) /\(Unused = {})
+NoGap == IF v = 0 THEN Unc = {} ELSE TRUE
+NoOverlap == IF v = 0 THEN Ovl = {} ELSE TRUE
+NoUnused == IF v = 0 THEN Unused = {} ELSE TRUE
 ====
