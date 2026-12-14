@@ -3,7 +3,7 @@
 // 残った錠（持ち主が生きていない・pid が別のプロセスに使い回された）は、壊す側の錠 start.lock.break（mkdir）を持ってから読み直して消す。
 // 生きているかは、pid のプロセスがあり、その始まった時刻が錠の時刻と合う（ずれが START_TIME_SLACK_MS 以下）ことで見る。
 // 別の PC で動いているかは確かめない（範囲の文書）。
-import { link, mkdir, readFile, rm, rmdir, unlink, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 /** プロセス表の口（生きているか・止める・始まった時刻）。本物は real.ts の createRealProcessTable、テストは偽物。 */
@@ -66,7 +66,8 @@ async function readText(path: string): Promise<string | undefined> {
 export async function ownerAlive(owner: LockOwner, table: ProcessTable): Promise<boolean> {
   if (!table.alive(owner.pid)) return false;
   const started = await table.startedAt(owner.pid);
-  if (started === undefined) return false;
+  // 始まった時刻が分からない（ps が失敗した・応えない）: 生きている側に倒す（動いている bot の錠を壊して 2 つが依頼を待つより、起動を断るほうがよい）。
+  if (started === undefined) return true;
   return Math.abs(started.getTime() - new Date(owner.startedAt).getTime()) <= START_TIME_SLACK_MS;
 }
 
@@ -106,7 +107,9 @@ export async function acquireLock(configDir: string, self: LockOwner, table: Pro
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
         const breaker = parseOwner(await readText(join(breakDir, "owner")));
-        if (breaker !== undefined && !(await ownerAlive(breaker, table))) {
+        // 持ち主の書かれていない壊す側の錠（mkdir と書き込みの間で止まった起動が残した）は、作られてから BREAK_STALE_MS たてば消す。
+        const ownerless = breaker === undefined && (await breakDirAge(breakDir, self)) > BREAK_STALE_MS;
+        if (ownerless || (breaker !== undefined && !(await ownerAlive(breaker, table)))) {
           // 壊す途中で止まった起動の残した壊す側の錠は消す。
           await rm(breakDir, { recursive: true, force: true });
         }
@@ -126,6 +129,19 @@ export async function acquireLock(configDir: string, self: LockOwner, table: Pro
     return { kind: "取れない", reason: `錠 ${path} を取れない（壊す側の錠 ${breakDir} が残っている。動いている bot が無ければ消す）` };
   } catch (error) {
     return { kind: "取れない", reason: `錠 ${path} を作れない（${(error as NodeJS.ErrnoException).code ?? String(error)}）` };
+  }
+}
+
+/** 持ち主の書かれていない壊す側の錠を、残ったものとみなすまでの長さ（ミリ秒）。壊す側は mkdir の直後に持ち主を書くので、ふつうは数ミリ秒で書かれる。 */
+export const BREAK_STALE_MS = 30_000;
+
+/** 壊す側の錠が作られてからの長さ（自分の始まった時刻から数える）。読めなければ 0（残ったとみなさない）。 */
+async function breakDirAge(breakDir: string, self: LockOwner): Promise<number> {
+  try {
+    const { mtimeMs } = await stat(breakDir);
+    return Date.parse(self.startedAt) - mtimeMs;
+  } catch {
+    return 0;
   }
 }
 

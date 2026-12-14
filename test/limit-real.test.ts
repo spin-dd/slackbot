@@ -2,7 +2,7 @@
 // 外の世界には繋がない。走らせる子は、このテストを走らせている node だけ。
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { STOP_KILL_AFTER_MS, createRealProcessRunner } from "../src/real.js";
+import { STOP_KILL_AFTER_MS, createRealProcessRunner, parseEtime } from "../src/real.js";
 
 const runner = () => createRealProcessRunner({});
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -137,4 +137,39 @@ test("R2: 陽性対照: プロセスグループで起こさなければ、止�
   } finally {
     if (isAlive(grandchild)) process.kill(grandchild, "SIGKILL");
   }
+});
+
+test("R2: プロセスグループで起こした子が自分で終わった後（孫が標準出力を握って残る）に止める指定が出ても、孫も止まる", { timeout: 15_000 }, async () => {
+  // 子は孫（標準出力を受け継ぐ・終わらない）を起こし、孫の pid を標準エラーに書いて 100 ms で終わる。
+  const script =
+    "const c = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' }); process.stderr.write(String(c.pid)); setTimeout(() => process.exit(0), 100)";
+  const controller = new AbortController();
+  let spawned: number | undefined;
+  const running = runner().run(process.execPath, ["-e", script], { signal: controller.signal, processGroup: true, onSpawn: (pid) => (spawned = pid) });
+  await wait(600); // 子は終わっている。孫が標準出力を握っているので close は来ない
+  assert.ok(spawned !== undefined && !isAlive(spawned), "子はもう終わっている");
+  controller.abort();
+  const result = await Promise.race([running, wait(3_000).then(() => undefined)]);
+  if (result === undefined) {
+    try {
+      process.kill(-spawned!, "SIGKILL");
+    } catch {
+      // 残っていない
+    }
+    assert.fail("止める指定の後に呼び出しが返らない");
+  }
+  const grandchild = Number(result.stderr);
+  assert.ok(Number.isInteger(grandchild) && grandchild > 0, `孫の pid: ${result.stderr}`);
+  const dead = await untilDead(grandchild, 3_000);
+  if (!dead) process.kill(grandchild, "SIGKILL");
+  assert.ok(dead, "子が残した孫も止まる");
+});
+
+test("parseEtime: ps -o etime= の形（[[dd-]hh:]mm:ss）を秒にし、形が違えば undefined", () => {
+  assert.equal(parseEtime("00:05"), 5);
+  assert.equal(parseEtime("  12:34\n"), 12 * 60 + 34);
+  assert.equal(parseEtime("01:02:03"), 3600 + 120 + 3);
+  assert.equal(parseEtime("2-01:02:03"), 2 * 86_400 + 3600 + 120 + 3);
+  assert.equal(parseEtime(""), undefined);
+  assert.equal(parseEtime("abc"), undefined);
 });

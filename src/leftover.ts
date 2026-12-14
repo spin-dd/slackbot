@@ -158,15 +158,28 @@ export class Leftovers {
     };
   }
 
-  /** この bot の claude -p の呼び出しが終わった: グループが残っていなければ記録から外す（残っていれば見張り、次の起動でも止める）。 */
+  /**
+   * この bot の claude -p の呼び出しが終わった: グループが残っていなければ記録から外す。
+   * 残っていれば（claude -p が起こした子が残った）グループごと止め（Q-D-070 の A）、止められなければ、
+   * 止まるまで同じチャンネルの依頼を断り（次の起動の後と同じ扱い）、見張る。
+   */
   private async ended(entry: Entry): Promise<void> {
     entry.own = false;
     if (!this.list.includes(entry)) return;
-    if (await this.running(entry.record)) {
-      this.log(`claude -p は終わったが、同じグループのプロセスが残っている（見張り、止まったら記録から外す）: pid=${entry.record.pid} workdir=${entry.record.workdir}`);
-      this.watch();
-      return;
+    const r = entry.record;
+    if (await this.running(r)) {
+      if (this.closed) return; // 止める途中: stopAll が止める
+      this.log(`claude -p は終わったが、同じグループのプロセスが残っているので止める: pid=${r.pid} workdir=${r.workdir}`);
+      if (!(await this.kill(r))) {
+        if (!this.list.includes(entry)) return;
+        entry.notStopped = true;
+        this.log(`claude -p の残したプロセスを止められなかった（止まるまで同じチャンネルの依頼を断る）: pid=${r.pid} channel=${r.channel} workdir=${r.workdir}`);
+        await this.save();
+        this.watch();
+        return;
+      }
     }
+    if (!this.list.includes(entry)) return;
     this.remove(entry);
     await this.save();
   }

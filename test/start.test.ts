@@ -2,7 +2,7 @@
 // 入口は main(["start"])。外の世界（Slack・GitHub・Claude Code・git・プロセス表・シグナル）は test/start-fakes.ts の偽物で差し替え、
 // 設定のフォルダは一時のフォルダに作る。bot を止めるのはテストが差し替えたシグナルの口から、異常終了は Bot.crash で再現する。
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { EXIT_FAILURE, EXIT_UNREACHABLE, EXIT_USAGE, main } from "../src/cli.js";
@@ -664,4 +664,87 @@ test("F7-11: （続きの依頼の部分）残った実行を起動した bot �
   assert.equal(w.comments.filter((c) => c.number === "1" && c.body.includes("続きを")).length, before, "課題にコメントしない");
   assert.equal(w.posts.filter((p) => p.text.startsWith("課題 #1 に続きの依頼を書きました")).length, 0);
   assert.equal(await bot.stop(1_000), 0);
+});
+
+// ---- 関門の指摘で足した不変条件のテスト（計画の I4・I8・I12） ----
+
+test("I8: 記録の実行の pid が別のプロセスに使い回されていれば、止めずに記録から外し、同じチャンネルの依頼を断らない", async (t) => {
+  const { w, bot } = await startRunning(t);
+  await request(w, bot, A, 1, 1);
+  const left = w.claudeRuns[0]!;
+  bot.crash();
+  w.table.die(left.pid);
+  w.table.add(left.pid, new Date(T0.getTime() + 3_600_000), false); // 別のプロセスが同じ pid で生きている（止められない）
+  const again = w.bot();
+  void again.start();
+  await again.untilReady(1_000);
+  assert.deepEqual(w.table.kills.filter((k) => k.pid === left.pid), [], "使い回された pid には送らない");
+  assert.ok(!again.output().includes("止められなかった"), again.output());
+  await request(w, again, A, 2, 2);
+  assert.equal(w.postsTo(A, ts(2), NOT_STOPPED_REPLY).length, 0, "断らない");
+  assert.equal(await again.stop(), 0);
+});
+
+test("I4: 錠の持ち主の pid が生きていて始まった時刻が分からなければ（ps が失敗した）、錠を壊さず「既に動いている」で 1", async (t) => {
+  const { w, bot } = await startRunning(t);
+  w.table.unknownStart.add(bot.pid);
+  const second = w.bot();
+  assert.equal(await second.start(), EXIT_FAILURE);
+  assert.match(second.output(), /既に動いている/);
+  const lock = JSON.parse(readFileSync(join(w.dir, "start.lock"), "utf8")) as { pid: number };
+  assert.equal(lock.pid, bot.pid, "動いている bot の錠のまま");
+  w.table.unknownStart.delete(bot.pid);
+  assert.equal(await bot.stop(), 0);
+});
+
+test("I4: 持ち主の書かれていない壊す側の錠（start.lock.break）が 30 秒より前から残っていても、残った錠を壊して起動する", async (t) => {
+  const w = new World(t);
+  w.config(ENV_OK, CHANNELS_OK);
+  const stalePid = w.allocPid(); // 死んでいる
+  writeFileSync(join(w.dir, "start.lock"), `${JSON.stringify({ pid: stalePid, startedAt: T0.toISOString() })}\n`);
+  const breakDir = join(w.dir, "start.lock.break");
+  mkdirSync(breakDir);
+  const old = new Date(T0.getTime() - 60_000);
+  utimesSync(breakDir, old, old);
+  const bot = w.bot();
+  void bot.start();
+  await bot.untilReady();
+  const lock = JSON.parse(readFileSync(join(w.dir, "start.lock"), "utf8")) as { pid: number };
+  assert.equal(lock.pid, bot.pid);
+  assert.equal(await bot.stop(), 0);
+});
+
+test("I12: claude -p が子を残して終わったら、グループごと止め、同じチャンネルの次の依頼を断らない", async (t) => {
+  const { w, bot } = await startRunning(t);
+  await request(w, bot, A, 1, 1);
+  const run = w.claudeRuns[0]!;
+  run.exitLeavingGroup();
+  await bot.waitFor(() => w.table.kills.some((k) => k.pid === run.pid && k.group) && !w.table.alive(run.pid), "残った子をグループごと止める", 1_000);
+  await request(w, bot, A, 2, 2);
+  assert.equal(w.postsTo(A, ts(2), NOT_STOPPED_REPLY).length, 0);
+  assert.equal(await bot.stop(), 0);
+});
+
+test("I12: claude -p が残した子を止められなければ、止まるまで同じチャンネルの依頼を「前の実行が止まっていない」で断る", async (t) => {
+  const { w, bot } = await startRunning(t, ENV_OK, CHANNELS_OK, (world) => {
+    world.stoppable = false;
+  });
+  await request(w, bot, A, 1, 1);
+  const run = w.claudeRuns[0]!;
+  run.exitLeavingGroup();
+  await bot.waitFor(() => w.table.kills.some((k) => k.pid === run.pid && k.signal === "SIGKILL"), "止めようとする", 1_000);
+  await bot.waitFor(() => bot.output().includes("止められなかった"), "止められなかったと残す", 1_000);
+  w.mention({ channel: A, ts: ts(2) });
+  await bot.waitFor(() => w.postsTo(A, ts(2)).length === 1, "断る");
+  assert.deepEqual(w.postsTo(A, ts(2)).map((p) => p.text), [NOT_STOPPED_REPLY]);
+  w.table.die(run.pid);
+  w.mention({ channel: A, ts: ts(3) });
+  await bot.waitFor(() => w.postsTo(A, ts(3)).length >= 1, "依頼 3 に応える", 1_000);
+  // 止まったと見張りが気づく前に届けば断られうる——気づいた後の依頼 4 は断らない
+  await bot.waitFor(() => bot.output().includes("残った実行が止まった"), "止まったと気づく", 1_000);
+  w.mention({ channel: A, ts: ts(4) });
+  await bot.waitFor(() => w.postsTo(A, ts(4)).length >= 1, "依頼 4 に応える", 1_000);
+  assert.equal(w.postsTo(A, ts(4), NOT_STOPPED_REPLY).length, 0);
+  w.table.setStoppable(run.pid, true);
+  assert.equal(await bot.stop(), 0);
 });

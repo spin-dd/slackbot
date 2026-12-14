@@ -67,6 +67,8 @@ interface FakeProc {
 export class FakeProcessTable implements ProcessTable {
   readonly procs = new Map<number, FakeProc>();
   readonly kills: { pid: number; signal: string; group: boolean }[] = [];
+  /** 始まった時刻を答えられないプロセス（ps が失敗した・応えない）。 */
+  readonly unknownStart = new Set<number>();
   add(pid: number, startedAt: Date, stoppable = true, onDeath?: () => void): void {
     const p: FakeProc = { startedAt, alive: true, stoppable };
     if (onDeath !== undefined) p.onDeath = onDeath;
@@ -80,6 +82,7 @@ export class FakeProcessTable implements ProcessTable {
   }
   async startedAt(pid: number): Promise<Date | undefined> {
     const p = this.procs.get(pid);
+    if (this.unknownStart.has(pid)) return undefined;
     return p?.alive ? new Date(p.startedAt) : undefined;
   }
   kill(pid: number, signal: "SIGTERM" | "SIGKILL", group: boolean): void {
@@ -131,6 +134,8 @@ export interface ClaudeRun {
   options: RunOptions | undefined;
   ended: boolean;
   exit(result?: RunResult): void;
+  /** claude -p だけが終わり、起こした子（同じグループ）が残る: 呼び出しは返るが、プロセス表のグループは生きたまま。 */
+  exitLeavingGroup(result?: RunResult): void;
 }
 
 export interface Post {
@@ -305,6 +310,11 @@ export class World {
           if (run.ended) return;
           run.ended = true;
           this.table.die(pid);
+          resolve(result);
+        },
+        exitLeavingGroup: (result = ok()) => {
+          if (run.ended) return;
+          run.ended = true;
           resolve(result);
         },
       };

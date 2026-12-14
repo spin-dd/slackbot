@@ -151,7 +151,16 @@ function stopOnAbort(child: ChildProcess, signal: AbortSignal, onStoppedExit: (c
     signal.removeEventListener("abort", stop);
     if (timer !== undefined && !group) clearTimeout(timer);
     if (signal.aborted) onStoppedExit(code);
-    else signal.addEventListener("abort", () => onStoppedExit(code), { once: true }); // 終わった後に止める指定が出ても、close を待たずに返す
+    else
+      signal.addEventListener(
+        "abort",
+        () => {
+          // 終わった後に止める指定が出ても、close を待たずに返す。グループなら、子が残した孫（標準出力を握る）も止める（Q-D-070 の A）。
+          if (group && child.pid !== undefined) killGroup(child.pid, "SIGKILL");
+          onStoppedExit(code);
+        },
+        { once: true },
+      );
   });
   if (signal.aborted) stop();
   else signal.addEventListener("abort", stop, { once: true });
