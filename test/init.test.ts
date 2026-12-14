@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { EXIT_USAGE, main } from "../src/cli.js";
-import { TEMPLATES, createNodeInitFs, nodeInitFs, type InitFs } from "../src/init.js";
+import { TEMPLATES, createNodeInitFs, createTemplates, nodeInitFs, type InitFs } from "../src/init.js";
 
 // .build/test/init.test.js から見たリポジトリの根。
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -231,6 +231,25 @@ test("C1-1: 見た後で他が同じフォルダを作っても（同時の init
   assert.equal(readFileSync(join(pcDir(home), "channels.yml"), "utf8"), TEMPLATES.pc.channels);
 });
 
+test("C1-8: 同時の init の片方が書けずに止まっても、もう片方が作ったファイルとフォルダは消さず、手で消すよう案内しない", (t) => {
+  const home = tempHome(t);
+  let other: ReturnType<typeof createTemplates> | undefined;
+  // A が .env を書いている途中で B（ふつうの init）が走り切り、その後で A の書く段が失敗する。
+  const failingA = createNodeInitFs(() => {
+    other = createTemplates(home, "pc");
+    throw Object.assign(new Error("no space"), { code: "ENOSPC" });
+  });
+  const a = run(["init"], home, failingA);
+  assert.notEqual(a.code, 0);
+  assert.doesNotMatch(a.stderr, /手で消す/);
+  // B は書きかけの .env を見ず、2 つとも作った。A の巻き戻しはそれを消していない。
+  assert.ok(other?.ok);
+  assert.deepEqual(other.ok ? other.kept : undefined, []);
+  assert.equal(readFileSync(join(pcDir(home), ".env"), "utf8"), TEMPLATES.pc.env);
+  assert.equal(readFileSync(join(pcDir(home), "channels.yml"), "utf8"), TEMPLATES.pc.channels);
+  assert.deepEqual(listTree(pcDir(home)), [".env", "channels.yml"]);
+});
+
 test("C1-8: 書けなくても、前からあったファイルとフォルダは消さない", (t) => {
   const home = tempHome(t);
   mkdirSync(pcDir(home), { recursive: true });
@@ -295,17 +314,21 @@ function readmeSection(readme: string, heading: string): string {
   return (end < 0 ? rest : rest.slice(0, end)).join("\n");
 }
 
-/** 節の中の、`label` で始まる行の後の表の第 1 列の名前。 */
+/** 節の中の、`label` で始まる行から次のラベル（`で始まる行）までの、表の本文の行の第 1 列の名前。名前の取れない行は落とす。 */
 function readmeTableNames(section: string, label: string): string[] {
   const lines = section.split("\n");
   const start = lines.findIndex((l) => l.startsWith(label));
   assert.ok(start >= 0, `README の節に ${label} の表が無い`);
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((l) => l.startsWith("`"));
   const names: string[] = [];
-  for (const line of lines.slice(start + 1)) {
-    if (line.trim() === "" && names.length === 0) continue;
-    if (!line.startsWith("|")) break;
-    const m = /^\|\s*`([^`]+)`\s*\|/.exec(line);
-    if (m) names.push(m[1] as string);
+  for (const line of end < 0 ? rest : rest.slice(0, end)) {
+    if (!line.startsWith("|")) continue;
+    const first = (line.split("|")[1] ?? "").trim();
+    if (first === "欄" || /^:?-+:?$/.test(first)) continue; // 見出しの行と区切りの行
+    const name = first.replace(/^`(.*)`$/, "$1");
+    assert.match(name, /^[A-Za-z_][A-Za-z0-9_]*$/, `README の ${label} の表の行から欄の名前が取れない: ${line}`);
+    names.push(name);
   }
   return names.sort();
 }

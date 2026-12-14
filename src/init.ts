@@ -1,6 +1,6 @@
 // C1 slackbot init: 設定の雛形（.env・channels.yml）を設定の置き場所に作る。
 // 既にあるファイルは上書きしない。フォルダを作れない・書けないときは、この実行で作ったものを全部消して止まる（何も作らない）。
-import { closeSync, mkdirSync, openSync, rmdirSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, linkSync, mkdirSync, openSync, rmdirSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { configDir } from "./config.js";
 
@@ -65,8 +65,11 @@ export interface InitFs {
   kind(path: string): "dir" | "other" | undefined;
   /** フォルダを 1 段だけ作る（親は作らない）。 */
   mkdir(path: string): void;
-  /** 無いときだけファイルを作って書く。既にあれば code が EEXIST のエラーを投げる。作った後に書けなければ、作ったことを onCreated で先に知らせる。 */
-  createNew(path: string, text: string, onCreated: () => void): void;
+  /**
+   * 無いときだけ、書き切ったファイルを `path` に置く。既にあれば code が EEXIST のエラーを投げる。
+   * `path` に置いたら onCreated(path) で知らせる。途中の一時のファイルを消せなかったときも onCreated(その一時のファイル) で知らせる（巻き戻しが消す）。
+   */
+  createNew(path: string, text: string, onCreated: (created: string) => void): void;
   removeFile(path: string): void;
   removeDir(path: string): void;
 }
@@ -86,14 +89,25 @@ export function createNodeInitFs(write: (fd: number, text: string) => void = (fd
       mkdirSync(path, { mode: 0o700 });
     },
     createNew(path, text, onCreated) {
-      // 秘密を書くファイルなので、持ち主だけが読み書きできる形で作る。
-      const fd = openSync(path, "wx", 0o600);
-      // 書く前に知らせる——書けなくても、開いた時点でファイルはあるので、巻き戻しで消す。
-      onCreated();
+      // 同じフォルダの一時の名前に書き切ってから、本来の名前に link する——書きかけのファイルを他（同時の init・C2）に見せず、
+      // 既にあるファイルは link の EEXIST で残す（確かめてから書く形にしない）。秘密を書くので、持ち主だけが読み書きできる形で作る。
+      const tmp = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+      const fd = openSync(tmp, "wx", 0o600);
       try {
-        write(fd, text);
+        try {
+          write(fd, text);
+        } finally {
+          closeSync(fd);
+        }
+        linkSync(tmp, path);
+        onCreated(path);
       } finally {
-        closeSync(fd);
+        try {
+          unlinkSync(tmp);
+        } catch {
+          // 一時のファイルを消せなかったら、巻き戻しに任せる（消せなければ残ったものとして知らせる）。
+          onCreated(tmp);
+        }
       }
     },
     removeFile(path) {
@@ -151,7 +165,7 @@ export function createTemplates(home: string, form: InitForm, fs: InitFs = nodeI
     for (const [path, text] of files) {
       current = path;
       try {
-        fs.createNew(path, text, () => createdFiles.push(path));
+        fs.createNew(path, text, (created) => createdFiles.push(created));
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "EEXIST") {
           kept.push(path);
@@ -173,7 +187,10 @@ export function createTemplates(home: string, form: InitForm, fs: InitFs = nodeI
     for (const p of [...createdDirs].reverse()) {
       try {
         fs.removeDir(p);
-      } catch {
+      } catch (error) {
+        // 中に他（同時の init・ほかのアプリ）が置いたものがあるフォルダは、使われているので残す（手で消すよう案内しない）。
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ENOTEMPTY" || code === "EEXIST") continue;
         leftovers.push(p);
       }
     }
