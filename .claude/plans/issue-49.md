@@ -77,7 +77,7 @@ Issue #49 の受入基準。入口は `slackbot init`（`main` → `createTempla
 - 割り目（手順 4）: 割らない（cruise の周）。
 - 1 パス目の起点（指摘対応の 0 行の判定に使う。関門に渡した時点の HEAD）: `131022702f9a17a7dfb33944b0957e7e06ec654e`
 - 1 パス目: Verifier（sonnet・`dev-loop:dev-loop-verifier`）報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-49-verifier-1-20261214T084601Z.md`／/code-review（medium）報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-49-code-review-1-20261214T084601Z.md`——起こした（2026-12-14T08:46Z）。
-- 1 パス目の結果: Verifier 反証 0 件（テンプレート 260 行を読んだと報告。変異 M1 と独自の変異 M2 を外の写しで当て、どちらも足したテストが赤・戻すと緑）／/code-review 指摘 4 件（pre_existing 2・nit 2。下の採否の表）。/code-review には level `medium` を渡した（報告は high で走ったと言う——確かめていない）。
+- 1 パス目の結果: Verifier 反証 0 件（テンプレート 260 行を読んだと報告。変異 M1 と独自の変異 M2 を外の写しで当て、どちらも足したテストが赤・戻すと緑）／/code-review 指摘 4 件（pre_existing 2・nit 2。下の採否の表）。/code-review の完了の通知の本文は `[]`（0 件）で報告のファイルと食い違った——ファイルの 4 件を採否の表に載せた。/code-review には level `medium` を渡した（報告は high で走ったと言う——確かめていない）。
 - 手順 5 の反証と手順 4 への差し戻し: 反証 0 件・差し戻しなし。
 - 1 パス目の指摘対応: 直すの行 0 件。判定の 2 本——`git diff 1310227 -- ':(top)' ':(top,exclude).claude/plans/issue-49.md'` は 0 行、`git status --porcelain` は計画ファイルだけ。
 - 2 パス目: 該当なし（理由: 1 パス目の指摘対応の差分 0 行。起点 `131022702f9a17a7dfb33944b0957e7e06ec654e`。判定の 2 本に計画ファイル以外が出なかった）
@@ -124,7 +124,10 @@ Issue #49 の受入基準。入口は `slackbot init`（`main` → `createTempla
 
 ## 手順 7・8（この周の範囲）
 
+- PR: https://github.com/spin-dd/slackbot/pull/51（`Fixes #49`・`Refs #48`）。レビューの記録の PR コメント: https://github.com/spin-dd/slackbot/pull/51#issuecomment-7692843438
+- 外部レビュー: 該当なし（`.claude/dev-loop.md` に `外部レビュー:` の宣言が無い）
+- マージ（手順 7）はこの周ではしない（cruise の親がする）。マージ前の判断: なし。
+
 - この周の起票: 0 件（直すに振り分けた行が無い。起票の承認は不在のため訊いていない）
 - 焼き戻す学びなし（切り分けの層も見た——フォローアップの Issue 1 件 = テスト 1 本で、切り方に戻すものは無い）。
 
-- マージ（手順 7）はこの周ではしない（cruise の親がする）。
