@@ -63,7 +63,7 @@
 
 ## 乗るデプロイ経路
 
-- デプロイは無い。GitHub Actions のワークフローも無い。
+- デプロイは無い。GitHub Actions は PR と main への push で `npm run verify` を回す CI（`.github/workflows/ci.yml`）だけ（利用者の依頼で足した。デプロイ・公開・外への送信はしない）。
 - **既定ブランチ（main）へのマージは配布にあたる**——タグ無しの `npx github:spin-dd/slackbot`（要求「入れ方とコマンド」）は既定ブランチを取る
   （npm 11 の `npm-install.md` 278 行「If neither `#<commit-ish>` or `#semver:<semver>` is specified, then the default branch is used.」）。
   タグで入れる `npm install -g github:spin-dd/slackbot#<タグ>` には、タグを打つまで届かない。
@@ -124,6 +124,7 @@
 - 狭いパス: 反証 2 件（R1 拾われないテストの名前・R2 失敗の経路で一時フォルダが残る）・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-28-narrow-1-20261214T074841Z.md`。R1 は受入基準 2 を破るので、マージ前の判断「直してからマージする」で直した（起点 6f0a9ea・終点 66656b7。直す前は 4 つの名前が rc=0、直した後は rc=1）
 - 当て直し（1 回）: 反証 3 件（N1 動的な require は拾わない・N2 src/ の *.test.ts は拾わない・N3 シグナルで止めると一時フォルダが残る）・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-28-narrow-2-20261214T075137Z.md`。直さずに PR コメントで人間に渡す
 - 受入基準 1 は未証明: GitHub からの取得そのものは確かめられない。手元の git の global の形は落ちる（#40）
+- CI の追加（利用者の依頼・2026-12-14T08:11:30Z）: `.github/workflows/ci.yml`（Node.js 22 と LTS で `npm ci --ignore-scripts` → `npm run verify`。Actions は SHA で固定: actions/checkout v7.0.1 `3d3c42e5…`・actions/setup-node v7.2.0 `8fccf151…`）。当て直し 1 回: 反証 0・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-28-reverify-ci-20261214T081144Z.md`。PR の CI は fa04cbe で 2 本とも緑（Node 22 でも 17 件通った）。所見: setup-node v7.2.0 の公開者が前の版から替わった（actions 組織の中・verified の commit）
 - この周の起票: 4 件（#40・#41 は周の途中の課題、#42・#43 は依存の確認）
 - 効いた行: Verifier の外の写しでの変異（P1-1・P2-1・R1 をそれぞれ赤で示した）／/code-review の「とくに見てほしいこと」（P2-2・P2-3）
 - 2 パス目で再導出した経路: `scripts/run-tests.mjs` が受入基準 2 の新しい入口（`npm test` の本体）。`config.read` が中のフォルダを受けるようになり、受入基準 4 の経路に「`..` を含む名前・絶対パスの名前で外に出る」が増えた。新しい未証明・生成物は無い
@@ -137,6 +138,7 @@
 関門: /code-review 2 5ba514f1de67bdb506559f6408a07d925a26db19 指摘=5
 関門: 狭いパス 5ba514f1de67bdb506559f6408a07d925a26db19 22ef4c814009db5a03cbfbeb63dee6e17a298a72 反証=2
 関門: 当て直し 6f0a9ea10830153bd9cbad261e4d82d3055e0c34 66656b7b979a90a21b432ea49f480dd75bd0f282 反証=3
+関門: 当て直し 6b4238f038be49f8d5b9ca501de02dcf32e06592 fa04cbe8f8f2c724903bab10a2c05e66b4cbbb96 反証=0
 受入基準: 1 未証明
 受入基準: 2 満たす
 受入基準: 3 満たす
