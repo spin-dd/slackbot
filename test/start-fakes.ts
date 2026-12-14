@@ -169,6 +169,8 @@ export class World {
   ghCreateGate: Promise<void> | undefined;
   /** 課題へのコメント: ok・失敗する。 */
   ghComment: "ok" | "fail" = "ok";
+  /** gh issue comment を応える前に待たせる（課題とその番号を受ける。undefined を返せば待たせない）。 */
+  ghCommentGate: ((repo: string, number: string) => Promise<void> | undefined) | undefined;
   readonly comments: { repo: string; number: string; body: string }[] = [];
   readonly issues: { repo: string; title: string; number: number }[] = [];
   /** gh issue view の応え（既定は結果のコメントが無い）。 */
@@ -274,7 +276,33 @@ export class World {
     }
   }
 
-  async run(bot: Bot, command: string, args: readonly string[], options?: RunOptions): Promise<RunResult> {
+  /**
+   * プロセスの口。別のプロセスグループで起こさない子（processGroup が真でない）は bot と同じ端末のプロセスグループに居るので、
+   * 呼び出し中に端末のシグナル（Bot.terminalSignal）が来ると止まる: 呼び出しはシグナルで終わった形で返り、その後の世界への作用（課題を立てる・コメントを付ける）は起きない。
+   */
+  run(bot: Bot, command: string, args: readonly string[], options?: RunOptions): Promise<RunResult> {
+    if (options?.processGroup === true) return this.runChild(bot, command, args, options, () => false);
+    let killedBy: "SIGINT" | "SIGHUP" | undefined;
+    return new Promise<RunResult>((resolve, reject) => {
+      const kill = (signal: "SIGINT" | "SIGHUP") => {
+        killedBy ??= signal;
+        resolve({ code: signal === "SIGINT" ? 130 : 129, stdout: "", stderr: "" });
+      };
+      bot.terminalGroup.add(kill);
+      this.runChild(bot, command, args, options, () => killedBy !== undefined).then(
+        (result) => {
+          bot.terminalGroup.delete(kill);
+          if (killedBy === undefined) resolve(result);
+        },
+        (error: unknown) => {
+          bot.terminalGroup.delete(kill);
+          if (killedBy === undefined) reject(error);
+        },
+      );
+    });
+  }
+
+  private async runChild(bot: Bot, command: string, args: readonly string[], options: RunOptions | undefined, killed: () => boolean): Promise<RunResult> {
     this.procCalls.push({ bot, command, args: [...args], options });
     if (command === "git" && args[0] === "-C") {
       const dir = String(args[1]);
@@ -287,11 +315,15 @@ export class World {
       const repo = args[args.indexOf("--repo") + 1] ?? "";
       if (args[1] === "create") {
         if (this.ghCreateGate !== undefined) await this.ghCreateGate;
+        if (killed()) return ng("signal", 130); // 端末のシグナルで止まった: 課題は立たない
         const number = this.issues.length + 1;
         this.issues.push({ repo, title: args[args.indexOf("--title") + 1] ?? "", number });
         return ok(`https://github.com/${repo}/issues/${number}\n`);
       }
       if (args[1] === "comment") {
+        const gate = this.ghCommentGate?.(repo, String(args[2]));
+        if (gate !== undefined) await gate;
+        if (killed()) return ng("signal", 130); // 端末のシグナルで止まった: コメントは付かない
         if (this.ghComment === "fail") return ng("HTTP 502: Bad Gateway");
         this.comments.push({ repo, number: String(args[2]), body: options?.input ?? "" });
         // gh issue comment は付けたコメントの URL を出す（F4 が続きの依頼のコメントのリンクに使う）。
@@ -353,6 +385,8 @@ export class Bot {
   /** プロセスが消えた（異常終了・終わった）。口は全部応えなくなる。 */
   gone = false;
   private handler: ((signal: "SIGINT" | "SIGTERM" | "SIGHUP") => void) | undefined;
+  /** 呼び出し中の、bot と同じ端末のプロセスグループに居る子（別のプロセスグループで起こしていない子）を止める口。 */
+  readonly terminalGroup = new Set<(signal: "SIGINT" | "SIGHUP") => void>();
   result: Promise<number> | undefined;
   code: number | undefined;
 
@@ -439,6 +473,17 @@ export class Bot {
   /** 止めるシグナルを送る。 */
   signal(name: "SIGINT" | "SIGTERM" | "SIGHUP" = "SIGINT"): void {
     if (this.handler === undefined) throw new Error("bot がシグナルを受けていない");
+    this.handler(name);
+  }
+
+  /**
+   * 端末からのシグナル: Ctrl-C（SIGINT）は端末の前面のプロセスグループの全部に、端末を閉じた（SIGHUP）はそのセッションに届く。
+   * bot と、bot が別のプロセスグループで起こしていない呼び出し中の子が同時に受ける——子は止まり、bot は止める処理に入る。
+   */
+  terminalSignal(name: "SIGINT" | "SIGHUP" = "SIGINT"): void {
+    if (this.handler === undefined) throw new Error("bot がシグナルを受けていない");
+    for (const kill of [...this.terminalGroup]) kill(name);
+    this.terminalGroup.clear();
     this.handler(name);
   }
 

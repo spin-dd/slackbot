@@ -830,6 +830,102 @@ test("I7: 課題を作っている途中で止めて、課題の作成が応え�
   assert.match(bot.output(), /受付の途中の依頼（1 件）を 10 秒待っても終わらないので、待たずに止まる/);
 });
 
+// 端末からのシグナル（Ctrl-C は前面のプロセスグループの全部に、端末を閉じたときはセッションに届く）: 受付の gh は別のプロセスグループで起こすので止まらない（#89）。
+for (const [name, what] of [
+  ["SIGINT", "Ctrl-C"],
+  ["SIGHUP", "端末を閉じた"],
+] as const) {
+  test(`I7: 課題を作っている途中に端末から ${name}（${what}）が来ても、受付の gh は止まらずに課題が立ち、止まる前にスレッドと課題に「打ち切った」を 1 回ずつ書く（#89）`, async (t) => {
+    const { w, bot } = await startRunning(t);
+    let created!: () => void;
+    w.ghCreateGate = new Promise<void>((resolve) => (created = resolve));
+    w.mention({ channel: A, ts: ts(1) });
+    await bot.waitFor(() => w.procCalls.some((c) => c.bot === bot && c.command === "gh" && c.args[1] === "create"), "課題を作りはじめる");
+    bot.terminalSignal(name);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(bot.code, undefined, "課題を作り終えるのを待つ（gh は端末のシグナルで止まらない）");
+    created();
+    await bot.waitFor(() => bot.code !== undefined, "終わる");
+    assert.equal(bot.code, 0);
+    assert.equal(w.issues.length, 1, "課題が立った");
+    assert.equal(w.postsTo(A, ts(1), "依頼を課題にできませんでした").length, 0);
+    assert.equal(w.claudeRuns.length, 0, "対応を頼まない");
+    assert.equal(abortedPosts(w, A, 1).length, 1, "止まる前にスレッドに書く");
+    assert.equal(abortedComments(w, "octo/one", 1).length, 1, "止まる前に課題に書く");
+    assert.equal(
+      w.procCalls.find((c) => c.bot === bot && c.command === "gh" && c.args[1] === "create")!.options?.processGroup,
+      true,
+      "受付の gh は別のプロセスグループで起こす",
+    );
+  });
+}
+
+test("I7: 続きの依頼を課題に書いている途中に端末から SIGINT（Ctrl-C）が来ても、受付の gh は止まらずにコメントが付き、止まる前にスレッドと課題に「打ち切った」を書く（#89）", async (t) => {
+  const { w, bot } = await startRunning(t);
+  await request(w, bot, A, 1, 1);
+  assert.equal(await bot.stop(), 0);
+  const again = w.bot();
+  void again.start();
+  await again.untilReady();
+  const before = { posts: abortedPosts(w, A, 1).length, comments: abortedComments(w, "octo/one", 1).length };
+  let written!: () => void;
+  const gate = new Promise<void>((resolve) => (written = resolve));
+  let gated = false;
+  w.ghCommentGate = () => {
+    if (gated) return undefined;
+    gated = true;
+    return gate;
+  };
+  w.mention({ channel: A, ts: ts(2), thread_ts: ts(1), text: "<@UBOT> テストも足して" });
+  await again.waitFor(() => gated, "続きの依頼を課題に書きはじめる");
+  again.terminalSignal("SIGINT");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(again.code, undefined, "課題に書き終えるのを待つ（gh は端末のシグナルで止まらない）");
+  written();
+  await again.waitFor(() => again.code !== undefined, "終わる");
+  assert.equal(again.code, 0);
+  const followUps = w.comments.filter((c) => c.repo === "octo/one" && c.number === "1" && c.body.includes("テストも足して"));
+  assert.equal(followUps.length, 1, "続きの依頼のコメントが付いた");
+  assert.equal(w.claudeRuns.filter((r) => r.bot === again).length, 0, "対応を頼まない");
+  assert.equal(abortedPosts(w, A, 1).length, before.posts + 1, "止まる前にスレッドに書く");
+  assert.equal(abortedComments(w, "octo/one", 1).length, before.comments + 1, "止まる前に課題に書く");
+});
+
+test("I7: 止める処理が書きに行っている最中に課題が立った依頼にも、書けなくてもスレッドと課題に 1 回ずつしか書きに行かない（#90・V3-1）", async (t) => {
+  const { w, bot } = await startRunning(t);
+  await request(w, bot, A, 1, 1);
+  // 依頼 2（チャンネル B）の課題の作成を待たせておく。
+  let created!: () => void;
+  w.ghCreateGate = new Promise<void>((resolve) => (created = resolve));
+  const creates = () => w.procCalls.filter((c) => c.bot === bot && c.command === "gh" && c.args[1] === "create").length;
+  w.mention({ channel: B, ts: ts(2) });
+  await bot.waitFor(() => creates() === 2, "依頼 2 の課題を作りはじめる");
+  // 止める処理が依頼 1 の課題に書きに行ったところで、依頼 2 の課題を立て、依頼の記録に止まった後の打ち切りが足されるまで待たせる。
+  let raced = false;
+  w.ghCommentGate = (repo, number) => {
+    if (raced || repo !== "octo/one" || number !== "1") return undefined;
+    raced = true;
+    created();
+    return bot.waitFor(() => w.postsTo(B, ts(2), "課題 #2 を作りました").length === 1, "依頼 2 の課題が立つ");
+  };
+  // 止める処理の書き込みを全部失敗させる。
+  w.ghComment = "fail";
+  w.failPost = (p) => p.text.startsWith("打ち切りました");
+  assert.equal(await bot.stop(1_000), 0);
+  assert.ok(raced, "止める処理が書きに行っている最中に課題を立てた");
+  assert.equal(w.issues.length, 2, "依頼 2 の課題が立った");
+  const threadTries = w.failedPosts.filter((p) => p.channel === B && p.threadTs === ts(2) && p.text.startsWith("打ち切りました")).length;
+  const issueTries = w.procCalls.filter((c) => c.bot === bot && c.command === "gh" && c.args[1] === "comment" && c.args[2] === "2" && c.args.includes("octo/two")).length;
+  assert.equal(threadTries, 1, "依頼 2 のスレッドには 1 回だけ書きに行く");
+  assert.equal(issueTries, 1, "依頼 2 の課題には 1 回だけ書きに行く");
+  const journal = JSON.parse(readFileSync(join(w.dir, "requests.json"), "utf8")) as { ts: string; state: string; thread: string; issueComment: string }[];
+  assert.deepEqual(
+    journal.filter((e) => e.ts === ts(2)).map((e) => [e.state, e.thread, e.issueComment]),
+    [["打ち切った", "まだ", "まだ"]],
+    "書けなかった先は次の起動で書く",
+  );
+});
+
 test("I8: 記録の実行の pid が生きていて始まった時刻が分からなければ、止めずに、止まるまで同じチャンネルの依頼を断り、起動の知らせに名指す", async (t) => {
   const { w, bot } = await startRunning(t);
   await request(w, bot, A, 1, 1);
