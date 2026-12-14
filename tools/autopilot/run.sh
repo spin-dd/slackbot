@@ -13,7 +13,8 @@
 #   AUTOPILOT_MAX_USD  ループの費用の上限（既定 50。none で上限なし）
 #
 # どのサブコマンドも、最初に build/autopilot/settings.json を今の spec-loop の場所で作り直す
-# （プラグインを更新しても作り直しを忘れないため）。
+# （プラグインを更新しても作り直しを忘れないため）。外側のループも、claude を起こすたびに
+# run.sh _launch を通して作り直す（回している途中にプラグインが更新されても権限が当たるように）。
 set -euo pipefail
 
 ACCOUNT="${AUTOPILOT_ACCOUNT:-alt}"
@@ -35,16 +36,22 @@ make_settings() {
   mkdir -p "$(dirname "$SETTINGS")"
   sed "s|@SPEC_LOOP_ROOT@|${SL_ROOT%/}|g" "$ROOT/tools/autopilot/settings.template.json" > "$SETTINGS"
   # spec-loop のスクリプトは scaffold.py を除いて 1 本ずつ許可する（前方一致の 1 行では点検に当たらず、
-  # 点検の一覧に無いスクリプトもある。プラグインの更新で増えても作り直しで追う）。
+  # 点検の一覧に無いスクリプトもある）。回している途中にプラグインが更新されると、次の起動は新しい版の
+  # スクリプトを呼ぶので、インストールされているすべての版を許可し、どの版の scaffold.py も拒む。
   # 連携の照合先（~/Projects/refs）の git -C も許可する（最後のコミットの日付を取る）。
-  python3 - "$SETTINGS" "${SL_ROOT%/}/scripts" "$HOME/Projects/refs" <<'PY'
+  python3 - "$SETTINGS" "$(dirname "${SL_ROOT%/}")" "$HOME/Projects/refs" <<'PY'
 import json, pathlib, sys
-path, scripts, refs = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3]
+path, versions, refs = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3]
 d = json.load(open(path))
-allow = d["permissions"]["allow"]
-for f in sorted(scripts.iterdir()):
-    if f.suffix in (".py", ".mjs") and f.name != "scaffold.py":
-        allow.append(f"Bash({'node' if f.suffix == '.mjs' else 'python3'} {f}:*)")
+allow, deny = d["permissions"]["allow"], d["permissions"]["deny"]
+for scripts in sorted(versions.glob("*/scripts")):
+    for f in sorted(scripts.iterdir()):
+        if f.name == "scaffold.py":
+            rule = f"Bash(python3 {f}:*)"
+            if rule not in deny:
+                deny.append(rule)
+        elif f.suffix in (".py", ".mjs"):
+            allow.append(f"Bash({'node' if f.suffix == '.mjs' else 'python3'} {f}:*)")
 allow.append(f"Bash(git -C {refs}/:*)")
 json.dump(d, open(path, "w"), ensure_ascii=False, indent=2)
 PY
@@ -81,7 +88,7 @@ run_loop() {
     cap=(--max-total-usd "$MAX_USD")
   fi
   exec caffeinate -i python3 "$SL/autopilot-loop.py" "$VERSION" \
-    --claude "bash $LAUNCH --account $ACCOUNT" \
+    --claude "bash $ROOT/tools/autopilot/run.sh _launch" \
     ${cap[@]+"${cap[@]}"} \
     -- --settings "$SETTINGS"
 }
@@ -101,6 +108,12 @@ case "${1:-}" in
     ;;
   loop)
     run_loop
+    ;;
+  _launch)
+    # 外側のループが claude を起こすときの口（人は打たない）。上の make_settings で、起こすたびに
+    # settings を今インストールされている spec-loop で作り直してから、長期トークンで起動する。
+    shift
+    exec bash "$LAUNCH" --account "$ACCOUNT" "$@"
     ;;
   status)
     ledger status "$VERSION" || true
