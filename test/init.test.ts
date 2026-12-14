@@ -315,6 +315,30 @@ test("C1-8: 書けなくても、前からあったファイルとフォルダ�
   assert.equal(readFileSync(join(pcDir(home), ".env"), "utf8"), "SLACK_BOT_TOKEN=x\n");
 });
 
+test("C1-8: 前からある .env を残した後で、2 つ目のファイルを置けなくても（EEXIST 以外）、巻き戻しで .env を消さない", (t) => {
+  const home = tempHome(t);
+  mkdirSync(pcDir(home), { recursive: true });
+  const secret = "SLACK_BOT_TOKEN=xoxb-kept-secret\n";
+  writeFileSync(join(pcDir(home), ".env"), secret);
+  // .env は置く段で EEXIST（残した）になり、channels.yml は置く段で EEXIST 以外の失敗にする。
+  const published: string[] = [];
+  const failing: InitFs = {
+    ...nodeInitFs,
+    publish(tmp, path) {
+      published.push(path);
+      if (path.endsWith("channels.yml")) throw Object.assign(new Error("i/o error"), { code: "EIO" });
+      nodeInitFs.publish(tmp, path);
+    },
+  };
+  const result = run(["init"], home, failing);
+  // 2 つとも置く段まで来た（.env を残した後で、channels.yml で止まった）。
+  assert.deepEqual(published, [join(pcDir(home), ".env"), join(pcDir(home), "channels.yml")]);
+  assert.notEqual(result.code, 0);
+  assert.match(result.stderr, /EIO/);
+  assert.equal(readFileSync(join(pcDir(home), ".env"), "utf8"), secret);
+  assert.deepEqual(listTree(home), [".config", join(".config", "slackbot"), join(".config", "slackbot", ".env")].sort());
+});
+
 function escape(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
