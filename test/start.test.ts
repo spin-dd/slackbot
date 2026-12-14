@@ -774,9 +774,28 @@ test("I8: 記録の実行の pid が生きていて始まった時刻が分か�
   w.mention({ channel: A, ts: ts(2) });
   await again.waitFor(() => w.postsTo(A, ts(2)).length === 1, "断る");
   assert.deepEqual(w.postsTo(A, ts(2)).map((p) => p.text), [NOT_STOPPED_REPLY]);
-  w.table.unknownStart.delete(left.pid);
-  w.table.setStoppable(left.pid, true);
+  // 止めるときも、決められない pid には送らず、記録に残す（次の起動でもう一度確かめる）。
   assert.equal(await again.stop(1_000), 0);
+  assert.deepEqual(w.table.kills.filter((k) => k.pid === left.pid), [], "止めるときも送らない");
+  assert.match(readFileSync(join(w.dir, "runs.json"), "utf8"), new RegExp(String(left.pid)), "記録に残す");
+});
+
+test("I8: 先頭の claude -p は終わったが子のグループが残った記録は、次の起動でグループごと止め、同じチャンネルの依頼を断らない", async (t) => {
+  const { w, bot } = await startRunning(t);
+  await request(w, bot, A, 1, 1);
+  const left = w.claudeRuns[0]!;
+  bot.crash();
+  // 前の bot が落ちた後、claude -p（先頭）だけが終わり、子がグループに残った。
+  w.table.orphanGroups.set(left.pid, { stoppable: true });
+  w.table.die(left.pid);
+  const again = w.bot();
+  void again.start();
+  await again.untilReady(1_000);
+  assert.ok(w.table.kills.some((k) => k.pid === left.pid && k.group), "残ったグループに送る");
+  assert.equal(w.table.groupAlive(left.pid), false, "残ったグループが止まった");
+  await request(w, again, A, 2, 2);
+  assert.equal(w.postsTo(A, ts(2), NOT_STOPPED_REPLY).length, 0, "断らない");
+  assert.equal(await again.stop(), 0);
 });
 
 test("I8: プロセス表の kill が投げても（権限が無い、など）、起動は止まらず、止められなかった実行として扱う", async (t) => {

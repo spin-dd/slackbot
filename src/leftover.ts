@@ -313,6 +313,12 @@ export class Leftovers {
           this.remove(entry);
           return;
         }
+        if (!entry.own && this.table.alive(r.pid) && (await this.table.startedAt(r.pid)) === undefined) {
+          // 前の bot の実行か使い回された別のプロセスかを決められない（始まった時刻が分からない）: 起動のときと同じく止めずに記録に残す。
+          failed.push({ ...r });
+          this.log(`前の bot の claude -p か決められない（始まった時刻が分からない）ので止めずに記録に残す: pid=${r.pid} channel=${r.channel} workdir=${r.workdir}`);
+          return;
+        }
         if (await this.kill(r)) {
           this.log(`claude -p を止めた: pid=${r.pid} channel=${r.channel} workdir=${r.workdir}`);
           this.remove(entry);
