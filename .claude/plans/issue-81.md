@@ -108,6 +108,7 @@ Issue の「受入基準」とチェックリスト 4 行（Issue の本文は�
 - 2 パス目の起点（関門に渡した HEAD）: `7b5b5752f60ff1d835838aa25715277dc942ef43`。報告 Verifier `/private/tmp/claude-503/s/700913095005/scratchpad/gate-81-verifier-2-20261214T140315Z.md`・/code-review `/private/tmp/claude-503/s/700913095005/scratchpad/gate-81-code-review-2-20261214T140315Z.md`
 - Verifier 2 パス目（sonnet）: 反証 1 件（V2-1）。/code-review 2 パス目（high）: 指摘 3 件（CR2-1〜3）。採否は下の「2 パス目の採否の表」。
 - 2 パス目の指摘対応（狭いパス）の起点: `7b5b5752f60ff1d835838aa25715277dc942ef43`（指摘対応に入る前に書いた）。
+- 2 パス目の指摘対応の終点: `64e76013bf0824df53aa5b6582dd71d6eef0aa6c`（コミットの直後に書いた）。陽性対照: `src/journal.ts` を 7b5b575 に戻すと I7（V2-1）が赤（2 回書きに行く）、戻すと緑。`npm run verify` 緑（355 件）。
 - 交絡: 実験は上の陽性対照（変異・base に戻す）と、undici の診断のチャンネルの実測（陽性: ping のフレームを送るサーバで知らせが届く。v22.22.3 は websocket 無し・v26.8.2 は有り）。
 
 ## 既知の限界・決着済みの論点
