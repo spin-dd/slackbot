@@ -1,0 +1,622 @@
+// C2 slackbot start（docs/v1/spec/cli.md の C2 のテストケース）と、#62 の F7（request.md の「F7 原則のテスト」）の入口からのテスト。
+// 入口は main(["start"])。外の世界（Slack・GitHub・Claude Code・git・プロセス表・シグナル）は test/start-fakes.ts の偽物で差し替え、
+// 設定のフォルダは一時のフォルダに作る。bot を止めるのはテストが差し替えたシグナルの口から、異常終了は Bot.crash で再現する。
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { EXIT_FAILURE, EXIT_UNREACHABLE, EXIT_USAGE, main } from "../src/cli.js";
+import { abortedIssueText } from "../src/journal.js";
+import { NOT_STOPPED_REPLY } from "../src/limit.js";
+import {
+  APP_TOKEN,
+  BOT_TOKEN,
+  CH_A,
+  CH_B,
+  ENV_OK,
+  SECRETS,
+  T0,
+  World,
+  channelsYml,
+  envWith,
+  ts,
+  type Bot,
+} from "./start-fakes.js";
+
+const A = CH_A.id!;
+const B = CH_B.id!;
+const CHANNELS_OK = channelsYml([CH_A, CH_B]);
+
+/** 出力から [誤り]・[届かなかった] の項目の名前を取る。 */
+function errorItems(text: string): string[] {
+  return text
+    .split("\n")
+    .map((l) => /^\[(誤り|届かなかった)\] ([^:　]+)/.exec(l)?.[2])
+    .filter((x): x is string => x !== undefined);
+}
+
+function lineOf(text: string, item: string): string {
+  return text.split("\n").find((l) => l.startsWith(`[誤り] ${item}:`)) ?? "";
+}
+
+function assertNoSecrets(bot: Bot): void {
+  for (const s of SECRETS) assert.ok(!bot.output().includes(s), `トークンの値が出た: ${s}\n${bot.output()}`);
+}
+
+/** 設定を書いて start を走らせ、終わるのを待つ（起動の検査で止まる場合）。 */
+async function startFails(t: { after(fn: () => void): void }, env: string | undefined, channels: string | undefined, prepare?: (w: World) => void) {
+  const w = new World(t);
+  w.config(env, channels);
+  prepare?.(w);
+  const bot = w.bot();
+  const code = await bot.start();
+  assertNoSecrets(bot);
+  return { w, bot, code, text: bot.output(), items: errorItems(bot.output()) };
+}
+
+/** 設定を書いて start を走らせ、依頼を待つまで進める。 */
+async function startRunning(t: { after(fn: () => void): void }, env = ENV_OK, channels = CHANNELS_OK, prepare?: (w: World) => void) {
+  const w = new World(t);
+  w.config(env, channels);
+  prepare?.(w);
+  const bot = w.bot();
+  void bot.start();
+  await bot.untilReady();
+  return { w, bot };
+}
+
+/** 依頼して、課題が立ち（n 番目）、claude（local なら -p）が呼ばれるまで待つ。 */
+async function request(w: World, bot: Bot, channel: string, n: number, issueNumber: number): Promise<void> {
+  w.mention({ channel, ts: ts(n) });
+  await bot.waitFor(() => w.postsTo(channel, ts(n), `課題 #${issueNumber} を作りました`).length === 1, `課題 #${issueNumber}`);
+  // 頼み文（-p は標準入力、--cloud は引数）に依頼の印（チャンネルの ID と発言の時刻）が入る。
+  const prompt = (c: World["procCalls"][number]) => c.options?.input ?? c.args.join(" ");
+  await bot.waitFor(() => w.procCalls.some((c) => c.bot === bot && c.command === "claude" && prompt(c).includes(ts(n))), `claude（依頼 ${n}）`);
+}
+
+const abortedPosts = (w: World, channel: string, n: number) => w.postsTo(channel, ts(n), "打ち切りました");
+const abortedComments = (w: World, repo: string, issue: number) =>
+  w.comments.filter((c) => c.repo === repo && c.number === String(issue) && c.body === abortedIssueText(issue));
+
+// ---- C2 のテストケース ----
+
+test("C2-1: 正しい設定で Socket Mode につなぎ（アプリのトークンで apps.connections.open・WebSocket・hello）、届いた app_mention を受付に渡して課題を立てる", async (t) => {
+  const { w, bot } = await startRunning(t);
+  const opens = w.httpCalls.filter((c) => c.req.url === "https://slack.com/api/apps.connections.open");
+  assert.ok(opens.length >= 1);
+  assert.ok(opens.every((c) => c.req.method === "POST" && c.req.headers.Authorization === `Bearer ${APP_TOKEN}`));
+  assert.equal(w.sockets.length, 1);
+  assert.match(w.sockets[0]!.url, /^wss:\/\/wss-fake\.slack\.com\//);
+  const { socket, envelopeId } = w.mention({ channel: A, ts: ts(1) });
+  await bot.waitFor(() => w.issues.length === 1 && w.postsTo(A, ts(1), "課題 #1 を作りました").length === 1, "課題を立てる");
+  assert.ok(socket.sent.includes(JSON.stringify({ envelope_id: envelopeId })), "受け取りを知らせた");
+  assert.equal(w.issues[0]!.repo, "octo/one");
+  await bot.waitFor(() => w.claudeRuns.length === 1, "claude -p");
+  assert.equal(w.claudeRuns[0]!.options?.processGroup, true, "claude -p は別のプロセスグループで起こす（Q-D-070）");
+  assert.equal(w.claudeRuns[0]!.options?.cwd, "/work/one");
+  // 接続の URL（接続の鍵を含む）はログに出さない
+  assert.ok(!bot.output().includes("ticket="), bot.output());
+  assert.equal(await bot.stop(), 0);
+  assertNoSecrets(bot);
+});
+
+test("C2-2: 実行の方法が無いチャンネルを名指して 1 で終わり、WebSocket を開かない", async (t) => {
+  const r = await startFails(t, ENV_OK, channelsYml([{ ...CH_A, mode: undefined }, CH_B]));
+  assert.equal(r.code, EXIT_FAILURE);
+  assert.match(lineOf(r.text, "実行の方法"), /チャンネル C0000000001/);
+  assert.equal(r.w.sockets.length, 0);
+});
+
+test("C2-3: local の作業フォルダが別のリポジトリの clone なら、そのチャンネルを名指して 1", async (t) => {
+  const r = await startFails(t, ENV_OK, CHANNELS_OK, (w) => w.git.set("/work/one", "git@github.com:octo/other.git"));
+  assert.equal(r.code, EXIT_FAILURE);
+  assert.match(lineOf(r.text, "作業フォルダ"), /チャンネル C0000000001.*別のリポジトリ/);
+  assert.equal(r.w.sockets.length, 0);
+});
+
+test("C2-6: SLACK_BOT_TOKEN が誤りなら 1 で、端末の出力・ログにトークンの値が出ない", async (t) => {
+  const r = await startFails(t, ENV_OK, CHANNELS_OK, (w) => w.rejectedTokens.add(BOT_TOKEN));
+  assert.equal(r.code, EXIT_FAILURE);
+  assert.ok(r.items.includes("Slack への接続"), r.text);
+  assert.match(lineOf(r.text, "Slack への接続"), /SLACK_BOT_TOKEN/);
+  assert.equal(r.w.sockets.length, 0);
+  // assertNoSecrets は startFails の中で見た。陽性対照: 設定のファイルにはトークンがある（出力に出うる値を運んでいる）
+  assert.ok(readFileSync(join(r.w.dir, ".env"), "utf8").includes(BOT_TOKEN));
+});
+
+test("C2-7: 動いている bot（local の依頼 1 が対応中）があるとき、2 つ目は「既に動いている」で 1、依頼 1 の claude -p は止められず、2 つ目は Slack にも GitHub にも書かない", async (t) => {
+  const { w, bot } = await startRunning(t);
+  await request(w, bot, A, 1, 1);
+  const runsBefore = readFileSync(join(w.dir, "runs.json"), "utf8");
+  const before = { posts: w.posts.length, comments: w.comments.length, issues: w.issues.length };
+  const second = w.bot();
+  const code = await second.start();
+  assert.equal(code, EXIT_FAILURE);
+  assert.match(second.output(), /既に動いている/);
+  assert.deepEqual(w.table.kills, [], "止める指定・kill を出さない");
+  assert.equal(w.claudeRuns[0]!.ended, false);
+  assert.deepEqual({ posts: w.posts.length, comments: w.comments.length, issues: w.issues.length }, before);
+  assert.deepEqual(w.httpCalls.filter((c) => c.bot === second), [], "2 つ目は Slack に何も問い合わせない");
+  assert.deepEqual(w.procCalls.filter((c) => c.bot === second), [], "2 つ目は gh・claude・git を走らせない");
+  assert.equal(readFileSync(join(w.dir, "runs.json"), "utf8"), runsBefore, "実行の記録を書き換えない");
+  assert.equal(await bot.stop(), 0);
+});
+
+test("C2-8: 前の bot が異常終了して残った錠（持ち主が死んでいる・pid が使い回された）があっても起動する", async (t) => {
+  for (const kind of ["死んでいる", "使い回された"] as const) {
+    const w = new World(t);
+    w.config(ENV_OK, CHANNELS_OK);
+    const stalePid = w.allocPid();
+    if (kind === "使い回された") w.table.add(stalePid, new Date(T0.getTime() + 3_600_000)); // 別のプロセスが同じ pid で生きている
+    writeFileSync(join(w.dir, "start.lock"), `${JSON.stringify({ pid: stalePid, startedAt: T0.toISOString() })}\n`);
+    const bot = w.bot();
+    void bot.start();
+    await bot.untilReady();
+    const lock = JSON.parse(readFileSync(join(w.dir, "start.lock"), "utf8")) as { pid: number };
+    assert.equal(lock.pid, bot.pid, kind);
+    assert.deepEqual(w.table.kills, [], "残った錠の持ち主を止めない");
+    assert.equal(await bot.stop(), 0);
+  }
+});
+
+test("C2-9: 時間の上限 0・1・1440・1441・05・５・5.0・-0 のうち 1 と 1440 だけで起動し、ほかは時間の上限を名指して 1", async (t) => {
+  for (const value of ["0", "1", "1440", "1441", "05", "５", "5.0", "-0"]) {
+    const env = envWith(`TIME_LIMIT_MINUTES=${value}\n`);
+    if (value === "1" || value === "1440") {
+      const { bot } = await startRunning(t, env);
+      assert.match(bot.out, new RegExp(`時間の上限 ${value} 分`));
+      assert.equal(await bot.stop(), 0);
+      continue;
+    }
+    const r = await startFails(t, env, CHANNELS_OK);
+    assert.equal(r.code, EXIT_FAILURE, value);
+    assert.deepEqual(r.items, ["時間の上限"], value);
+    assert.equal(r.w.sockets.length, 0, value);
+  }
+});
+
+test("C2-10: 2 つのチャンネルが同じ作業フォルダなら 2 つを名指して 1", async (t) => {
+  const r = await startFails(t, ENV_OK, channelsYml([CH_A, { ...CH_B, workdir: "/work/one" }]));
+  assert.equal(r.code, EXIT_FAILURE);
+  assert.match(lineOf(r.text, "同じ作業フォルダ"), /チャンネル C0000000001.*と.*チャンネル C0000000002/);
+  assert.equal(r.w.sockets.length, 0);
+});
+
+test("C2-11: 許可リストが空なら許可リストを名指して 1", async (t) => {
+  const r = await startFails(t, ENV_OK, channelsYml([CH_A, CH_B], "[]"));
+  assert.equal(r.code, EXIT_FAILURE);
+  assert.deepEqual(r.items, ["許可リスト"]);
+  assert.equal(r.w.sockets.length, 0);
+});
+
+test("C2-12: cloud のチャンネルに作業フォルダが無ければ、そのチャンネルを名指して 1", async (t) => {
+  const r = await startFails(t, ENV_OK, channelsYml([CH_A, { ...CH_B, mode: "cloud", workdir: undefined }]));
+  assert.equal(r.code, EXIT_FAILURE);
+  assert.match(lineOf(r.text, "作業フォルダ"), /チャンネル C0000000002.*workdir/);
+  assert.equal(r.w.sockets.length, 0);
+});
+
+test("C2-13: .env が無ければ .env と slackbot init を知らせて 1、Slack のトークン・時間の上限を名指さない", async (t) => {
+  const r = await startFails(t, undefined, CHANNELS_OK);
+  assert.equal(r.code, EXIT_FAILURE);
+  assert.match(lineOf(r.text, "設定のファイル"), /\.config\/slackbot\/\.env/);
+  assert.match(r.text, /slackbot init/);
+  assert.ok(!r.items.includes("Slack のトークン") && !r.items.includes("時間の上限") && !r.items.includes("Slack への接続"), r.text);
+  assert.deepEqual(r.items, ["設定のファイル"]);
+  assert.equal(r.w.sockets.length, 0);
+});
+
+test("C2-14: 作業のリポジトリが spin-dd なら owner/name の形を知らせて 1", async (t) => {
+  const r = await startFails(t, ENV_OK, channelsYml([{ ...CH_A, repo: "spin-dd" }, CH_B]));
+  assert.equal(r.code, EXIT_FAILURE);
+  assert.match(lineOf(r.text, "作業のリポジトリ"), /owner\/name/);
+  assert.equal(r.w.sockets.length, 0);
+});
+
+test("C2-15: 時間の上限と許可リストの誤りを両方並べる", async (t) => {
+  const r = await startFails(t, envWith(""), channelsYml([CH_A, CH_B], "[]"));
+  assert.equal(r.code, EXIT_FAILURE);
+  assert.deepEqual(r.items.sort(), ["時間の上限", "許可リスト"].sort());
+});
+
+test("C2-16: ネットワークが切れていれば、つながらないと知らせて 3（1 と違う）", async (t) => {
+  const r = await startFails(t, ENV_OK, CHANNELS_OK, (w) => (w.slack = "down"));
+  assert.equal(r.code, EXIT_UNREACHABLE);
+  assert.notEqual(EXIT_UNREACHABLE, EXIT_FAILURE);
+  assert.match(r.text, /Slack につながらない/);
+  assert.deepEqual(r.items, ["Slack への接続"]);
+  assert.equal(r.w.sockets.length, 0);
+  // 検査を通った後に、Socket Mode の最初の接続ができない（hello が来ない）ときも 3
+  const w = new World(t);
+  w.config(ENV_OK, CHANNELS_OK);
+  w.hello = false;
+  const bot = w.bot();
+  void bot.start();
+  await bot.waitFor(() => bot.code !== undefined, "終わる", 5_000);
+  assert.equal(bot.code, EXIT_UNREACHABLE, bot.output());
+  assert.match(bot.output(), /Slack につながらない/);
+  assert.ok(!bot.ready);
+});
+
+test("C2-17: チャンネルの ID #general なら、チャンネルの ID を名指して 1", async (t) => {
+  const r = await startFails(t, ENV_OK, channelsYml([{ ...CH_A, id: "#general" }, CH_B]));
+  assert.equal(r.code, EXIT_FAILURE);
+  assert.deepEqual(r.items, ["チャンネルの ID"]);
+  assert.equal(r.w.sockets.length, 0);
+});
+
+test("C2-18: 同じチャンネルの ID が 2 回なら、その ID を名指して 1", async (t) => {
+  const r = await startFails(t, ENV_OK, channelsYml([CH_A, { ...CH_B, id: A }]));
+  assert.equal(r.code, EXIT_FAILURE);
+  assert.match(lineOf(r.text, "チャンネルの ID"), /C0000000001 が 2 回/);
+  assert.equal(r.w.sockets.length, 0);
+});
+
+test("C2-19: 許可リストに @taro なら許可リストを名指して 1", async (t) => {
+  const r = await startFails(t, ENV_OK, channelsYml([CH_A, CH_B], '["@taro"]'));
+  assert.equal(r.code, EXIT_FAILURE);
+  assert.deepEqual(r.items, ["許可リスト"]);
+  assert.equal(r.w.sockets.length, 0);
+});
+
+test("C2-20: 同じ設定で 2 つを同時に起こすと、依頼を待つのは 1 つだけで、もう 1 つは「既に動いている」で 1", async (t) => {
+  const w = new World(t);
+  w.config(ENV_OK, CHANNELS_OK);
+  const one = w.bot();
+  const two = w.bot();
+  void one.start();
+  void two.start();
+  await one.waitFor(() => (one.ready || one.code !== undefined) && (two.ready || two.code !== undefined), "片方が待ち、片方が終わる");
+  const [winner, loser] = one.ready ? [one, two] : [two, one];
+  assert.equal(winner.ready, true);
+  assert.equal(loser.ready, false);
+  assert.equal(loser.code, EXIT_FAILURE);
+  assert.match(loser.output(), /既に動いている/);
+  assert.equal(w.sockets.length, 1, "Socket Mode につなぐのは 1 つだけ");
+  assert.equal(await winner.stop(), 0);
+});
+
+test("C2-21: slackbot strat・slackbot start --foo・slackbot は使い方を出して 0 以外", async (t) => {
+  const w = new World(t);
+  w.config(ENV_OK, CHANNELS_OK);
+  for (const argv of [["strat"], ["start", "--foo"], []]) {
+    const bot = w.bot();
+    const code = await bot.start(argv);
+    assert.notEqual(code, 0, argv.join(" "));
+    assert.equal(code, EXIT_USAGE, argv.join(" "));
+    assert.match(bot.err, /使い方: slackbot/);
+    assert.match(bot.err, /start/);
+  }
+  assert.deepEqual(w.httpCalls, []);
+  assert.deepEqual(w.procCalls, []);
+  assert.throws(() => readFileSync(join(w.dir, "start.lock")), /ENOENT/, "錠を作らない");
+  // 引数の誤りは本物の口を作る前に返す（main をそのまま呼んでも同じ）
+  let stderr = "";
+  assert.equal(await main(["start", "--foo"], { stdout: () => {}, stderr: (s) => (stderr += s) }, { home: w.home }), EXIT_USAGE);
+  assert.match(stderr, /使い方/);
+});
+
+test("C2-22: 許可リスト u012abcdef で起動し、U012ABCDEF の依頼に課題を立てて返す", async (t) => {
+  const { w, bot } = await startRunning(t, ENV_OK, channelsYml([CH_A, CH_B], "[u012abcdef]"));
+  w.mention({ channel: A, user: "U012ABCDEF", ts: ts(1) });
+  await bot.waitFor(() => w.postsTo(A, ts(1), "課題 #1 を作りました").length === 1, "課題を立てて返す");
+  assert.equal(w.issues.length, 1);
+  assert.equal(await bot.stop(), 0);
+});
+
+test("C2-23: 時間の上限の欄が無い・値が空なら、どちらも時間の上限を名指して 1、WebSocket を開かない", async (t) => {
+  for (const env of [envWith(""), envWith("TIME_LIMIT_MINUTES=\n")]) {
+    const r = await startFails(t, env, CHANNELS_OK);
+    assert.equal(r.code, EXIT_FAILURE);
+    assert.deepEqual(r.items, ["時間の上限"]);
+    assert.equal(r.w.sockets.length, 0);
+  }
+});
+
+/** 依頼 1 を local の A で対応中にし、対応を頼んだ時刻を返す。 */
+async function workingOnA(w: World, bot: Bot): Promise<Date> {
+  w.mention({ channel: A, ts: ts(1) });
+  await bot.waitFor(() => w.claudeRuns.length === 1, "claude -p");
+  return bot.clock.now();
+}
+
+test("C2-24: 時間の上限の行が「名前 = 10」「名前=20」なら起動し、上限は 20 分（10 分＋1 秒では打ち切らず、20 分＋1 秒で打ち切る）", async (t) => {
+  const { w, bot } = await startRunning(t, envWith("TIME_LIMIT_MINUTES = 10\nTIME_LIMIT_MINUTES=20\n"));
+  assert.match(bot.out, /時間の上限 20 分/);
+  const began = await workingOnA(w, bot);
+  await bot.clock.advanceTo(began, 10 * 60_000 + 1_000);
+  await bot.clock.advance(15_000); // 打ち切るなら、コメントを読む待ちと止める待ちを過ぎている
+  assert.equal(abortedPosts(w, A, 1).length, 0, "10 分＋1 秒では打ち切らない");
+  await bot.clock.advanceTo(began, 20 * 60_000 + 1_000);
+  await bot.waitFor(() => abortedPosts(w, A, 1).length === 1, "20 分＋1 秒で打ち切る", 1_000);
+  assert.equal(await bot.stop(), 0);
+});
+
+test("C2-25: 全角空白で囲んだ 15 を 15 分として起動する（15 分＋1 秒で打ち切る）", async (t) => {
+  const { w, bot } = await startRunning(t, envWith("TIME_LIMIT_MINUTES=　15　\n"));
+  assert.match(bot.out, /時間の上限 15 分/);
+  const began = await workingOnA(w, bot);
+  await bot.clock.advanceTo(began, 15 * 60_000);
+  await bot.clock.advance(0);
+  assert.equal(abortedPosts(w, A, 1).length, 0, "15 分ちょうどでは打ち切らない");
+  await bot.clock.advanceTo(began, 15 * 60_000 + 1_000);
+  await bot.waitFor(() => abortedPosts(w, A, 1).length === 1, "15 分＋1 秒で打ち切る", 1_000);
+  assert.equal(await bot.stop(), 0);
+});
+
+test("C2-26: origin が https://gitlab.com/O/R.git なら、そのチャンネルを名指して 1", async (t) => {
+  const r = await startFails(t, ENV_OK, CHANNELS_OK, (w) => w.git.set("/work/one", "https://gitlab.com/octo/one.git"));
+  assert.equal(r.code, EXIT_FAILURE);
+  assert.match(lineOf(r.text, "作業フォルダ"), /チャンネル C0000000001/);
+  assert.equal(r.w.sockets.length, 0);
+});
+
+test("C2-27: 実行の方法 Cloud で起動し、依頼を claude --cloud に頼む", async (t) => {
+  const { w, bot } = await startRunning(t, ENV_OK, channelsYml([{ ...CH_A, mode: "Cloud" }, CH_B]));
+  w.mention({ channel: A, ts: ts(1) });
+  await bot.waitFor(() => w.procCalls.some((c) => c.command === "claude"), "claude");
+  const calls = w.procCalls.filter((c) => c.command === "claude");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.args[0], "--cloud");
+  assert.equal(calls[0]!.options?.cwd, "/work/one");
+  assert.equal(w.claudeRuns.length, 0, "claude -p を起こさない");
+  assert.equal(await bot.stop(), 0);
+});
+
+test("C2-28: 許可リストが 1 つの文字列なら channels.yml と許可リスト（allowed_users）を名指して 1、WebSocket を開かない", async (t) => {
+  const r = await startFails(t, ENV_OK, channelsYml([CH_A, CH_B], "U0123456789"));
+  assert.equal(r.code, EXIT_FAILURE);
+  assert.match(lineOf(r.text, "設定のファイルの読み方"), /channels\.yml の allowed_users が並びでない/);
+  assert.equal(r.w.sockets.length, 0);
+});
+
+test("C2-29: .env に = の無い行 SLACK_BOT_TOKEN があれば、.env とその行を名指して 1、トークンの値が出ない", async (t) => {
+  const r = await startFails(t, `SLACK_BOT_TOKEN\nSLACK_APP_TOKEN=${APP_TOKEN}\nTIME_LIMIT_MINUTES=30\n`, CHANNELS_OK);
+  assert.equal(r.code, EXIT_FAILURE);
+  assert.match(lineOf(r.text, "設定のファイルの読み方"), /\.env の 1 行目 ?に「=」が無い/);
+  assert.ok(!r.text.includes(APP_TOKEN));
+  assert.equal(r.w.sockets.length, 0);
+});
+
+test("C2-30: bot がチャンネルに加わっていなくても起動する（conversations.info を呼ばない）", async (t) => {
+  // 偽の Slack は conversations.info に応えない（呼べば加わっていないことになる）。ログインの確かめ（gh・claude）も起動の検査に無い。
+  const { w, bot } = await startRunning(t);
+  assert.deepEqual(w.httpCalls.filter((c) => c.req.url.endsWith("/conversations.info")), []);
+  assert.deepEqual(w.procCalls.filter((c) => (c.command === "gh" && c.args[0] !== "issue") || c.command === "claude"), []);
+  assert.equal(await bot.stop(), 0);
+});
+
+test("C2-31: channels.yml が読めず時間の上限も無ければ、channels.yml と時間の上限を名指し、許可リスト・チャンネルの ID を名指さずに 1", async (t) => {
+  const r = await startFails(t, envWith(""), "allowed_users: [U1\nchannels: :\n");
+  assert.equal(r.code, EXIT_FAILURE);
+  assert.match(lineOf(r.text, "設定のファイルの読み方"), /channels\.yml/);
+  assert.deepEqual(r.items.sort(), ["時間の上限", "設定のファイルの読み方"].sort());
+  assert.equal(r.w.sockets.length, 0);
+});
+
+test("C2-32: channels.yml が無ければ、それと slackbot init を知らせて 1、channels.yml の項目を名指さず、WebSocket を開かない", async (t) => {
+  const r = await startFails(t, ENV_OK, undefined);
+  assert.equal(r.code, EXIT_FAILURE);
+  assert.match(lineOf(r.text, "設定のファイル"), /channels\.yml/);
+  assert.match(r.text, /slackbot init/);
+  assert.deepEqual(r.items, ["設定のファイル"]);
+  assert.equal(r.w.sockets.length, 0);
+});
+
+test("C2-33: ID C012ABCDEF と c012abcdef があれば、同じ ID が 2 回としてチャンネルの ID を名指して 1", async (t) => {
+  const r = await startFails(t, ENV_OK, channelsYml([{ ...CH_A, id: "C012ABCDEF" }, { ...CH_B, id: "c012abcdef" }]));
+  assert.equal(r.code, EXIT_FAILURE);
+  assert.match(lineOf(r.text, "チャンネルの ID"), /2 回/);
+  assert.equal(r.w.sockets.length, 0);
+});
+
+// ---- #62 の F7（入口から）----
+
+test("F7-4: Slack のトークンの誤りで起動に失敗したとき、bot のログ（端末の出力）にトークンの値が出ない", async (t) => {
+  const r = await startFails(t, ENV_OK, CHANNELS_OK, (w) => {
+    w.rejectedTokens.add(BOT_TOKEN);
+    w.rejectedTokens.add(APP_TOKEN);
+  });
+  assert.equal(r.code, EXIT_FAILURE);
+  assert.match(r.text, /SLACK_BOT_TOKEN を Slack が受け付けない/);
+  for (const s of SECRETS) assert.ok(!r.bot.out.includes(s) && !r.bot.err.includes(s));
+  // 陽性対照: 偽の Slack にはトークンの値が届いている（出力に出うる値を運んでいる）
+  assert.ok(r.w.httpCalls.some((c) => c.req.headers.Authorization === `Bearer ${BOT_TOKEN}`));
+});
+
+test("F7-5: チャンネル A・B の依頼が対応中に止めて（SIGINT）起動し直すと、2 つのスレッドと課題に「打ち切った」が 1 回ずつ", async (t) => {
+  const { w, bot } = await startRunning(t);
+  await request(w, bot, A, 1, 1);
+  await request(w, bot, B, 2, 2);
+  assert.equal(await bot.stop(), 0);
+  assert.ok(w.claudeRuns.every((r) => r.ended), "止めるときに claude -p も止める");
+  const again = w.bot();
+  void again.start();
+  await again.untilReady();
+  assert.equal(abortedPosts(w, A, 1).length, 1);
+  assert.equal(abortedPosts(w, B, 2).length, 1);
+  assert.equal(abortedComments(w, "octo/one", 1).length, 1);
+  assert.equal(abortedComments(w, "octo/two", 2).length, 1);
+  assert.equal(await again.stop(), 0);
+  assert.equal(abortedPosts(w, A, 1).length + abortedPosts(w, B, 2).length, 2);
+});
+
+test("F7-6: 止まるときに GitHub が応えず、応えるようになってから起動すると、課題に「打ち切った」が 1 回", async (t) => {
+  const { w, bot } = await startRunning(t);
+  await request(w, bot, A, 1, 1);
+  w.ghComment = "fail";
+  assert.equal(await bot.stop(), 0);
+  assert.equal(abortedComments(w, "octo/one", 1).length, 0);
+  assert.equal(abortedPosts(w, A, 1).length, 1, "スレッドには止まるときに書いた");
+  w.ghComment = "ok";
+  const again = w.bot();
+  void again.start();
+  await again.untilReady();
+  assert.equal(abortedComments(w, "octo/one", 1).length, 1);
+  assert.equal(abortedPosts(w, A, 1).length, 1, "スレッドには書き直さない");
+  assert.equal(await again.stop(), 0);
+});
+
+test("F7-7: 止まるときも次の起動のときも GitHub が応えないと、書けなかったことがログに残り、その後は書き直さない", async (t) => {
+  const { w, bot } = await startRunning(t);
+  await request(w, bot, A, 1, 1);
+  w.ghComment = "fail";
+  assert.equal(await bot.stop(), 0);
+  const again = w.bot();
+  void again.start();
+  await again.untilReady();
+  assert.match(again.err, /課題に書けなかったので、もう書き直さない: repo=octo\/one issue=#1/);
+  assert.equal(await again.stop(), 0);
+  w.ghComment = "ok";
+  const third = w.bot();
+  void third.start();
+  await third.untilReady();
+  assert.deepEqual(w.procCalls.filter((c) => c.bot === third && c.command === "gh" && c.args[1] === "comment"), [], "書き直さない");
+  assert.equal(abortedComments(w, "octo/one", 1).length, 0);
+  assert.equal(await third.stop(), 0);
+});
+
+test("F7-8: 何も書けずに止まった（止める処理を通らない）後に起動すると、スレッドと課題に「打ち切った」が 1 回ずつ", async (t) => {
+  const { w, bot } = await startRunning(t);
+  await request(w, bot, A, 1, 1);
+  bot.crash();
+  assert.equal(abortedPosts(w, A, 1).length, 0);
+  const again = w.bot();
+  void again.start();
+  await again.untilReady();
+  assert.equal(abortedPosts(w, A, 1).length, 1);
+  assert.equal(abortedComments(w, "octo/one", 1).length, 1);
+  assert.equal(await again.stop(), 0);
+  assert.equal(abortedPosts(w, A, 1).length, 1);
+  assert.equal(abortedComments(w, "octo/one", 1).length, 1);
+});
+
+test("F7-10: 異常終了で残った claude -p を起動した bot が止め、依頼 1 に「打ち切った」が 1 回ずつ、同じチャンネルの依頼 2 は断られずに対応中", async (t) => {
+  const { w, bot } = await startRunning(t);
+  await request(w, bot, A, 1, 1);
+  const left = w.claudeRuns[0]!;
+  bot.crash();
+  assert.equal(left.ended, false, "claude -p が残った");
+  const again = w.bot();
+  void again.start();
+  await again.untilReady();
+  assert.equal(left.ended, true, "起動した bot が止めた");
+  assert.ok(w.table.kills.some((k) => k.pid === left.pid && k.group), "グループごと止める");
+  assert.equal(abortedPosts(w, A, 1).length, 1);
+  assert.equal(abortedComments(w, "octo/one", 1).length, 1);
+  await request(w, again, A, 2, 2);
+  assert.equal(w.postsTo(A, ts(2), NOT_STOPPED_REPLY).length, 0);
+  assert.equal(w.claudeRuns.length, 2, "依頼 2 は対応中（claude -p を頼んだ）");
+  assert.equal(await again.stop(), 0);
+});
+
+test("F7-19: 上限で止められず「打ち切った」を書いた依頼 1 の実行を、止める bot も止められず、起動した bot が止めた後、依頼 1 にはもう何も書かれず、依頼 2 は対応中", async (t) => {
+  const { w, bot } = await startRunning(t, envWith("TIME_LIMIT_MINUTES=1\n"), CHANNELS_OK, (world) => (world.stoppable = false));
+  const began = await workingOnA(w, bot);
+  const left = w.claudeRuns[0]!;
+  await bot.clock.advanceTo(began, 61_000);
+  await bot.waitFor(() => abortedPosts(w, A, 1).length === 1 && abortedComments(w, "octo/one", 1).length === 1, "上限で打ち切る", 1_000);
+  await bot.waitFor(() => /claude -p を止められなかった/.test(bot.err), "上限で止められない", 1_000);
+  assert.equal(await bot.stop(), 0); // 止める bot も止められない
+  assert.equal(left.ended, false);
+  assert.match(readFileSync(join(w.dir, "runs.json"), "utf8"), new RegExp(`"pid": ${left.pid}`), "記録に残す");
+  w.table.setStoppable(left.pid, true);
+  const again = w.bot();
+  void again.start();
+  await again.untilReady();
+  assert.equal(left.ended, true, "起動した bot が止めた");
+  w.stoppable = true;
+  await request(w, again, A, 2, 2);
+  assert.equal(w.postsTo(A, ts(2), NOT_STOPPED_REPLY).length, 0);
+  assert.equal(abortedPosts(w, A, 1).length, 1, "依頼 1 のスレッドにはもう何も書かない");
+  assert.equal(abortedComments(w, "octo/one", 1).length, 1, "依頼 1 の課題にはもう何も書かない");
+  assert.equal(w.postsTo(A, ts(1)).length, 2, "課題を作った知らせと打ち切りの 2 つだけ");
+  assert.equal(await again.stop(), 0);
+});
+
+/** F7-11・12・14 の前提: local の依頼 1 が対応中に bot が異常終了して claude -p が残り、起動した bot がそれを止められない。 */
+async function unstoppableLeftover(t: { after(fn: () => void): void }, prepare?: (w: World) => void) {
+  const { w, bot } = await startRunning(t, ENV_OK, CHANNELS_OK, (world) => {
+    world.stoppable = false;
+    prepare?.(world);
+  });
+  await request(w, bot, A, 1, 1);
+  const left = w.claudeRuns[0]!;
+  bot.crash();
+  const again = w.bot();
+  void again.start();
+  await again.untilReady(1_000);
+  assert.equal(left.ended, false, "起動した bot も止められない");
+  w.stoppable = true;
+  return { w, bot: again, left };
+}
+
+test("F7-11: 残った実行を起動した bot が止められないと、同じチャンネルの依頼 2 は課題が立たず「前の実行が止まっていない」で断られる", async (t) => {
+  const { w, bot } = await unstoppableLeftover(t);
+  w.mention({ channel: A, ts: ts(2) });
+  await bot.waitFor(() => w.postsTo(A, ts(2)).length === 1, "断る");
+  assert.deepEqual(w.postsTo(A, ts(2)).map((p) => p.text), [NOT_STOPPED_REPLY]);
+  assert.equal(w.issues.length, 1, "依頼 2 の課題は立たない");
+  assert.equal(await bot.stop(1_000), 0);
+});
+
+test("F7-12: F7-11 の後に残った実行が止まると、依頼 4 は断られずに対応中、断られた依頼 2 は動かない", async (t) => {
+  const { w, bot, left } = await unstoppableLeftover(t);
+  w.mention({ channel: A, ts: ts(2) });
+  await bot.waitFor(() => w.postsTo(A, ts(2), NOT_STOPPED_REPLY).length === 1, "依頼 2 を断る");
+  w.table.die(left.pid); // 残った実行が止まる
+  await bot.waitFor(() => /残った実行が止まった/.test(bot.err), "見張りが止まったと気づく", 1_000);
+  await request(w, bot, A, 4, 2);
+  assert.equal(w.postsTo(A, ts(4), NOT_STOPPED_REPLY).length, 0);
+  assert.equal(w.issues.length, 2, "依頼 1 と依頼 4 の課題だけ");
+  const prompts = w.claudeRuns.map((r) => r.options?.input ?? "");
+  assert.equal(prompts.filter((p) => p.includes(ts(2))).length, 0, "断られた依頼 2 は動かない");
+  assert.equal(prompts.filter((p) => p.includes(ts(4))).length, 1);
+  assert.equal(await bot.stop(1_000), 0);
+});
+
+test("F7-14: F7-11 と同じで Slack への返信が失敗すると、「前の実行が止まっていない」は送り直されずログに残り、依頼 2 の課題は立たない", async (t) => {
+  const { w, bot } = await unstoppableLeftover(t);
+  w.failPost = (p) => p.threadTs === ts(2);
+  w.mention({ channel: A, ts: ts(2) });
+  await bot.waitFor(() => w.failedPosts.length === 1, "返信を試す");
+  await bot.clock.advance(60_000);
+  await bot.waitFor(() => /スレッドに返せなかった: channel=C0000000001 thread=/.test(bot.err), "ログに残す");
+  assert.equal(w.failedPosts.length, 1, "送り直さない");
+  assert.equal(w.failedPosts[0]!.text, NOT_STOPPED_REPLY);
+  assert.equal(w.issues.length, 1, "依頼 2 の課題は立たない");
+  assert.equal(await bot.stop(1_000), 0);
+});
+
+test("F7-15: Ctrl-C で止めるときに止められず、起動した bot も止められないと、依頼 2 は「前の実行が止まっていない」で断られ、起動の知らせに作業フォルダが名指される", async (t) => {
+  const { w, bot } = await startRunning(t, ENV_OK, CHANNELS_OK, (world) => (world.stoppable = false));
+  await request(w, bot, A, 1, 1);
+  const left = w.claudeRuns[0]!;
+  assert.equal(await bot.stop(1_000), 0);
+  assert.equal(left.ended, false, "Ctrl-C で止めるときに止められない");
+  const again = w.bot();
+  void again.start();
+  await again.untilReady(1_000);
+  assert.equal(left.ended, false, "起動した bot も止められない");
+  assert.match(again.out, /止められなかった: 作業フォルダ \/work\/one/);
+  w.mention({ channel: A, ts: ts(2) });
+  await again.waitFor(() => w.postsTo(A, ts(2)).length === 1, "断る");
+  assert.deepEqual(w.postsTo(A, ts(2)).map((p) => p.text), [NOT_STOPPED_REPLY]);
+  assert.equal(await again.stop(1_000), 0);
+});
+
+test("F7-18: チャンネル A を設定から消して起動し、残った実行を止められないと、起動の知らせに作業フォルダが名指され、ほかのチャンネルの依頼は進む", async (t) => {
+  const { w, bot } = await startRunning(t, ENV_OK, CHANNELS_OK, (world) => (world.stoppable = false));
+  await request(w, bot, A, 1, 1);
+  bot.crash();
+  w.config(ENV_OK, channelsYml([CH_B]));
+  w.stoppable = true;
+  const again = w.bot();
+  void again.start();
+  await again.untilReady(1_000);
+  assert.match(again.out, /止められなかった: 作業フォルダ \/work\/one/);
+  await request(w, again, B, 2, 2);
+  assert.equal(w.issues[1]!.repo, "octo/two");
+  assert.equal(w.postsTo(B, ts(2), NOT_STOPPED_REPLY).length, 0);
+  assert.equal(await again.stop(1_000), 0);
+});

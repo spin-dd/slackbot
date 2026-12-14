@@ -75,3 +75,66 @@ test("止める指定: 子が自分で終わった後（孫が標準出力を握
   assert.equal(result.code, 0);
   assert.ok(Date.now() - abortedAt < 2_000, `${Date.now() - abortedAt} ms で返った`);
 });
+
+// ---- プロセスグループ（C2 slackbot start・#36。仕様の穴 Q-D-070 で推奨の A に決めた: 孫まで止める）----
+
+/** 孫（終わらない node）を起こし、孫の pid を標準エラーに書いてから待ち続ける子。孫は標準入出力を握らない。 */
+const SPAWN_GRANDCHILD =
+  "const c = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' }); process.stderr.write(String(c.pid)); setInterval(() => {}, 1000)";
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function untilDead(pid: number, ms: number): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (!isAlive(pid)) return true;
+    await wait(50);
+  }
+  return !isAlive(pid);
+}
+
+test("R2: プロセスグループで起こした子が起こした孫も、止める指定で止まる（onSpawn は子の pid を受ける）", { timeout: 15_000 }, async () => {
+  const controller = new AbortController();
+  let spawned: number | undefined;
+  const running = runner().run(process.execPath, ["-e", SPAWN_GRANDCHILD], {
+    signal: controller.signal,
+    processGroup: true,
+    onSpawn: (pid) => (spawned = pid),
+  });
+  assert.equal(typeof spawned, "number", "起こした直後に pid を受ける");
+  await wait(500); // 子が孫を起こすまで
+  controller.abort();
+  const result = await Promise.race([running, wait(STOP_KILL_AFTER_MS + 3_000).then(() => undefined)]);
+  if (result === undefined) {
+    // 止まらなかった: 子を残さずに落とす（子は孫を道連れにしない。孫の pid は分からない）
+    if (spawned !== undefined && isAlive(spawned)) process.kill(spawned, "SIGKILL");
+    assert.fail("止める指定で子が止まらない");
+  }
+  assert.notEqual(result.code, 0);
+  const grandchild = Number(result.stderr);
+  assert.ok(Number.isInteger(grandchild) && grandchild > 0, `孫の pid: ${result.stderr}`);
+  assert.ok(await untilDead(grandchild, 3_000), "孫も止まる");
+  assert.ok(!isAlive(spawned!), "子も止まる");
+});
+
+test("R2: 陽性対照: プロセスグループで起こさなければ、止める指定で子が止まっても孫は残る", { timeout: 15_000 }, async () => {
+  const controller = new AbortController();
+  const running = runner().run(process.execPath, ["-e", SPAWN_GRANDCHILD], { signal: controller.signal });
+  await wait(500);
+  controller.abort();
+  const result = await running;
+  const grandchild = Number(result.stderr);
+  assert.ok(Number.isInteger(grandchild) && grandchild > 0, `孫の pid: ${result.stderr}`);
+  try {
+    assert.equal(await untilDead(grandchild, 1_000), false, "孫は残る（このテストの子は本当に孫を起こしている）");
+  } finally {
+    if (isAlive(grandchild)) process.kill(grandchild, "SIGKILL");
+  }
+});

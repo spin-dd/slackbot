@@ -1,0 +1,178 @@
+// 本物の Slack の口（src/slack-real.ts）を、偽の HTTP・WebSocket で確かめる。本物の Slack には繋がない。
+// 形は Slack の資料（chat.postMessage・Socket Mode の hello・events_api・disconnect）に当てたもの（本物での見え方は未証明。計画の「未証明」）。
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { MentionEvent } from "../src/accept.js";
+import type { HttpClient, HttpRequest, HttpResponse } from "../src/check.js";
+import { SlackApiError, isSlackRefusal } from "../src/deps.js";
+import {
+  HELLO_WAIT_MS,
+  SocketMode,
+  createRealWebSocket,
+  createSlackWebClient,
+  type SocketConnection,
+  type SocketHandlers,
+} from "../src/slack-real.js";
+import { ManualClock, settle } from "./limit-fakes.js";
+
+const TOKEN = "xoxb-slack-real-secret";
+const APP = "xapp-slack-real-secret";
+
+class FakeHttp implements HttpClient {
+  readonly calls: HttpRequest[] = [];
+  constructor(private readonly respond: (req: HttpRequest) => HttpResponse | Promise<HttpResponse>) {}
+  async request(req: HttpRequest): Promise<HttpResponse> {
+    this.calls.push(req);
+    return this.respond(req);
+  }
+}
+
+const json = (body: unknown, status = 200): HttpResponse => ({ status, body: JSON.stringify(body) });
+
+test("chat.postMessage: format が markdown なら markdown_text だけを渡し、無ければ text を渡す（JSON・bot のトークン）", async () => {
+  const http = new FakeHttp(() => json({ ok: true, ts: "1.2" }));
+  const slack = createSlackWebClient(http, TOKEN);
+  assert.deepEqual(await slack.postMessage({ channel: "C1", threadTs: "9.9", text: "**要約**", format: "markdown" }), { ts: "1.2" });
+  await slack.postMessage({ channel: "C1", text: "課題 #1 を作りました" });
+  assert.equal(http.calls[0]!.url, "https://slack.com/api/chat.postMessage");
+  assert.equal(http.calls[0]!.headers.Authorization, `Bearer ${TOKEN}`);
+  assert.match(http.calls[0]!.headers["Content-Type"] ?? "", /^application\/json/);
+  assert.deepEqual(JSON.parse(http.calls[0]!.body!), { channel: "C1", thread_ts: "9.9", markdown_text: "**要約**" });
+  assert.deepEqual(JSON.parse(http.calls[1]!.body!), { channel: "C1", text: "課題 #1 を作りました" });
+});
+
+test("chat.postMessage: ok:false は SlackApiError（断った）、429 は混雑、届かなければふつうの例外で、どの文にもトークンが出ない", async () => {
+  const refuse = createSlackWebClient(new FakeHttp(() => json({ ok: false, error: "invalid_arguments" })), TOKEN);
+  const e1 = await refuse.postMessage({ channel: "C1", text: "x" }).catch((e: unknown) => e);
+  assert.ok(e1 instanceof SlackApiError && e1.error === "invalid_arguments" && e1.status === 200);
+  assert.equal(isSlackRefusal(e1), true);
+
+  const busy = createSlackWebClient(new FakeHttp(() => ({ status: 429, body: "" })), TOKEN);
+  const e2 = await busy.postMessage({ channel: "C1", text: "x" }).catch((e: unknown) => e);
+  assert.ok(e2 instanceof SlackApiError && e2.error === "ratelimited" && e2.status === 429);
+  assert.equal(isSlackRefusal(e2), false);
+
+  // 本物の fetch はヘッダに置けないトークンで、値を含む文を投げる
+  const down = createSlackWebClient(
+    new FakeHttp((req) => {
+      throw new TypeError(`Headers.append: "${req.headers.Authorization}" is an invalid header value.`);
+    }),
+    TOKEN,
+  );
+  const e3 = await down.postMessage({ channel: "C1", text: "x" }).catch((e: unknown) => e);
+  assert.ok(e3 instanceof Error && !(e3 instanceof SlackApiError));
+  assert.equal(isSlackRefusal(e3), false);
+  assert.ok(!e3.message.includes(TOKEN), e3.message);
+});
+
+test("chat.getPermalink と auth.test: 発言へのリンクと bot のメンバー ID を返す", async () => {
+  const http = new FakeHttp((req) =>
+    req.url.endsWith("chat.getPermalink") ? json({ ok: true, permalink: "https://x.slack.com/archives/C1/p1" }) : json({ ok: true, user_id: "UBOT", user: "bot" }),
+  );
+  const slack = createSlackWebClient(http, TOKEN);
+  assert.equal(await slack.permalink("C1", "1.000100"), "https://x.slack.com/archives/C1/p1");
+  assert.deepEqual(new URLSearchParams(http.calls[0]!.body), new URLSearchParams({ channel: "C1", message_ts: "1.000100" }));
+  assert.deepEqual(await slack.authTest(), { userId: "UBOT" });
+});
+
+// ---- Socket Mode ----
+
+class FakeSockets {
+  readonly opened: { url: string; handlers: SocketHandlers; sent: string[]; closed: boolean }[] = [];
+  hello = true;
+  factory = (url: string, handlers: SocketHandlers): SocketConnection => {
+    const s = { url, handlers, sent: [] as string[], closed: false };
+    this.opened.push(s);
+    if (this.hello) queueMicrotask(() => handlers.message(JSON.stringify({ type: "hello" })));
+    return {
+      send: (text) => s.sent.push(text),
+      close: () => {
+        s.closed = true;
+      },
+    };
+  };
+  last() {
+    return this.opened.at(-1)!;
+  }
+}
+
+function socketMode(opts: { appReply?: (n: number) => HttpResponse } = {}) {
+  let n = 0;
+  const http = new FakeHttp(() => {
+    n += 1;
+    return opts.appReply?.(n) ?? json({ ok: true, url: `wss://example/link?ticket=secret-${n}` });
+  });
+  const sockets = new FakeSockets();
+  const clock = new ManualClock(new Date("2026-01-01T00:00:00Z"));
+  const logs: string[] = [];
+  const mentions: MentionEvent[] = [];
+  const mode = new SocketMode({ http, webSocket: sockets.factory, clock, logger: { log: (l) => logs.push(l) } }, APP, (e) => mentions.push(e));
+  return { http, sockets, clock, logs, mentions, mode };
+}
+
+test("Socket Mode: アプリのトークンで apps.connections.open を呼び、hello でつながる。events_api は受け取りを知らせ、app_mention を渡す", async () => {
+  const s = socketMode();
+  assert.equal(await s.mode.connect(), "つながった");
+  assert.equal(s.http.calls[0]!.url, "https://slack.com/api/apps.connections.open");
+  assert.equal(s.http.calls[0]!.headers.Authorization, `Bearer ${APP}`);
+  assert.equal(s.sockets.last().url, "wss://example/link?ticket=secret-1");
+  s.sockets.last().handlers.message(
+    JSON.stringify({
+      type: "events_api",
+      envelope_id: "e1",
+      payload: { event: { type: "app_mention", channel: "C1", user: "U1", text: "<@UBOT> hi", ts: "1.000100", thread_ts: "1.000000" } },
+    }),
+  );
+  s.sockets.last().handlers.message(JSON.stringify({ type: "events_api", envelope_id: "e2", payload: { event: { type: "message", channel: "C1" } } }));
+  assert.deepEqual(s.sockets.last().sent, [JSON.stringify({ envelope_id: "e1" }), JSON.stringify({ envelope_id: "e2" })]);
+  assert.deepEqual(s.mentions, [{ channel: "C1", user: "U1", text: "<@UBOT> hi", ts: "1.000100", threadTs: "1.000000" }]);
+  assert.ok(!s.logs.join("\n").includes("ticket") && !s.logs.join("\n").includes(APP), s.logs.join("\n"));
+  s.mode.close();
+});
+
+test("Socket Mode: disconnect・切れたときはつなぎ直す。待ちは 1 秒から倍にして 30 秒まで、つながったら 1 秒に戻る", async () => {
+  const s = socketMode({ appReply: (n) => (n >= 2 && n <= 8 ? { status: 503, body: "" } : json({ ok: true, url: `wss://example/${n}` })) });
+  assert.equal(await s.mode.connect(), "つながった");
+  s.sockets.last().handlers.message(JSON.stringify({ type: "disconnect", reason: "refresh_requested" }));
+  assert.equal(s.sockets.opened[0]!.closed, true, "古い接続を閉じる");
+  // 1・2・4・8・16・30・30 秒の待ちで 7 回失敗し、8 回目（apps.connections.open の 9 回目）でつながる
+  const waits = [1, 2, 4, 8, 16, 30, 30, 30];
+  let opens = 1;
+  for (const w of waits) {
+    await s.clock.advance(w * 1000 - 1);
+    assert.equal(s.http.calls.length, opens, `${w} 秒の待ちの前は呼ばない`);
+    await s.clock.advance(1);
+    opens += 1;
+    assert.equal(s.http.calls.length, opens, `${w} 秒待って呼ぶ`);
+  }
+  await settle();
+  assert.equal(s.sockets.opened.length, 2, "つなぎ直した");
+  // つながった後に切れたら、また 1 秒から
+  s.sockets.last().handlers.close();
+  await s.clock.advance(999);
+  assert.equal(s.http.calls.length, opens);
+  await s.clock.advance(1);
+  assert.equal(s.http.calls.length, opens + 1);
+  s.mode.close();
+  await s.clock.advance(60_000);
+  assert.equal(s.http.calls.length, opens + 1, "閉じた後はつなぎ直さない");
+});
+
+test("Socket Mode: 最初の接続で hello が来なければつながらない（つなぎ直さない）。アプリのトークンを拒まれたら拒まれた", async () => {
+  const s = socketMode();
+  s.sockets.hello = false;
+  const connecting = s.mode.connect();
+  await s.clock.advance(HELLO_WAIT_MS);
+  assert.equal(await connecting, "つながらない");
+  assert.equal(s.sockets.last().closed, true);
+  await s.clock.advance(60_000);
+  assert.equal(s.http.calls.length, 1);
+
+  const r = socketMode({ appReply: () => json({ ok: false, error: "invalid_auth" }) });
+  assert.equal(await r.mode.connect(), "拒まれた");
+  assert.equal(r.sockets.opened.length, 0);
+});
+
+test("本物の WebSocket の口は、SLACKBOT_NO_REAL=1 のとき作ると投げる", () => {
+  assert.throws(() => createRealWebSocket({ SLACKBOT_NO_REAL: "1" }), /SLACKBOT_NO_REAL=1/);
+});

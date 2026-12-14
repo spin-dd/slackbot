@@ -144,3 +144,16 @@ export class SlackApiError extends Error {
 export function isSlackRefusal(error: unknown): boolean {
   return error instanceof SlackApiError && error.status !== 429;
 }
+
+// ---- C2 slackbot start（#36）が足す口の決まり。並行の周の変更と重ならないよう、上の塊を書き換えずに末尾に別の塊で置く。----
+
+/**
+ * 上の RunOptions に足す項目（同じ名前の interface は 1 つに合わさる）。
+ * processGroup が真なら、本物の口は子を別のプロセスグループで起こし（子がグループの先頭になる）、止める指定ではグループごと止める
+ * ——claude -p が起こした子（ツールの実行。孫）まで止める（仕様の穴 Q-D-070 で推奨の A に決めた）。
+ * onSpawn は子を起こした直後に、その pid（processGroup ならグループの番号と同じ）を受ける。起こせなかったときは呼ばない。
+ */
+export interface RunOptions {
+  onSpawn?: (pid: number) => void;
+  processGroup?: boolean;
+}

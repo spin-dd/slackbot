@@ -304,8 +304,18 @@ function lower(s: string): string {
   return s.toLowerCase();
 }
 
+/** runCheck の任意の指定。 */
+export interface CheckOptions {
+  /**
+   * 真なら起動の検査（cli.md「設定の検査の項目」の「起動の検査 ○」の項目）だけを確かめる（C2・C5）:
+   * チャンネルへの参加と、GitHub・Claude Code のログイン（とログインの種類）を確かめない（呼びもしない）。
+   */
+  startupOnly?: boolean;
+}
+
 /** 設定を確かめる。lines の順は項目の表の順。 */
-export async function runCheck(form: CheckForm, deps: CheckDeps): Promise<CheckResult> {
+export async function runCheck(form: CheckForm, deps: CheckDeps, options: CheckOptions = {}): Promise<CheckResult> {
+  const startupOnly = options.startupOnly === true;
   const lines: CheckLine[] = [];
   const pass = (item: string) => lines.push({ status: "通った", item, detail: "", fix: "" });
   const fail = (item: string, detail: string, fix: string) => lines.push({ status: "誤り", item, detail, fix });
@@ -547,7 +557,7 @@ export async function runCheck(form: CheckForm, deps: CheckDeps): Promise<CheckR
       else pass("Slack への接続");
     }
   }
-  if (env !== undefined && chList !== undefined && chList.length > 0 && botToken !== undefined && botAuth !== undefined && botAuth.kind !== "rejected" && botAuth.kind !== "error") {
+  if (!startupOnly && env !== undefined && chList !== undefined && chList.length > 0 && botToken !== undefined && botAuth !== undefined && botAuth.kind !== "rejected" && botAuth.kind !== "error") {
     const botName = botAuth.kind === "ok" && typeof botAuth.data.user === "string" ? botAuth.data.user : "bot の名前";
     const notJoined: string[] = [];
     const errs: string[] = [];
@@ -574,8 +584,8 @@ export async function runCheck(form: CheckForm, deps: CheckDeps): Promise<CheckR
     else pass("チャンネルへの参加");
   }
 
-  // 6. GitHub のログイン・Claude Code のログイン（PC）
-  if (form === "pc") {
+  // 6. GitHub のログイン・Claude Code のログイン（PC）。起動の検査の項目でない。
+  if (form === "pc" && !startupOnly) {
     const status = await runTool(deps.proc, "gh", ["auth", "status", "--active", "--hostname", "github.com"]);
     if ("notFound" in status) fail("GitHub のログイン", `gh を走らせられない（${status.notFound}）`, "gh（GitHub CLI）を入れ、gh auth login でログインする");
     else if (status.code !== 0 && GH_UNREACHABLE.test(status.stderr)) unreachable("GitHub のログイン", "GitHub に届かず、ログインを確かめられなかった", "ネットワークがつながってから、もう一度 slackbot check を走らせる");
