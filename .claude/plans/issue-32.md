@@ -56,6 +56,7 @@ Issue #32 の受入基準（仕様 `docs/v1/spec/request.md` の F2 のテスト
 ### 入口の一覧（経路を数える元）
 
 - Claude Code を起動する入口: `src/deps.ts` の Claude Code の口（`createClaude` の `print`・`cloud`）だけ。機能のコードは `child_process` を直に呼ばない（CLAUDE.md「テストの決まり」）。`src/` で `"claude"` を起こすのは `createClaude` だけ（grep で確かめる）。
+  - main の取り込み（#37 の C4 `slackbot check`。2026-12-14、merge commit）の後: `src/check.ts` が `claude auth status --json` を、Claude Code の口を通さずプロセスの口で起こす（Slack のトークンを外さない）。作業を頼む起動ではなく、F2 の受入基準（F2-6 は local の `claude -p`）の経路ではない。共通「許す操作」の「`claude` を起動するときにトークンを渡さない」に当たるかは C4 の周の範囲——記録だけ（PR コメント）。
 - 本物の子プロセスの起こし方: `src/real.ts` の `createRealProcessRunner` の `spawn` だけ。
 - F2 を呼ぶ入口: F1 の `AcceptHooks.startWork`（`対応中` にした新しい依頼）と、F4 の周が呼ぶ続きの依頼（`followUpCommentUrl` つきの依頼）。同じ依頼で 2 回呼ばれうる（F2-7）。
 - 依頼を `失敗した` にする入口: F2 の失敗の処理と、F1 の `Receiver.finish`（終わりの状態から戻さない）。
@@ -199,6 +200,7 @@ Issue #32 の受入基準（仕様 `docs/v1/spec/request.md` の F2 のテスト
 
 | 行 | 出所 | 実物で失敗を示せるか | 振り分け |
 | --- | --- | --- | --- |
+| `src/check.ts`（#37）の `claude auth status --json` が Slack のトークンを外さずに `claude` を起こす | #32 main の取り込み（著者） | 示せる（コードの読み: `runTool(deps.proc, "claude", …)` は `unsetEnv` を付けない） | 記録だけ（ログインの状態を読むだけの起動で、作業を頼まない。受入基準を破らず、利用者に見える誤りでもない） |
 | CR1: 端末の無い子プロセスで `claude --cloud <頼み文>`（`-p` なし）がセッションを作って終わるか。無人の形は `claude -p --cloud` の疑い | #32 /code-review 1 パス目 | 示せない（本物のクラウドのセッションを作らないと確かめられない） | 記録だけ（未証明として PR コメントで人に渡す。HANDOFF.md の照合先で確かめられなかった事実・要求「試作で確かめること」と同じ項目） |
 | CR3: `Worker.start` は claude -p の終わりまで resolve しないので、C2 が `startWork` で await すると `handleMention` が止まる | #32 /code-review 1 パス目 | 示せない（C2 がまだ無い） | 記録だけ（C2 の周への申し送り） |
 | CR5: `childEnv` が引数の env ではなく `process.env` を写す | #32 /code-review 1 パス目 | 示せない | 記録だけ |
