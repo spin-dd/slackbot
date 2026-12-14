@@ -193,6 +193,8 @@
 - 狭いパス（Verifier・sonnet）: 報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-38-narrow-1-20261214T141634Z.md`。反証 0 件（変異 3 本: 赤 3・素通り 0。4 本目は等価変異で当てていない）。
 - 外部レビュー: 該当なし（`.claude/dev-loop.md` に `外部レビュー:` の宣言が無い——PR を作った後に `external-reviews.py` で確かめる）。
 
+- マージの直前の取り込み（親の依頼 2026-12-14T14:25:05Z）: `9580f2c`（main `d47ce76`（#81）を merge）。衝突は `docs/v1/shared/qa.csv` の末尾の追記どうしだけで、両方を残して解いた。同じ名前のぶつかり: 無し——qa.csv の番号 Q-D-080・081（この周）と Q-D-090（#81）は別、main の新しいファイル（`test/lock.test.ts`・`.claude/plans/issue-81.md`）と export は重ならない。錠の形（`lockPath`・`ownerAlive`・`LockOwner`）は変わっていない。取り込みの後の merge-base は `d47ce766a7acd9f291d8c177fc6c8148036206d7`。`npm run verify` 緑（398 件）。当て直し（Verifier・sonnet）: 報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-38-redo-1-20261214T143300Z.md`、反証 0 件（変異 2 本とも赤）。
+
 ## 関門の記録
 
 `受入基準: … 満たす` は、偽の launchd の上でのテストで確かめたこと。本物の launchd の上での部分は上の「この環境では証明できないもの（未証明）」のとおりで、PR コメントで人間のレビューに回す。
@@ -204,6 +206,7 @@
 関門: Verifier 2 1fab2dd2012f40e47303a31acbd430feb01241f7 反証=0
 関門: /code-review 2 1fab2dd2012f40e47303a31acbd430feb01241f7 指摘=4
 関門: 狭いパス 8ddfc4b0d788157ee48fe94d03222887c0c4a38a 0d76d868aff171fa368a51352e603d34a79198e2 反証=0
+関門: 当て直し 3f7bc08a9e385d7fad7e02c43a69e605b5c1218e 9580f2c15c7f472fcdb03a3a727909963192cb0a 反証=0
 受入基準: C3-1 満たす
 受入基準: C3-2 満たす
 受入基準: C3-3 満たす
