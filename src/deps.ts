@@ -37,6 +37,8 @@ export interface SlackMessage {
 /** Slack への口。中身（接続・受け取り）は機能の Issue が足す。 */
 export interface SlackClient {
   postMessage(message: SlackMessage): Promise<{ ts: string }>;
+  /** 発言（チャンネルの ID と発言の時刻）へのリンク（chat.getPermalink）。F1 が課題の本文に書く。 */
+  permalink(channel: string, ts: string): Promise<string>;
 }
 
 /** GitHub への口。gh コマンドを走らせる。 */
