@@ -1,7 +1,7 @@
 // npm test の本体: test/ の *.test.ts を 1 つも落とさずに、ビルドした .build/test/ の .js で node --test に渡す。
 // 次のどれでも 0 以外で終わる（node --test はどれも緑で終わるので、ここで見る）:
 // - test/ に *.test.ts が 1 つも無い
-// - test/ に *.test.ts でないテストらしい名前（*.spec.ts・*.test.mts など）がある（拾われずに黙って走らない）
+// - test/ に *.test.ts でないのに、テストらしい名前（*.spec.ts・*.test.mts など）か node:test を読み込むファイルがある（拾われずに黙って走らない）
 // - ビルドされていない *.test.ts がある（tsconfig.json の include から test が外れた、など）
 // - 走って通ったテストが 0 件（テストが全部消えた・全部 skip・todo）
 import { spawnSync } from "node:child_process";
@@ -25,7 +25,12 @@ function fail(message) {
 
 const files = walk(join(root, "test"));
 const sources = files.filter((f) => f.endsWith(".test.ts")).sort();
-const misnamed = files.filter((f) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(f) && !f.endsWith(".test.ts"));
+// *.test.ts でないのに、テストらしい名前か node:test を読み込むファイルは、拾われずに黙って走らないテストである。
+const misnamed = files.filter(
+  (f) =>
+    !f.endsWith(".test.ts") &&
+    (/\.(test|spec)\.[cm]?[jt]sx?$/.test(f) || (/\.[cm]?[jt]sx?$/.test(f) && /["']node:test["']/.test(readFileSync(f, "utf8")))),
+);
 if (misnamed.length > 0) {
   fail(`テストのファイルは *.test.ts で置く（この名前は拾わない）:\n${misnamed.map((f) => `  ${relative(root, f)}`).join("\n")}`);
 }
@@ -38,6 +43,8 @@ if (missing.length > 0) {
 
 const work = mkdtempSync(join(tmpdir(), "slackbot-test-"));
 const tap = join(work, "result.tap");
+let problem;
+let status = 0;
 try {
   const result = spawnSync(
     process.execPath,
@@ -45,10 +52,15 @@ try {
     { cwd: root, stdio: "inherit" },
   );
   if (result.error) throw result.error;
-  if (result.status !== 0) process.exit(result.status ?? 1);
-  const pass = /^# pass (\d+)$/m.exec(readFileSync(tap, "utf8"));
-  if (!pass) fail("node --test の集計（# pass）を読めない");
-  if (Number(pass[1]) === 0) fail("通ったテストが 0 件（テストが無いか、全部 skip・todo）");
+  status = result.status ?? 1;
+  if (status === 0) {
+    const pass = /^# pass (\d+)$/m.exec(readFileSync(tap, "utf8"));
+    if (!pass) problem = "node --test の集計（# pass）を読めない";
+    else if (Number(pass[1]) === 0) problem = "通ったテストが 0 件（テストが無いか、全部 skip・todo）";
+  }
 } finally {
+  // process.exit は finally を飛ばすので、片付けてから終える。
   rmSync(work, { recursive: true, force: true });
 }
+if (problem) fail(problem);
+process.exit(status);

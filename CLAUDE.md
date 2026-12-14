@@ -56,7 +56,7 @@ npm run verify
 `npm run verify` は次を順に全部回し、どれかが落ちれば 0 以外で終わる:
 
 1. `npm run typecheck` — 型の検査（`tsc --noEmit`。`src/` と `test/`）
-2. `npm test` — テストを全部回す（`.build/` にビルドしてから `node --test`。`scripts/run-tests.mjs` が `test/` の `*.test.ts` を 1 つも落とさずに渡す。`*.test.ts` が無い・`*.spec.ts` などほかのテストらしい名前がある・ビルド漏れ・通ったテストが 0 件のどれでも落ちる）
+2. `npm test` — テストを全部回す（`.build/` にビルドしてから `node --test`。`scripts/run-tests.mjs` が `test/` の `*.test.ts` を 1 つも落とさずに渡す。`*.test.ts` が無い・`*.test.ts` でないのに `*.spec.ts`・`*.test.mts` のような名前か `node:test` を読み込むファイルがある・ビルド漏れ・通ったテストが 0 件のどれでも落ちる）
 3. `npm run build` — 配る物のビルド（`dist/`）
 4. `npm run smoke:pack` — `npm pack` した物を一時のフォルダに `-g --prefix` で入れ、`slackbot --help` が 0 で終わるかを見る
 
@@ -64,7 +64,7 @@ npm run verify
 
 - **外の世界（Slack・GitHub の `gh`・Claude Code の `claude -p`・時計・プロセス）は、`src/deps.ts` の口（`Deps`）を通して呼ぶ。** 機能のコードは `child_process`・`Date`・`setTimeout`・`fetch` を直に呼ばない。
   本物は `src/real.ts` の `createRealDeps` が作り、CLI の入口だけが呼ぶ。テストは `test/fakes.ts` の偽物を渡す。
-- **テストのファイルは `test/` の下に `*.test.ts` の名前で置く**（ほかの名前は `npm test` が拾わず、`*.spec.ts` などがあると落ちる）。偽物などの助けは `*.test.ts` でない名前（`test/fakes.ts`）にする。
+- **テストのファイルは `test/` の下に `*.test.ts` の名前で置く**（ほかの名前は `npm test` が拾わない。`*.test.ts` でないのに `*.spec.ts` のような名前か `node:test` を読み込むファイルがあると落ちる）。偽物などの助けは `*.test.ts` でない名前（`test/fakes.ts`）にし、`node:test` を読み込まない。
 - **テストは本物に繋がない。** `npm test` は `SLACKBOT_NO_REAL=1` で走り、そのとき本物の口を作ると投げる。
 - **設定と秘密は `~/.config/slackbot/` に置き、入れた先のフォルダ（`dist/` の隣）と cwd には置かない。** 読む口は `src/config.ts`。
 - **機能の Issue のテストの名前は、仕様のテストケースの番号で始める**——`test("F1-3: …")`・`test("C1-4: …")`。番号は `docs/v<n>/spec/` のテストケースの表の第 1 列のまま書き、1 つのテストに 1 つの番号を置く（2 つのケースを確かめるなら、テストを分ける）。
