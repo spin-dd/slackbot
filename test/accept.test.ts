@@ -1,0 +1,496 @@
+// F1 依頼を受け付ける（docs/v1/spec/request.md の F1 のテストケース）。Slack・GitHub は偽物の口で差し替える。
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  REPLIES,
+  Receiver,
+  TITLE_LIMIT,
+  TITLE_PREFIX,
+  issueTitle,
+  requestText,
+  type AcceptSettings,
+  type AcceptedRequest,
+  type MentionEvent,
+} from "../src/accept.js";
+import { createClaude, createGitHub, type Deps, type ProcessRunner, type RunOptions, type RunResult } from "../src/deps.js";
+import { FakeClock, FakeSlack } from "./fakes.js";
+
+/** 起動の検査を通った時刻: 1700000000.123 秒。 */
+const START = new Date(1700000000123);
+const AFTER = "1700000100.000100";
+
+const SETTINGS: AcceptSettings = {
+  botUserId: "UBOT",
+  allowedUsers: ["U1"],
+  channels: [
+    { id: "C0A", repo: "o/a", mode: "cloud", workdir: "/w/a" },
+    { id: "C0B", repo: "o/b", mode: "local", workdir: "/w/b" },
+  ],
+};
+
+interface GhCall {
+  args: readonly string[];
+  options: RunOptions | undefined;
+}
+
+/** gh の呼び出しを受ける偽物。respond は非同期でもよい（遅い・止まる課題の作成を作る）。 */
+class GhRunner implements ProcessRunner {
+  readonly calls: GhCall[] = [];
+  private n = 0;
+  constructor(private readonly respond?: (call: GhCall, n: number) => RunResult | Promise<RunResult>) {}
+  async run(command: string, args: readonly string[], options?: RunOptions): Promise<RunResult> {
+    assert.equal(command, "gh");
+    const call = { args: [...args], options };
+    this.calls.push(call);
+    this.n += 1;
+    if (this.respond) return this.respond(call, this.n);
+    return created(call, this.n);
+  }
+}
+
+function repoOf(call: GhCall): string {
+  return call.args[call.args.indexOf("--repo") + 1] ?? "";
+}
+
+function titleOf(call: GhCall): string {
+  return call.args[call.args.indexOf("--title") + 1] ?? "";
+}
+
+function bodyOf(call: GhCall): string {
+  return call.options?.input ?? "";
+}
+
+function created(call: GhCall, n: number): RunResult {
+  return { code: 0, stdout: `https://github.com/${repoOf(call)}/issues/${n}\n`, stderr: "" };
+}
+
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
+
+function setup(respond?: (call: GhCall, n: number) => RunResult | Promise<RunResult>) {
+  const proc = new GhRunner(respond);
+  const slack = new FakeSlack();
+  const clock = new FakeClock(new Date(START.getTime() + 1000));
+  const deps: Deps = { clock, proc, slack, github: createGitHub(proc), claude: createClaude(proc) };
+  const logs: string[] = [];
+  const started: AcceptedRequest[] = [];
+  const followed: MentionEvent[] = [];
+  const receiver = new Receiver(deps, SETTINGS, START, { log: (line) => logs.push(line) }, {
+    startWork: (r) => {
+      started.push(r);
+    },
+    followUp: (e) => {
+      followed.push(e);
+    },
+  });
+  return { receiver, proc, slack, clock, logs, started, followed };
+}
+
+function mention(text: string, over: Partial<MentionEvent> = {}): MentionEvent {
+  return { channel: "C0A", user: "U1", text, ts: AFTER, ...over };
+}
+
+test("F1-1: チャンネルが設定に無ければ、Slack に何も返さず、課題も立てず、ログに理由を残す", async () => {
+  const t = setup();
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> README を直して", { channel: "C0ZZ" })), "チャンネルが設定に無い");
+  assert.deepEqual(t.slack.posted, []);
+  assert.equal(t.proc.calls.length, 0);
+  assert.equal(t.started.length, 0);
+  assert.ok(t.logs.some((l) => l.includes("チャンネルが設定に無い") && l.includes("C0ZZ")), t.logs.join("\n"));
+});
+
+test("F1-2: 許可リストに無い人なら、Slack に何も返さず、課題も立てず、ログに理由を残す", async () => {
+  const t = setup();
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> README を直して", { user: "U9" })), "許可リストに無い");
+  assert.deepEqual(t.slack.posted, []);
+  assert.equal(t.proc.calls.length, 0);
+  assert.ok(t.logs.some((l) => l.includes("許可リストに無い") && l.includes("U9")), t.logs.join("\n"));
+});
+
+test("F1-3: cloud のチャンネルで依頼すると、課題が 1 件立ち、題・本文（依頼文とスレッドへのリンク）・「課題 #N を作りました」とリンクが返る", async () => {
+  const t = setup();
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> README を直して")), "課題を立てた");
+  assert.equal(t.proc.calls.length, 1);
+  const call = t.proc.calls[0]!;
+  assert.deepEqual(call.args.slice(0, 2), ["issue", "create"]);
+  assert.equal(repoOf(call), "o/a");
+  assert.equal(titleOf(call), "Slack からの依頼: README を直して");
+  assert.ok(bodyOf(call).includes("README を直して"));
+  assert.ok(bodyOf(call).includes(`https://example.slack.com/archives/C0A/p${AFTER.replace(".", "")}`), bodyOf(call));
+  assert.deepEqual(t.slack.posted, [
+    { channel: "C0A", threadTs: AFTER, text: "課題 #1 を作りました <https://github.com/o/a/issues/1>" },
+  ]);
+  assert.equal(t.started.length, 1);
+  assert.equal(t.started[0]!.channel.mode, "cloud");
+});
+
+test("F1-4: local のチャンネルで依頼すると、課題が 1 件立ち、リンクが返り、作業フォルダで対応を頼む口（F2）に渡る", async () => {
+  const t = setup();
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> README を直して", { channel: "C0B" })), "課題を立てた");
+  assert.equal(t.proc.calls.length, 1);
+  assert.equal(repoOf(t.proc.calls[0]!), "o/b");
+  assert.equal(t.slack.posted.length, 1);
+  assert.match(t.slack.posted[0]!.text, /^課題 #1 を作りました <https:\/\/github\.com\/o\/b\/issues\/1>$/);
+  assert.equal(t.started.length, 1);
+  const r = t.started[0]!;
+  assert.equal(r.channel.mode, "local");
+  assert.equal(r.channel.workdir, "/w/b");
+  assert.equal(r.issue?.number, 1);
+  assert.equal(r.state, "対応中");
+});
+
+test("F1-5: メンションだけで本文が空なら、課題を立てず「依頼の内容を書いて、もう一度メンションしてください」と返す", async () => {
+  const t = setup();
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT>")), "依頼文が空");
+  assert.equal(t.proc.calls.length, 0);
+  assert.deepEqual(t.slack.posted, [{ channel: "C0A", threadTs: AFTER, text: "依頼の内容を書いて、もう一度メンションしてください" }]);
+  assert.equal(t.receiver.requests().length, 0);
+});
+
+test("F1-6: 同じ発言が 2 回届いても、課題は 1 件だけ立ち、「課題 #N を作りました」も 1 回だけ返る", async () => {
+  const t = setup();
+  const e = mention("<@UBOT> README を直して");
+  // 1 回目の処理中に 2 回目が届き、終わった後に 3 回目が届く。
+  const outcomes = await Promise.all([t.receiver.handleMention(e), t.receiver.handleMention({ ...e })]);
+  outcomes.push(await t.receiver.handleMention({ ...e }));
+  assert.deepEqual(outcomes, ["課題を立てた", "同じ発言", "同じ発言"]);
+  assert.equal(t.proc.calls.length, 1);
+  assert.equal(t.slack.posted.filter((m) => m.text.startsWith("課題 #")).length, 1);
+  assert.equal(t.slack.posted.length, 1);
+  assert.equal(t.started.length, 1);
+});
+
+test("F1-7: GitHub が課題の作成を拒むと、失敗と次にすることが 1 回返り、頼まず、`失敗した` になり、返信にパス・トークンが出ない", async () => {
+  const t = setup(() => ({
+    code: 1,
+    stdout: "",
+    stderr: "HTTP 422: Validation Failed (https://api.github.com/repos/o/a/issues)\ntoken ghp_abcdefABCDEF0123456789 /Users/someone/work/a",
+  }));
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> README を直して")), "課題を作れなかった");
+  assert.equal(t.slack.posted.length, 1);
+  const reply = t.slack.posted[0]!;
+  assert.equal(reply.text, REPLIES.createFailed);
+  assert.ok(reply.text.includes("slackbot check"), "次にすることを案内する");
+  assert.doesNotMatch(reply.text, /\/Users|\/home|ghp_|xox[bpa]-|token/i);
+  assert.equal(t.started.length, 0);
+  assert.equal(t.receiver.requests()[0]!.state, "失敗した");
+  assert.ok(t.logs.some((l) => l.includes("HTTP 422")), "理由の細部はログにだけ残す");
+});
+
+test("F1-8: 他の bot（許可リストに無い）がメンションしても反応しない", async () => {
+  const t = setup();
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> README を直して", { user: "UOTHERBOT" })), "許可リストに無い");
+  assert.deepEqual(t.slack.posted, []);
+  assert.equal(t.proc.calls.length, 0);
+});
+
+test("F1-9: 1 回目に GitHub が応えず `失敗した` になった発言がもう一度届くと、課題が 1 件立ち、対応を頼む", async () => {
+  const t = setup((call, n) => (n === 1 ? { code: 1, stdout: "", stderr: "error connecting to api.github.com" } : created(call, n)));
+  const e = mention("<@UBOT> README を直して");
+  assert.equal(await t.receiver.handleMention(e), "課題を作れなかった");
+  assert.equal(await t.receiver.handleMention({ ...e }), "課題を立てた");
+  assert.equal(t.proc.calls.length, 2);
+  assert.equal(t.started.length, 1);
+  assert.equal(t.started[0]!.issue?.number, 2);
+  // もう一度届いても、今度は立てない。
+  assert.equal(await t.receiver.handleMention({ ...e }), "同じ発言");
+  assert.equal(t.proc.calls.length, 2);
+});
+
+test("F1-10: 課題を立てた後に Slack への返信が失敗しても、対応は頼まれ、「課題 #N を作りました」は送り直さず、届いていないことが依頼に残る", async () => {
+  const t = setup();
+  t.slack.failPost = (m) => m.text.startsWith("課題 #");
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> README を直して")), "課題を立てた");
+  assert.equal(t.slack.failed.length, 1, "1 回だけ試す");
+  assert.equal(t.slack.posted.length, 0, "送り直さない");
+  assert.equal(t.started.length, 1);
+  assert.equal(t.started[0]!.createdNoticeDelivered, false);
+  assert.equal(t.started[0]!.issue?.url, "https://github.com/o/a/issues/1");
+  assert.ok(t.logs.some((l) => l.includes("スレッドに返せなかった")));
+  // 返信が届いたときは届いたと残る（陽性対照）。
+  const u = setup();
+  await u.receiver.handleMention(mention("<@UBOT> README を直して"));
+  assert.equal(u.started[0]!.createdNoticeDelivered, true);
+});
+
+test("F1-11: 依頼文が GitHub の課題の本文の上限を超えると、課題は立たず、失敗したことと次にすることが返る", async () => {
+  const t = setup((call) =>
+    bodyOf(call).length > 65536
+      ? { code: 1, stdout: "", stderr: "GraphQL: Body is too long (maximum is 65536 characters) (createIssue)" }
+      : created(call, 1),
+  );
+  assert.equal(await t.receiver.handleMention(mention(`<@UBOT> ${"あ".repeat(70000)}`)), "課題を作れなかった");
+  assert.equal(t.proc.calls.length, 1, "bot は長さを比べずに gh に渡す");
+  assert.deepEqual(t.slack.posted.map((m) => m.text), [REPLIES.createFailed]);
+  assert.equal(t.started.length, 0);
+});
+
+test("F1-12: 課題の無いスレッドの中でメンションすると、課題を立てず、そのスレッドに「スレッドの外で依頼してください」と返す", async () => {
+  const t = setup();
+  const outcome = await t.receiver.handleMention(mention("<@UBOT> これも直して", { ts: "1700000200.000001", threadTs: "1700000150.000001" }));
+  assert.equal(outcome, "課題の無いスレッド");
+  assert.equal(t.proc.calls.length, 0);
+  assert.deepEqual(t.slack.posted, [{ channel: "C0A", threadTs: "1700000150.000001", text: "スレッドの外で依頼してください" }]);
+  assert.equal(t.followed.length, 0);
+});
+
+test("F1-14: gh にログインしていないと、失敗したことと次にすることが返り、ログに理由が残る", async () => {
+  const t = setup(() => ({ code: 4, stdout: "", stderr: "To get started with GitHub CLI, please run:  gh auth login" }));
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> README を直して")), "課題を作れなかった");
+  assert.deepEqual(t.slack.posted.map((m) => m.text), [REPLIES.createFailed]);
+  assert.ok(t.logs.some((l) => l.includes("gh auth login")), t.logs.join("\n"));
+  assert.equal(t.started.length, 0);
+});
+
+test("F1-15: メンションの後に改行し、2 行目に「README を直して」と書くと、課題の題が「Slack からの依頼: README を直して」になる", async () => {
+  const t = setup();
+  await t.receiver.handleMention(mention("<@UBOT>\nREADME を直して"));
+  assert.equal(titleOf(t.proc.calls[0]!), "Slack からの依頼: README を直して");
+});
+
+test("F1-36: 断った発言を Slack が送り直しても（動いている間・終わった後）、「断った」は 2 回目を返さず、課題も立てず、ログに 1 行残る", async () => {
+  const t = setup();
+  const first = mention("<@UBOT> 1 件目", { ts: "1700000100.000001" });
+  const second = mention("<@UBOT> 2 件目", { ts: "1700000100.000002" });
+  assert.equal(await t.receiver.handleMention(first), "課題を立てた");
+  assert.equal(await t.receiver.handleMention(second), "断った");
+  const before = t.logs.length;
+  // 動いている間の送り直し。
+  assert.equal(await t.receiver.handleMention({ ...second }), "同じ発言");
+  assert.equal(t.logs.length, before + 1);
+  // 1 件目が終わった後の送り直し。
+  t.receiver.finish(t.started[0]!, "結果を返した");
+  assert.equal(t.receiver.busy("C0A"), false);
+  assert.equal(await t.receiver.handleMention({ ...second }), "同じ発言");
+  assert.equal(t.logs.length, before + 2);
+  assert.ok(t.logs.slice(before).every((l) => l.includes("同じ発言")));
+  assert.equal(t.slack.posted.filter((m) => m.text === REPLIES.refused).length, 1);
+  assert.equal(t.proc.calls.length, 1);
+});
+
+test("F1-17: bot が止まる 1 分前の発言が、起動した後に送り直されても、拾わず、課題を立てない", async () => {
+  const t = setup();
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> README を直して", { ts: "1700000000.000000" })), "古い発言");
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> README を直して", { ts: "1699999940.123000" })), "古い発言");
+  assert.equal(t.proc.calls.length, 0);
+  assert.deepEqual(t.slack.posted, []);
+});
+
+test("F1-18: チャンネル A に 2 件、B に 1 件が同時に届くと、B と A の先の 1 件に課題が立ち、A の後の 1 件は「断った」が返る", async () => {
+  const gate = deferred<void>();
+  const t = setup(async (call, n) => {
+    await gate.promise;
+    return created(call, n);
+  });
+  const a1 = mention("<@UBOT> A の 1", { ts: "1700000100.000001" });
+  const a2 = mention("<@UBOT> A の 2", { ts: "1700000100.000002" });
+  const b1 = mention("<@UBOT> B の 1", { channel: "C0B", ts: "1700000100.000003" });
+  const all = Promise.all([a1, a2, b1].map((e) => t.receiver.handleMention(e)));
+  gate.resolve();
+  assert.deepEqual(await all, ["課題を立てた", "断った", "課題を立てた"]);
+  assert.deepEqual(t.proc.calls.map(repoOf).sort(), ["o/a", "o/b"]);
+  assert.deepEqual(t.slack.posted.filter((m) => m.text === REPLIES.refused), [{ channel: "C0A", threadTs: a2.ts, text: REPLIES.refused }]);
+});
+
+test("F1-19: 発言の時刻がちょうど起動した時刻なら、受け付けて課題を立てる", async () => {
+  const t = setup();
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> README を直して", { ts: "1700000000.123000" })), "課題を立てた");
+  assert.equal(t.proc.calls.length, 1);
+});
+
+test("F1-20: 起動の検査を通った時刻が 1700000000.123 秒で、発言の時刻が 1700000000.122999 なら、拾わず、課題を立てない", async () => {
+  const t = setup();
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> README を直して", { ts: "1700000000.122999" })), "古い発言");
+  assert.equal(t.proc.calls.length, 0);
+});
+
+test("F1-21: 起動した後に Slack とつなぎ直しても、つなぎ直す前の T より後の発言は受け付けて課題を立てる", async () => {
+  const t = setup();
+  // つなぎ直した時刻まで時計を進める。起動した時刻は変わらない。
+  await t.clock.sleep(60 * 60 * 1000);
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> README を直して", { ts: "1700000000.500000" })), "課題を立てた");
+  assert.equal(t.proc.calls.length, 1);
+});
+
+const PREFIX_LEN = Array.from(TITLE_PREFIX).length;
+
+test("F1-22: 「Slack からの依頼: 」を含めて題がちょうど 256 文字になる依頼は、題を切らずに課題が立つ", async () => {
+  const t = setup();
+  const line = "あ".repeat(TITLE_LIMIT - PREFIX_LEN);
+  await t.receiver.handleMention(mention(`<@UBOT> ${line}`));
+  const title = titleOf(t.proc.calls[0]!);
+  assert.equal(Array.from(title).length, 256);
+  assert.equal(title, `${TITLE_PREFIX}${line}`);
+});
+
+test("F1-23: 題が 257 文字になる依頼は、末尾の 1 文字が切られて 256 文字になり、本文には依頼文の全文がある", async () => {
+  const t = setup();
+  const line = `${"あ".repeat(TITLE_LIMIT - PREFIX_LEN)}ん`;
+  await t.receiver.handleMention(mention(`<@UBOT> ${line}`));
+  const call = t.proc.calls[0]!;
+  assert.equal(titleOf(call), `${TITLE_PREFIX}${"あ".repeat(TITLE_LIMIT - PREFIX_LEN)}`);
+  assert.equal(Array.from(titleOf(call)).length, 256);
+  assert.ok(bodyOf(call).includes(line), "本文は全文");
+});
+
+test("F1-23: P1: 題の長さは、任意の長さとサロゲートペアの依頼で、コードポイントで 256 以下・256 以下なら切らず・超えたら先頭 256 文字", () => {
+  const units = ["a", "あ", "😀", "\u{20BB7}", "é"];
+  for (const unit of units) {
+    for (let n = 0; n <= 300; n += 1) {
+      const line = unit.repeat(n);
+      const full = `${TITLE_PREFIX}${line}`;
+      const fullChars = Array.from(full);
+      const title = issueTitle(line);
+      const chars = Array.from(title);
+      assert.ok(chars.length <= TITLE_LIMIT, `${unit}×${n}`);
+      if (fullChars.length <= TITLE_LIMIT) assert.equal(title, full, `${unit}×${n} は切らない`);
+      else assert.equal(title, fullChars.slice(0, TITLE_LIMIT).join(""), `${unit}×${n} は先頭 256 文字`);
+      assert.ok(!/[\uD800-\uDBFF]$/.test(title), "サロゲートペアの片方で終わらない");
+    }
+  }
+});
+
+test("F1-24: Slack が `&lt;`・`&amp;` に置き換えた本文は戻し、他の人へのメンションは変えずに課題の本文に書く", async () => {
+  const t = setup();
+  await t.receiver.handleMention(mention("<@UBOT> a &lt; b &amp;&amp; <@U012ABCDEF> に確認"));
+  const body = bodyOf(t.proc.calls[0]!);
+  assert.ok(body.includes("a < b && <@U012ABCDEF> に確認"), body);
+  assert.doesNotMatch(body, /&lt;|&amp;/);
+  // 置き換えは 1 回だけ（`&amp;lt;` は `&lt;` に戻る）。
+  assert.equal(requestText("x &amp;lt; y &gt; z", "UBOT"), "x &lt; y > z");
+});
+
+test("F1-25: 依頼 1 の課題の作成に時間がかかる間に依頼 2 が届くと、依頼 2 は課題を立てずに `断った` で終わり、決めた文が返り、依頼 1 は `対応中` になる", async () => {
+  const gate = deferred<void>();
+  const t = setup(async (call, n) => {
+    await gate.promise;
+    return created(call, n);
+  });
+  const p1 = t.receiver.handleMention(mention("<@UBOT> 1 件目", { ts: "1700000100.000001" }));
+  assert.equal(t.receiver.requests()[0]!.state, "受け付けた");
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> 2 件目", { ts: "1700000101.000001" })), "断った");
+  gate.resolve();
+  assert.equal(await p1, "課題を立てた");
+  const [r1, r2] = t.receiver.requests();
+  assert.equal(r2!.state, "断った");
+  assert.equal(r1!.state, "対応中");
+  assert.equal(t.proc.calls.length, 1);
+  assert.deepEqual(t.slack.posted.find((m) => m.threadTs === "1700000101.000001"), {
+    channel: "C0A",
+    threadTs: "1700000101.000001",
+    text: "前の依頼が動いています。終わってから、もう一度依頼してください",
+  });
+});
+
+test("F1-26: 依頼 1 の課題の作成が失敗して `失敗した` で終わった後の依頼 2 は、断られずに課題が立ち、`対応中` に進む", async () => {
+  const t = setup((call, n) => (n === 1 ? { code: 1, stdout: "", stderr: "HTTP 502" } : created(call, n)));
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> 1 件目", { ts: "1700000100.000001" })), "課題を作れなかった");
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> 2 件目", { ts: "1700000101.000001" })), "課題を立てた");
+  const [r1, r2] = t.receiver.requests();
+  assert.equal(r1!.state, "失敗した");
+  assert.equal(r2!.state, "対応中");
+  assert.equal(t.started.length, 1);
+});
+
+test("F1-27: 最初の行の前後に空白がある依頼は、題が「Slack からの依頼: README を直して」になる", async () => {
+  const t = setup();
+  await t.receiver.handleMention(mention("<@UBOT>   README を直して  　"));
+  assert.equal(titleOf(t.proc.calls[0]!), "Slack からの依頼: README を直して");
+});
+
+test("F1-28: 依頼 1 の課題が立つ前に、依頼 1 のスレッドでメンションすると、課題にコメントせず「スレッドの外で依頼してください」と返す", async () => {
+  const gate = deferred<void>();
+  const t = setup(async (call, n) => {
+    await gate.promise;
+    return created(call, n);
+  });
+  const p1 = t.receiver.handleMention(mention("<@UBOT> 1 件目", { ts: "1700000100.000001" }));
+  const outcome = await t.receiver.handleMention(mention("<@UBOT> 続き", { ts: "1700000101.000001", threadTs: "1700000100.000001" }));
+  assert.equal(outcome, "課題の無いスレッド");
+  assert.equal(t.followed.length, 0, "続きの依頼にしない");
+  assert.deepEqual(t.slack.posted, [{ channel: "C0A", threadTs: "1700000100.000001", text: "スレッドの外で依頼してください" }]);
+  gate.resolve();
+  await p1;
+  assert.equal(t.proc.calls.length, 1, "課題は 1 件、コメントは無い");
+  // 課題が立った後のメンションは続きの依頼（F4）に渡る（陽性対照）。
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> 続き", { ts: "1700000102.000001", threadTs: "1700000100.000001" })), "続きの依頼");
+  assert.equal(t.followed.length, 1);
+});
+
+test("F1-29: 本文の途中の bot へのメンションは、メンションの文字列だけ除き、前後の空白 2 つは残る", async () => {
+  const t = setup();
+  await t.receiver.handleMention(mention("README を直して <@UBOT> 急ぎで"));
+  const body = bodyOf(t.proc.calls[0]!);
+  assert.ok(body.startsWith("README を直して  急ぎで\n"), JSON.stringify(body));
+});
+
+test("F1-30: 本文が全角空白（U+3000）だけの依頼は、課題を立てず「依頼文が空」を返す", async () => {
+  const t = setup();
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT>　　")), "依頼文が空");
+  assert.equal(t.proc.calls.length, 0);
+  assert.deepEqual(t.slack.posted.map((m) => m.text), [REPLIES.empty]);
+  // 幅の無い文字（U+200B・U+FEFF）は空白に含めない（陽性対照）。
+  const u = setup();
+  assert.equal(await u.receiver.handleMention(mention("<@UBOT>​")), "課題を立てた");
+  const v = setup();
+  assert.equal(await v.receiver.handleMention(mention("<@UBOT>﻿")), "課題を立てた");
+});
+
+test("F1-35: 課題の無いスレッドで、メンションだけで本文が空の発言は、「課題の無いスレッド」だけが返り、「依頼文が空」は返らない", async () => {
+  const t = setup();
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT>", { ts: "1700000200.000001", threadTs: "1700000150.000001" })), "課題の無いスレッド");
+  assert.deepEqual(t.slack.posted.map((m) => m.text), [REPLIES.noIssueThread]);
+});
+
+test("F1-31: 依頼文の `@claude` は、課題の本文で作業を起動しない形（`@ claude`）で書かれる", async () => {
+  const t = setup();
+  await t.receiver.handleMention(mention("<@UBOT> README を直して @claude にも見せて"));
+  const call = t.proc.calls[0]!;
+  assert.ok(bodyOf(call).includes("README を直して @ claude にも見せて"), bodyOf(call));
+  assert.doesNotMatch(bodyOf(call), /@claude/i);
+  assert.doesNotMatch(titleOf(call), /@claude/i);
+});
+
+test("F1-32: `@Claude!`・`(@CLAUDE)`・`@claudebot` は `@ Claude!`・`(@ CLAUDE)`・`@ claudebot` と書かれ、大文字小文字を問わず `@claude` の綴りが残らない", async () => {
+  const t = setup();
+  await t.receiver.handleMention(mention("<@UBOT> README を直して @Claude! と (@CLAUDE) と @claudebot にも見せて"));
+  const body = bodyOf(t.proc.calls[0]!);
+  assert.ok(body.includes("README を直して @ Claude! と (@ CLAUDE) と @ claudebot にも見せて"), body);
+  assert.doesNotMatch(body, /@claude/i);
+});
+
+test("F1-33: 最初の 1 行が「@claude README を直して」なら、題が「Slack からの依頼: @ claude README を直して」になる", async () => {
+  const t = setup();
+  await t.receiver.handleMention(mention("<@UBOT> @claude README を直して"));
+  const title = titleOf(t.proc.calls[0]!);
+  assert.equal(title, "Slack からの依頼: @ claude README を直して");
+  assert.doesNotMatch(title, /@claude/i);
+});
+
+test("F1-34: 題の 254 文字目から `@claude` が始まる依頼は、変換の後の長さで 256 文字に切られて `@ c` で終わり、`@claude` の綴りが残らない", async () => {
+  const t = setup();
+  const line = `${"x".repeat(253 - PREFIX_LEN)}@claude README`;
+  await t.receiver.handleMention(mention(`<@UBOT> ${line}`));
+  const title = titleOf(t.proc.calls[0]!);
+  assert.equal(Array.from(title).length, 256);
+  assert.ok(title.endsWith("@ c"), title.slice(-10));
+  assert.equal(Array.from(title).indexOf("@"), 253, "@ は 254 文字目");
+  assert.doesNotMatch(title, /@claude/i);
+});
+
+test("F1-34: P2: `@claude` の綴り（大文字小文字・前後の文字）がどの位置にあっても、題と依頼文に `@claude` の綴りが残らない", () => {
+  const spellings = ["@claude", "@Claude", "@CLAUDE", "@cLaUdE", "@claude!", "(@claude)", "@claudebot", "@@claude", "@claude@claude"];
+  for (const s of spellings) {
+    for (let pad = 230; pad <= 260; pad += 1) {
+      const line = `${"x".repeat(pad)}${s} y`;
+      const text = requestText(`<@UBOT> ${line}\n2 行目 ${s}`, "UBOT");
+      assert.doesNotMatch(text, /@claude/i, `${s} pad=${pad}`);
+      assert.doesNotMatch(issueTitle(text), /@claude/i, `${s} pad=${pad}`);
+      // メンションを除いてつながった綴り（`@<@UBOT>claude`）も残らない。
+      assert.doesNotMatch(requestText(`${"x".repeat(pad)}@<@UBOT>${s.replace("@", "")}`, "UBOT"), /@claude/i);
+    }
+  }
+});
