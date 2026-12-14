@@ -576,7 +576,7 @@ export async function runCheck(form: CheckForm, deps: CheckDeps): Promise<CheckR
 
   // 6. GitHub のログイン・Claude Code のログイン（PC）
   if (form === "pc") {
-    const status = await runTool(deps.proc, "gh", ["auth", "status", "--hostname", "github.com"]);
+    const status = await runTool(deps.proc, "gh", ["auth", "status", "--active", "--hostname", "github.com"]);
     if ("notFound" in status) fail("GitHub のログイン", `gh を走らせられない（${status.notFound}）`, "gh（GitHub CLI）を入れ、gh auth login でログインする");
     else if (status.code !== 0 && GH_UNREACHABLE.test(status.stderr)) unreachable("GitHub のログイン", "GitHub に届かず、ログインを確かめられなかった", "ネットワークがつながってから、もう一度 slackbot check を走らせる");
     else if (status.code !== 0) fail("GitHub のログイン", "gh にログインしていない", "端末で gh auth login を走らせ、GitHub にログインする");
