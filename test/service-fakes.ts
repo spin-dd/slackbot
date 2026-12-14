@@ -134,6 +134,13 @@ export class FakeLaunchd {
   readonly calls: string[][] = [];
   failBootstrap = false;
   failBootout = false;
+  /**
+   * bootout が job の終わりを待ってから返るか（本物の launchd がどちらかは確かめていない——計画の「未証明」）。
+   * 偽なら、SIGTERM を送ってすぐに返り、job が終わるまでは読み込まれたまま（bootstrap は 37 で断る）。
+   */
+  bootoutWaits = true;
+  /** 見張り役が SIGTERM を受けても止まらない（止められない常駐）。 */
+  ignoreTerm = false;
   /** 見張り役が bot を起こした回数（全 job の合計）。 */
   spawned = 0;
   /** 見張り役の時計（起動し直しの待ち。全 job で共有）。 */
@@ -165,7 +172,18 @@ export class FakeLaunchd {
       if (!this.loaded) return { code: 3, stdout: "", stderr: "Boot-out failed: 3: No such process\n" };
       const job = this.job;
       if (job?.running) {
-        job.terminate();
+        if (!this.ignoreTerm) job.terminate();
+        if (!this.bootoutWaits || this.ignoreTerm) {
+          // 待たずに返る: job が終わったら外れる。止める処理の間も世界の時刻は進む（bot の時計を進める）。
+          void job.done.then(() => {
+            if (this.job === job) {
+              this.loaded = false;
+              this.job = undefined;
+            }
+          });
+          if (!this.ignoreTerm) void job.untilDone().catch(() => undefined);
+          return ok();
+        }
         await job.untilDone();
       }
       this.loaded = false;

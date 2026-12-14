@@ -154,6 +154,16 @@ async function loadedJob(deps: ServiceDeps): Promise<{ loaded: false } | { loade
   return { loaded: true, pid: m === null ? undefined : Number(m[1]) };
 }
 
+/** launchd から外した見張り役（pid）が終わるのを待つ（bootout が job の終わりを待たずに返っても、止める処理を終えてから先へ進む）。終わったら真。 */
+async function waitGone(deps: ServiceDeps, pid: number | undefined): Promise<boolean> {
+  if (pid === undefined) return true;
+  for (let waited = 0; deps.table.alive(pid); waited += STOP_POLL_MS) {
+    if (waited >= STOP_WAIT_MS) return false;
+    await deps.clock.sleep(STOP_POLL_MS);
+  }
+  return true;
+}
+
 const failText = (r: { code: number; stdout: string; stderr: string }) => (r.stderr.trim() || r.stdout.trim() || `終了コード ${r.code}`).replace(/\s*\r?\n\s*/g, " / ");
 
 /** slackbot service install。 */
@@ -243,6 +253,12 @@ export async function runInstall(io: CliIo, deps: ServiceDeps): Promise<number> 
       err(`launchd から前の常駐を外せないので止まった（${failText(out)}）。${restored}\n`);
       return EXIT_FAILURE;
     }
+    // 起動し直しを待っている見張り役（bot は動いていない）が残っていれば、終わるのを待ってから読み込ませる。
+    if (!(await waitGone(deps, job.pid))) {
+      const restored = await restore();
+      err(`launchd から外した前の常駐（pid ${job.pid}）が終わらないので止まった。${restored}もう一度 slackbot service install を走らせる。\n`);
+      return EXIT_FAILURE;
+    }
   }
   const boot = await launchctl(deps, ["bootstrap", domain(deps), path]);
   if (boot.code !== 0) {
@@ -286,17 +302,12 @@ export async function runUninstall(io: CliIo, deps: ServiceDeps): Promise<number
       err(`常駐を止められなかった（launchd から外せない: ${failText(out)}）。常駐の設定は残した: ${path}\nもう一度 slackbot service uninstall を走らせる。\n`);
       return EXIT_FAILURE;
     }
-    if (job.pid !== undefined) {
-      for (let waited = 0; deps.table.alive(job.pid); waited += STOP_POLL_MS) {
-        if (waited >= STOP_WAIT_MS) {
-          err(
-            `常駐を止められなかった（launchd から外したが、常駐の bot（pid ${job.pid}）がまだ動いている）。常駐の設定は残した: ${path}\n` +
-              "止まるのを待ってから、もう一度 slackbot service uninstall を走らせる。\n",
-          );
-          return EXIT_FAILURE;
-        }
-        await deps.clock.sleep(STOP_POLL_MS);
-      }
+    if (!(await waitGone(deps, job.pid))) {
+      err(
+        `常駐を止められなかった（launchd から外したが、常駐の bot（pid ${job.pid}）がまだ動いている）。常駐の設定は残した: ${path}\n` +
+          "止まるのを待ってから、もう一度 slackbot service uninstall を走らせる。\n",
+      );
+      return EXIT_FAILURE;
     }
   }
   // 2. 常駐の設定だけを消す（.env と channels.yml は消さない）。

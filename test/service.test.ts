@@ -406,6 +406,89 @@ test("F7-9: 常駐あり・local の依頼 1 が対応中に uninstall すると
   assert.equal(await later.stop(), 0);
 });
 
+test("F7-9: （launchd の bootout が job の終わりを待たずに返っても）uninstall は bot が止まるのを待ってから設定を消し、依頼 1 のスレッドと課題に「打ち切った」が 1 回ずつ", async (t) => {
+  const { w, s, job, child } = await installed(t);
+  await request(w, child.bot, A, 1, 1);
+  s.launchd.bootoutWaits = false;
+  const r = await s.service("uninstall");
+  assert.equal(r.code, 0, r.text);
+  assert.equal(job.code, 0, "uninstall が終わった時点で見張り役は終わっている");
+  assert.equal(child.bot.code, 0);
+  assert.ok(w.claudeRuns[0]!.ended);
+  assert.equal(abortedPosts(w, A, 1).length, 1);
+  assert.equal(abortedComments(w, "octo/one", 1).length, 1);
+  assert.equal(s.plist(), undefined);
+});
+
+test("C3-4: （bootout が待たずに返る launchd でも）uninstall が 0 で終わった時点で常駐は止まっている", async (t) => {
+  const { s, job, child } = await installed(t);
+  s.launchd.bootoutWaits = false;
+  const r = await s.service("uninstall");
+  assert.equal(r.code, 0, r.text);
+  assert.equal(job.code, 0);
+  assert.equal(child.bot.code, 0);
+  assert.equal(s.plist(), undefined);
+});
+
+test("C3-20: （つながらずに止まった bot の起動し直しを見張り役が待っている間・bootout が待たずに返る launchd でも）install は 0 で終わり、bot がその場で起動する", async (t) => {
+  const { w, s } = await installed(t);
+  w.slack = "down";
+  s.launchd.clock.held = true;
+  s.launchd.login();
+  const waiting = s.launchd.job!;
+  assert.equal(await (await childOf(waiting)).exited, EXIT_UNREACHABLE);
+  await waiting.child!.bot.waitFor(() => s.launchd.clock.sleeps.length === 1, "起動し直しの待ち");
+  w.slack = "ok";
+  s.launchd.bootoutWaits = false;
+  const r = await s.service("install");
+  assert.equal(r.code, 0, r.text);
+  assert.equal(waiting.code, 0, "待っていた見張り役は起動し直さずに終わった");
+  assert.equal(waiting.children.length, 1);
+  const child = await readyChild(s.launchd.job!);
+  await request(w, child.bot, A, 1, 1);
+});
+
+test("C3-24: （launchd が読み込みを拒むとき）install は読み込ませられないと知らせて 0 以外で終わり、前の常駐の設定が残る・前が無ければ作りかけを残さない", async (t) => {
+  const { w, s } = await installed(t);
+  const before = s.plist();
+  w.config(ENV_LIMIT_0, CHANNELS_OK);
+  s.launchd.login();
+  assert.equal(await s.launchd.job!.done, EXIT_FAILURE);
+  w.config(ENV_OK, CHANNELS_OK);
+  s.launchd.failBootstrap = true;
+  s.scriptPath = NEW_SCRIPT;
+  const r = await s.service("install");
+  assert.notEqual(r.code, 0);
+  assert.match(r.text, /読み込ませられない/);
+  assert.equal(s.plist(), before, "前の常駐の設定に戻した");
+  // 常駐なしで読み込みを拒まれたら、作りかけの設定を残さない。
+  const fresh = setup(t);
+  fresh.s.launchd.failBootstrap = true;
+  const r2 = await fresh.s.service("install");
+  assert.notEqual(r2.code, 0);
+  assert.equal(fresh.s.plist(), undefined);
+});
+
+test("I8: uninstall で launchd から外せないときは、止められなかったと知らせて 0 以外で終わり、常駐の設定と動いている bot は残る", async (t) => {
+  const { s, child } = await installed(t);
+  s.launchd.failBootout = true;
+  const r = await s.service("uninstall");
+  assert.notEqual(r.code, 0);
+  assert.match(r.text, /常駐を止められなかった/);
+  assert.ok(s.plist() !== undefined);
+  assert.equal(child.bot.code, undefined);
+});
+
+test("I8: uninstall で外した常駐の bot が止まらないときは、止められなかったと知らせて 0 以外で終わり、常駐の設定は残る（もう一度走らせれば消せる）", async (t) => {
+  const { s, job } = await installed(t);
+  s.launchd.ignoreTerm = true;
+  const r = await s.service("uninstall");
+  assert.notEqual(r.code, 0);
+  assert.match(r.text, /まだ動いている/);
+  assert.ok(s.plist() !== undefined);
+  assert.equal(job.code, undefined);
+});
+
 // ---- 仕様の穴で決めた値（Q-D-080・Q-D-081） ----
 
 test("Q-D-080: install の知らせと常駐の設定が、常駐の bot のログのファイル ~/Library/Logs/slackbot.log を指す", async (t) => {
