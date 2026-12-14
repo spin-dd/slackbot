@@ -39,9 +39,9 @@ make_settings() {
   # 点検の一覧に無いスクリプトもある）。回している途中にプラグインが更新されると、次の起動は新しい版の
   # スクリプトを呼ぶので、インストールされているすべての版を許可し、どの版の scaffold.py も拒む。
   # 連携の照合先（~/Projects/refs）の git -C も許可する（最後のコミットの日付を取る）。
-  python3 - "$SETTINGS" "$(dirname "${SL_ROOT%/}")" "$HOME/Projects/refs" <<'PY'
+  python3 - "$SETTINGS" "$(dirname "${SL_ROOT%/}")" "$HOME/Projects/refs" "$ROOT" <<'PY'
 import json, pathlib, sys
-path, versions, refs = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3]
+path, versions, refs, root = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3], sys.argv[4]
 d = json.load(open(path))
 allow, deny = d["permissions"]["allow"], d["permissions"]["deny"]
 for scripts in sorted(versions.glob("*/scripts")):
@@ -53,6 +53,13 @@ for scripts in sorted(versions.glob("*/scripts")):
         elif f.suffix in (".py", ".mjs"):
             allow.append(f"Bash({'node' if f.suffix == '.mjs' else 'python3'} {f}:*)")
 allow.append(f"Bash(git -C {refs}/:*)")
+# エージェントは git -C <正本> <操作> の形でも打つ。許可している git の操作だけを、正本を名指した形でも許す
+# （git -C <正本>:* のように広げると、deny の git push --force などに当たらなくなるので広げない）。
+for sub in ("status", "diff", "log", "show", "switch", "pull", "add", "commit", "push", "restore",
+            "checkout HEAD --", "checkout --", "branch --list", "rev-parse"):
+    allow.append(f"Bash(git -C {root} {sub}:*)")
+for bad in ("tag", "push --tags", "push --follow-tags", "push --force", "push -f", "reset --hard"):
+    deny.append(f"Bash(git -C {root} {bad}:*)")
 json.dump(d, open(path, "w"), ensure_ascii=False, indent=2)
 PY
 }
