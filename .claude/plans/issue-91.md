@@ -8,7 +8,8 @@
 - worktree: `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-91`
 - 切った元の参照: `origin/main`（`refs/remotes/origin/HEAD`）
 - 起点コミット: `d47ce76`（`prepare-worktree.sh` の出力）
-- 周の base: `d47ce766a7acd9f291d8c177fc6c8148036206d7`（`prepare-worktree.sh` の出力の base）
+- 周の base: `d47ce766a7acd9f291d8c177fc6c8148036206d7`（`prepare-worktree.sh` の出力の base。1 パス目の関門にはこれを渡した）。main の取り込みの後に `git merge-base origin/main HEAD` を当て直した値: `d78c8ac3e47b2fbb6f2ab59256563c577bb8761c`（当て直しにはこれを渡した）
+- 取り込み: `dc552a8`（main `d78c8ac`——#38 の C3 slackbot service と #87 を merge。PR #93 が CONFLICTING になったため）。衝突は `docs/v1/shared/qa.csv`（main が Q-D-080・Q-D-081 を足した行の隣。main の 2 行とこの周の Q-D-090 を並べた。main の Q-D-090 は base と同じ）。同じ名前のぶつかり: 無し（この周は qa.csv の行・export の名前・テストのファイル名を足していない）。取り込んだ後、`test/service-fakes.ts`（#38）が `World.run` に `terminalGroup` を持たない呼び出し手を渡して service のテスト 29 本が落ちた——`test/start-fakes.ts` を直した（`bd55dfe`）
 
 ## 使った線と出所
 
@@ -99,6 +100,7 @@ Issue の「受入基準」とチェックリスト 2 行（Issue の本文は�
 - 2 パス目: 該当なし（1 パス目の指摘対応の差分 0 行）。
 - 狭いパス: 該当なし。
 - 割り目（2 パス目の前）: 2 パス目が無いので置かない。
+- 当て直し（main の取り込みで出た service のテストの失敗の直し）: 起点 `dc552a8`・終点 `bd55dfe75764a15601df71ee170bffe48c3515d7`。陽性対照: dc552a8 で `npm run verify` 408 件中 29 件失敗、bd55dfe で 408 件緑。Verifier（sonnet）報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-91-redo-1-20261214T145059Z.md`: 反証 0 件（変異 A: 直した fake のまま src/start.ts を d78c8ac の版に戻すと #89 の 3 本が赤——#89 のテストを弱めていない。変異 B: fake の殺す経路を無効にすると緑——受付の gh は元から別のグループなので等価変異）
 - 交絡: 偽の口の端末のシグナル（`Bot.terminalSignal`）は、別のグループで起こしていない呼び出し中の子を止める——base で赤になることが、偽の口の止め方が gh に届く経路を捉えている陽性対照。本物のプロセスのテストは、同じテストの中で起こしていない子が止まること（`plain.code !== 0`）と親が知らせを受けたこと（`leader-got-<sig>`）を陽性対照として見る。
 
 ## 既知の限界・決着済みの論点
@@ -129,6 +131,7 @@ Issue の「受入基準」とチェックリスト 2 行（Issue の本文は�
 関門: /code-review 1 9c3b11d8bb0967d70b4d67061295ca531d6b520a 指摘=3
 関門: 2 パス目 該当なし 9c3b11d8bb0967d70b4d67061295ca531d6b520a
 関門: 狭いパス 該当なし
+関門: 当て直し dc552a8 bd55dfe75764a15601df71ee170bffe48c3515d7 反証=0
 受入基準: R1 満たす
 受入基準: R2 満たす
 受入基準: R3 満たす
