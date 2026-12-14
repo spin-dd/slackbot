@@ -29,6 +29,7 @@
 - 狭いパス: 該当なし（2 パス目で直した行 0 件）
 - PR #50（https://github.com/spin-dd/slackbot/pull/50）。作った後に main（#30 の 37f2683）が入って衝突（`CLAUDE.md` の verify の手順の 4）——`origin/main` を取り込み（merge commit `fe8d3a2`）、4 は main の文、5 はこの周の文を残した。取り込んだ後の base（`git merge-base origin/main HEAD`）: `37f268367d9828de9ee6b2976a8f9e9bb8a1b7c1`。名前のぶつかり（Q&A の `Q-D-` の番号・package.json の scripts の名前・scripts/ のファイル名）は無し。取り込んだ後の `npm run verify` は緑（36 件・pack-smoke・git-install-smoke の dist 6 件）
 - PR #50 の CI（ubuntu・Node 22 と LTS）: 2 本とも緑（`fe8d3a2`）。ログに `git-install-smoke: 緑` が 2 本とも出た——受入基準 6 を満たす
+- マージの直前の取り込み（親の依頼。2026-12-14T08:53Z・09:03Z）: main の c2102c7（#49。`.claude/plans/issue-49.md`・`test/init.test.ts` の C1-8）を衝突なしで取り込み（b49db3c）、push の後に main が 5ceba59（#52 spec-autopilot v1 周 10）へ進んで `docs/v1/shared/qa.csv` の末尾の追記どうしが衝突した。親の判断で、main が書き直した行は main のまま、`Q-S-065`・`Q-S-066` の後に `Q-D-001` を置いて解いた（merge commit `6e1b352`）。番号・名前のぶつかり無し（Q&A の ID の重なり 0・main に `Q-D-` 無し・main が足した `pcf_c_rewrite.*`・`issue-49.md` はこの周に無い名前）。`check-qa-csv.py` OK（98 行）・`npm run verify` 緑（37 件・pack-smoke・git-install-smoke）。解き方の差分だけに Verifier（sonnet）を当て直し: 反証 0・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-40-verifier-3-20261214T0905Z.md`
 - 外部レビュー: 該当なし（`external-reviews.py 50` が終了コード 3——`.claude/dev-loop.md` に `外部レビュー:` の宣言が無い）
 - 実験: 上の「実機確認」。交絡の候補「A の字句どおりが壊れたのは prepare の中身のせい（下ごしらえでない）」は、M2（prepare = build のまま）は 127、M5・rel1（prepare は飛ばす）は 0 で入れた先が symlink、scripts を外した形は緑——の 3 つで分けた。「`-g` の緑が手元の global の設定に依る」は、`--prefix` を一時のフォルダにし、Verifier・/code-review も別の clone で同じ結果を出した。観測窓: macOS・npm 11.19.1・各 1〜数回。CI の npm（Node 22・LTS）は PR の CI で見る
 
@@ -153,6 +154,7 @@ scripts の項目の一覧そのものは `scripts/git-prepare-scripts.mjs` の 
 関門: Verifier 2 65f6d8b 反証=0
 関門: /code-review 2 65f6d8b 指摘=4
 関門: 狭いパス 該当なし
+関門: 当て直し b49db3c21baba872e0891a10bb886c8b52111db9 6e1b352e590f2d32d0e26d5e6af6a0b9545d0e2d 反証=0
 受入基準: 1 満たす
 受入基準: 2 満たす
 受入基準: 3 満たす
