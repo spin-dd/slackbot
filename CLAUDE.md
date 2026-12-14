@@ -76,7 +76,7 @@ npm run verify
 1. `npm run typecheck` — 型の検査（`tsc --noEmit`。`src/` と `test/`）
 2. `npm test` — テストを全部回す（`.build/` にビルドしてから `node --test`。`scripts/run-tests.mjs` が `test/` の `*.test.ts` を 1 つも落とさずに渡す。`*.test.ts` が無い・`*.test.ts` でないのに `*.spec.ts`・`*.test.mts` のような名前か `node:test` を読み込むファイルがある・ビルド漏れ・通ったテストが 0 件のどれでも落ちる）
 3. `npm run build` — 配る物のビルド（`dist/`）
-4. `npm run smoke:pack` — `npm pack` した物を一時のフォルダに `-g --prefix` で入れ、`slackbot --help` が 0 で終わるかを見る
+4. `npm run smoke:pack` — `npm pack` した物を一時のフォルダに `-g --prefix` で入れ、`slackbot --help` が 0 で終わるかと、入れ直しを挟んだ `slackbot init`（一時の HOME）が設定をホームに残し、入れた先のフォルダと cwd に何も置かないかを見る
 5. `npm run smoke:git` — 作業ツリーの中身を一時のリポジトリに写し、`scripts/release-commit.mjs` でリリースの commit を作り、それを `git+file://…#<SHA>` から一時のフォルダに `-g --prefix` で入れて `slackbot --help` が 0 で終わるかを見る（`dist/` を含むか・`scripts` に一覧の項目が無いか・`dist/` が `src/` のビルドと同じかも見る。上の「リリースの手順」）
 
 CI（`.github/workflows/ci.yml`）も同じ形で回す: PR と main への push で、Node.js 22（`engines` の下限）と今の LTS の上で `npm ci --ignore-scripts` → `npm run verify`。Actions は SHA で固定する。
