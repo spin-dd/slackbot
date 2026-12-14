@@ -3,6 +3,7 @@
 // 残った実行の後始末 → 依頼の記録の recover → Socket Mode でつなぐ → 起動の知らせ → 止めるシグナルを待つ。
 // 止めるとき（SIGINT・SIGTERM）: Socket Mode を閉じる → 依頼の記録の stop（受付の状態も `打ち切った` に）→ 記録にある実行を止める →
 // 受付の途中（課題を作っている）の依頼を上限まで待ち、待つ間に打ち切った依頼に書く → 書き終わりを待つ → 錠を外す → 0 で終わる。2 回目のシグナルは待たずに終わる。
+// 受付の gh は別のプロセスグループで起こす（端末の Ctrl-C・端末を閉じたときも、課題の作成が bot と同じ知らせで止まらない。#89）。
 // 外の世界（Slack・GitHub・Claude Code・時計・プロセス表・シグナル・終わること）は StartDeps の口で受け、本物は CLI の入口が作る。
 import { Receiver, type AcceptedRequest, type ChannelSetting, type Logger, type RequestState } from "./accept.js";
 import { formatLine, parseChannels, parseEnv, runCheck, trimSpace, type CheckDeps, type HttpClient } from "./check.js";
@@ -28,8 +29,17 @@ import { Worker } from "./work.js";
 export const STOP_ACCEPT_WAIT_MS = 10_000;
 
 /** 止めるシグナルを受ける口。受け手を渡すと受けはじめ、返した関数で受けるのをやめる。 */
-/** 止めるシグナル（SIGHUP は端末を閉じたとき。claude -p は別のプロセスグループなので届かず、bot が止める）。 */
+/** 止めるシグナル（SIGHUP は端末を閉じたとき。claude -p と受付の gh は別のプロセスグループなので届かず、bot が止める）。 */
 export type StopSignals = (handler: (signal: "SIGINT" | "SIGTERM" | "SIGHUP") => void) => () => void;
+
+/**
+ * 受付（課題を作る gh issue create・続きの依頼を書く gh issue comment）の gh を、別のプロセスグループで起こすプロセスの口（#89）。
+ * 端末の Ctrl-C（前面のプロセスグループの全部に届く）・端末を閉じたとき（SIGHUP）も gh は bot と同じ知らせで止まらず、
+ * 止める処理が課題の作成を上限まで待って「打ち切った」を書ける（Q-D-090 の A）。止める指定（signal）は渡さないので、グループごと止めることはしない。
+ */
+function ownGroup(proc: ProcessRunner): ProcessRunner {
+  return { run: (command, args, options) => proc.run(command, args, { ...options, processGroup: true }) };
+}
 
 /** start が外から受け取るもの。本物は CLI の入口が作り、テストは偽物を渡す。 */
 export interface StartDeps {
@@ -208,7 +218,9 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
     const worker = new Worker(limiter.workerDeps(), logger);
     // F4: 課題を立てたスレッドの記録（再起動の後も、スレッドの続きの依頼を同じ課題に結ぶ）。
     const threads = await ThreadIndex.open(openFile(threadsPath(deps.store.dir)), logger);
-    const rx = new Receiver(botDeps, { botUserId, allowedUsers: settings.allowedUsers, channels: settings.channels }, deps.clock.now(), logger, {
+    // 受付の gh だけを別のプロセスグループで起こす（#89）。ほかの口（Slack・F2・F3・F5・依頼の記録）は botDeps のまま。
+    const acceptDeps: Deps = { ...botDeps, github: createGitHub(ownGroup(proc)) };
+    const rx = new Receiver(acceptDeps, { botUserId, allowedUsers: settings.allowedUsers, channels: settings.channels }, deps.clock.now(), logger, {
       threads,
       issueWritten: (request) => journal.working(request),
       startWork: (request) => {

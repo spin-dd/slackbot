@@ -1,6 +1,7 @@
 // 本物のプロセスの口（src/real.ts の createRealProcessRunner）の止める指定（F5 の時間の上限で local の claude -p を止める）。
 // 外の世界には繋がない。走らせる子は、このテストを走らせている node だけ。
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { test } from "node:test";
 import { STOP_KILL_AFTER_MS, createRealProcessRunner, parseEtime } from "../src/real.js";
 
@@ -164,6 +165,58 @@ test("R2: プロセスグループで起こした子が自分で終わった後�
   if (!dead) process.kill(grandchild, "SIGKILL");
   assert.ok(dead, "子が残した孫も止まる");
 });
+
+// ---- 端末からのシグナル（#89）: 受付の gh は別のプロセスグループで起こすので、端末の Ctrl-C・端末を閉じたときの知らせが届かない ----
+
+/**
+ * 端末の前面のプロセスグループの先頭の代わり（bot の代わり）。本物の口で、別のプロセスグループで起こす子と起こさない子を 1 つずつ起こし、
+ * 起こしたら "spawned" を標準エラーに書く。止める知らせは受けて書き留めるだけで終わらない。2 つの呼び出しの結果を JSON で標準出力に書く。
+ * 子は 1.5 秒後に "done" を書いて終わる。process.argv[1] は src/real.js の URL。
+ */
+const TERMINAL_LEADER = `
+const { createRealProcessRunner } = await import(process.argv[1]);
+for (const s of ["SIGINT", "SIGHUP"]) process.on(s, () => process.stderr.write("leader-got-" + s + "\\n"));
+const r = createRealProcessRunner({});
+const child = "setTimeout(() => process.stdout.write('done'), 1500)";
+const grouped = r.run(process.execPath, ["-e", child], { processGroup: true });
+const plain = r.run(process.execPath, ["-e", child]);
+process.stderr.write("spawned\\n");
+process.stdout.write(JSON.stringify({ grouped: await grouped, plain: await plain }));
+`;
+
+for (const sig of ["SIGINT", "SIGHUP"] as const) {
+  test(`I7: 本物のプロセス: 親のプロセスグループに ${sig} が届いても、別のプロセスグループで起こした子は止まらずに終わり、起こしていない子は止まる（#89）`, { timeout: 15_000 }, async () => {
+    // 親（bot の代わり）を、このテストの node とは別のプロセスグループで起こす——そのグループに送る知らせが、端末が前面のグループに送る知らせの代わり。
+    const leader = spawn(process.execPath, ["--input-type=module", "-e", TERMINAL_LEADER, new URL("../src/real.js", import.meta.url).href], {
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let out = "";
+    let err = "";
+    leader.stdout.setEncoding("utf8").on("data", (c: string) => (out += c));
+    leader.stderr.setEncoding("utf8").on("data", (c: string) => (err += c));
+    const closed = new Promise<number | null>((resolve) => leader.on("close", resolve));
+    try {
+      const end = Date.now() + 5_000;
+      while (!err.includes("spawned") && Date.now() < end) await wait(20);
+      assert.match(err, /spawned/, `親が子を起こした: ${err}`);
+      process.kill(-leader.pid!, sig);
+      const code = await Promise.race([closed, wait(8_000).then(() => "時間切れ" as const)]);
+      assert.equal(code, 0, `親が終わる: ${err}`);
+      assert.match(err, new RegExp(`leader-got-${sig}`), "親のグループに知らせが届いた（陽性対照）");
+      const result = JSON.parse(out) as { grouped: { code: number; stdout: string }; plain: { code: number; stdout: string } };
+      assert.notEqual(result.plain.code, 0, "別のグループで起こしていない子は止まる（陽性対照: 知らせは子にも届く宛先だった）");
+      assert.equal(result.plain.stdout, "");
+      assert.deepEqual([result.grouped.code, result.grouped.stdout], [0, "done"], "別のグループで起こした子は止まらずに終わる");
+    } finally {
+      try {
+        process.kill(-leader.pid!, "SIGKILL");
+      } catch {
+        // もう居ない
+      }
+    }
+  });
+}
 
 test("parseEtime: ps -o etime= の形（[[dd-]hh:]mm:ss）を秒にし、形が違えば undefined", () => {
   assert.equal(parseEtime("00:05"), 5);
