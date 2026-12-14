@@ -50,6 +50,11 @@ export function createRealProcessRunner(env: Env = process.env): ProcessRunner {
         child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
         child.on("error", reject);
         child.on("close", (code) => resolve({ code: code ?? 1, stdout, stderr }));
+        // 子が標準入力を読まずに終わると、書き込みが EPIPE になる。受け手が無いと node ごと落ちるので受ける。
+        // EPIPE は子の側の都合なので、結果（終了コードと標準エラー）は close で返す。ほかの失敗は reject する。
+        child.stdin.on("error", (error: NodeJS.ErrnoException) => {
+          if (error.code !== "EPIPE") reject(error);
+        });
         child.stdin.end(options.input ?? "");
       });
     },
