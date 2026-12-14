@@ -180,6 +180,11 @@ export async function acquireLock(configDir: string, self: LockOwner, table: Pro
       // 残った錠: 壊す側の錠を持ってから読み直して消す（同時に壊しに来た起動が、取り直した錠を消さないように）。
       if (!(await takeBreak(breakDir, text, tag))) {
         const seen = await breakOwnerText(breakDir);
+        if (seen === text) {
+          // 自分の壊す側の錠が残っている（壊している間に別の起動に奪われ、自分が外した後で戻された）: 外してやり直す。
+          await dropBreakIf(breakDir, text, tag);
+          continue;
+        }
         const breaker = parseOwner(seen);
         // 持ち主の読めない壊す側の錠（前の版の起動が mkdir と書き込みの間で止まった）は、作られてから BREAK_STALE_MS たてば残ったものとする。
         const ownerless = breaker === undefined && (await breakDirAge(breakDir, self)) > BREAK_STALE_MS;

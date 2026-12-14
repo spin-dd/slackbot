@@ -127,3 +127,18 @@ test("I4: 残った壊す側の錠（持ち主が死んでいる）があれば�
   if (result.kind === "取った") await result.release();
   assert.deepEqual(readdirSync(dir), [], "外したら錠を消す");
 });
+
+test("I4: 自分の壊す側の錠が持ち主の居ないまま戻されていても（奪われて戻された）、2 つの起動のどちらかが錠を取り、もう片方は「既に動いている」（CR1-1）", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "slackbot-lock-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const dir = join(home, "slackbot");
+  mkdirSync(dir);
+  // 残った錠と、生きている起動 A 自身の壊す側の錠（A が壊している間に B に奪われ、A が外した後で B が戻した跡）。
+  writeFileSync(join(dir, "start.lock"), owner(DEAD, T0));
+  mkdirSync(join(dir, "start.lock.break"));
+  writeFileSync(join(dir, "start.lock.break", "owner"), owner(A, T0));
+  const table = new GatedTable(new Map([[A, T0], [B, T0]]), new Set());
+  const results = await Promise.all([A, B].map((pid) => acquireLock(dir, { pid, startedAt: T0.toISOString() }, table)));
+  assert.deepEqual(results.map((r) => r.kind).sort(), ["取った", "既に動いている"]);
+  assert.deepEqual(readdirSync(dir).filter((name) => name !== "start.lock"), [], "壊す側の錠を残さない");
+});
