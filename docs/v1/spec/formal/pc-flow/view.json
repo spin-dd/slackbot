@@ -1,18 +1,18 @@
 {
   "states": [
-    {"when": {"st": "[m1 |-> \"none\"]"}, "label": "依頼が届いていない"},
-    {"when": {"st": "[m1 |-> \"acc\"]"}, "label": "受け付けた"},
-    {"when": {"st": "[m1 |-> \"wrote\"]"}, "label": "課題に書いた"},
-    {"when": {"st": "[m1 |-> \"run\"]"}, "label": "対応中"},
-    {"when": {"st": "[m1 |-> \"done\"]", "live": "[m1 |-> TRUE]"}, "label": "結果を返した（実行はまだ動いている）"},
-    {"when": {"st": "[m1 |-> \"done\"]"}, "label": "結果を返した"},
-    {"when": {"st": "[m1 |-> \"cut\"]", "live": "[m1 |-> TRUE]"}, "label": "打ち切った（実行が止まっていない）"},
-    {"when": {"st": "[m1 |-> \"cut\"]"}, "label": "打ち切った"},
-    {"when": {"st": "[m1 |-> \"fail\"]"}, "label": "失敗した"},
-    {"when": {"st": "[m1 |-> \"lost\"]"}, "label": "課題を立てる前に bot が止まり、拾われなかった"},
-    {"when": {"st": "[m1 |-> \"ref\"]"}, "label": "断った"},
-    {"when": {"stops": "0"}, "label": "依頼が 2 件以上ある構成（bot は止まったことがない）"},
-    {"when": {"stops": "1"}, "label": "依頼が 2 件以上ある構成（bot が 1 度止まった）"}
+    { "when": { "st": "[m1 |-> \"none\"]" }, "label": "依頼が届いていない" },
+    { "when": { "st": "[m1 |-> \"acc\"]" }, "label": "受け付けた" },
+    { "when": { "st": "[m1 |-> \"wrote\"]" }, "label": "課題に書いた" },
+    { "when": { "st": "[m1 |-> \"run\"]" }, "label": "対応中" },
+    { "when": { "st": "[m1 |-> \"done\"]", "live": "[m1 |-> TRUE]" }, "label": "結果を返した（実行はまだ動いている）" },
+    { "when": { "st": "[m1 |-> \"done\"]" }, "label": "結果を返した" },
+    { "when": { "st": "[m1 |-> \"cut\"]", "live": "[m1 |-> TRUE]" }, "label": "打ち切った（実行が止まっていない）" },
+    { "when": { "st": "[m1 |-> \"cut\"]" }, "label": "打ち切った" },
+    { "when": { "st": "[m1 |-> \"fail\"]" }, "label": "失敗した" },
+    { "when": { "st": "[m1 |-> \"lost\"]" }, "label": "課題を立てる前に bot が止まり、拾われなかった" },
+    { "when": { "st": "[m1 |-> \"ref\"]" }, "label": "断った" },
+    { "when": { "stops": "0" }, "label": "依頼が 2 件以上ある構成（bot は止まったことがない）" },
+    { "when": { "stops": "1" }, "label": "依頼が 2 件以上ある構成（bot が 1 度止まった）" }
   ],
   "actions": {
     "Deliver": "依頼が届く",
@@ -29,5 +29,5 @@
     "Stop": "bot が止まる",
     "Boot": "bot を起動し直す"
   },
-  "skip": ["Quiet"]
+  "skip": ["Quiet", "Again", "ReRead"]
 }

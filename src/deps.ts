@@ -110,3 +110,37 @@ export function createClaude(proc: ProcessRunner): ClaudeCode {
     },
   };
 }
+
+// ---- F3 結果を返す（#33）が足す口の決まり。並行の周の変更と重ならないよう、上の塊を書き換えずに末尾に別の塊で置く。----
+
+/**
+ * 上の SlackMessage に足す項目（同じ名前の interface は 1 つに合わさる）。
+ * format が "markdown" なら、本物の口は text を chat.postMessage の markdown_text として渡し、text の引数は渡さない
+ * （markdown_text は text・blocks と一緒に使えない。F3 の入出力・Q-S-048）。無ければ今までどおり text で渡す。
+ */
+export interface SlackMessage {
+  format?: "markdown";
+}
+
+/**
+ * Slack が応答を返して返信を断った（chat.postMessage の ok: false）。本物の口が投げる。
+ * status は HTTP の状態、error は Slack のエラーの名前（invalid_arguments・ratelimited など）。
+ * 応答が届かなかった（つながらない・時間切れ）ときは、これでない例外を投げる。
+ */
+export class SlackApiError extends Error {
+  constructor(
+    readonly error: string,
+    readonly status: number,
+  ) {
+    super(`Slack が断った: ${error}（${status}）`);
+    this.name = "SlackApiError";
+  }
+}
+
+/**
+ * Slack が通信の失敗・混雑でない理由で断ったか（F3 のエラー・Q-S-053）。
+ * 通信の失敗・混雑は、応答が届かないこと（SlackApiError でない例外）と、混雑を理由に断ること（状態が 429）である。
+ */
+export function isSlackRefusal(error: unknown): boolean {
+  return error instanceof SlackApiError && error.status !== 429;
+}

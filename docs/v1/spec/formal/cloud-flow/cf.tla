@@ -1,5 +1,6 @@
 ---- MODULE cf ----
-(* クラウドの形の依頼の状態の遷移（v1・周 9。Q-S-058 断る・Q-S-060 状態の遷移だけ）。
+(* クラウドの形の依頼の状態の遷移（v1・周 9。Q-S-058 断る・Q-S-060 状態の遷移だけ）。周 11 の 2 回目で、知らせの種類と終わりの状態の対応を両向きに言う性質にし、
+   成功の知らせの時点で読んだ結果のコメントの有無の幽霊変数 cmSeen を足した。
    根拠: cloud.md「共通」の「依頼の状態」（35-57 行）・G1〜G5 の「状態遷移」「エラー」「呼ぶ側の分岐」・G2「測る値」・決定表 8〜11・14・16 行目。
    状態: none 届いていない・acc 受け付けた・wrote 課題に書いた・work 作業中・done 結果を返した・cut 打ち切った・fail 失敗した・ref 断った。
    返す文の違いはモデルにしない（Q-S-060）。
@@ -52,15 +53,16 @@ Iss      == { Issue(m) : m \in Msgs }
 Active   == { ACC, WROTE, WORK }
 Ends     == { DONE, CUT, FAIL, REF }
 
-VARIABLES st, run, evt, cm, ask, halted, waited, why, dup, issueN, comN, busyAt, endBy, hit, renoted, lost, strays
-vars == <<st, run, evt, cm, ask, halted, waited, why, dup, issueN, comN, busyAt, endBy, hit, renoted, lost, strays>>
+VARIABLES st, run, evt, cm, ask, halted, waited, why, dup, issueN, comN, busyAt, endBy, hit, renoted, lost, strays, cmSeen
+vars == <<st, run, evt, cm, ask, halted, waited, why, dup, issueN, comN, busyAt, endBy, hit, renoted, lost, strays, cmSeen>>
 gh == <<run, evt, cm, renoted, lost, strays>>
-ghost == <<endBy, hit>>
+ghost == <<endBy, hit, cmSeen>>
 
 (* run: その依頼の workflow の実行（none・queued・running・nostart 起動しない・ended）。evt: 受付に届く前の終わりの知らせ（none か ok・cancel・bad）。
    cm: 課題にその依頼の印の付いた結果のコメントがある。ask: 作業を頼むコメントを付けた数。halted: 受付の応答の後の処理が途中で止まった。
    waited: 待つ時間（60 分）を過ぎた。why: 失敗の理由（課題・コメントを作れなかった issue・ほか other）。dup: 同じ発言の再送が届いた（1 回まで）。
-   busyAt・endBy・hit: 幽霊（断るかを決めた時点の課題の様子・状態を変えた知らせの種類・無関係な実行の知らせで状態を変えた）。
+   busyAt・endBy・hit・cmSeen: 幽霊（断るかを決めた時点の課題の様子・状態を変えた知らせの種類・無関係な実行の知らせで状態を変えた・
+   終わりの知らせを受けて状態を変えた時点で、課題に印の付いた結果のコメントがあったか。知らせを受けた後に cm が変わっても動かない）。
    renoted: 同じ知らせの送り直しか利用者のやり直しが起きた（1 回まで）。lost: 失われた知らせの数（1 まで）。strays: 無関係な実行の知らせの数（1 まで）。 *)
 Init == /\st = [m \in Msgs |-> NONE]
         /\run = [m \in Msgs |-> RNONE]
@@ -79,6 +81,7 @@ Init == /\st = [m \in Msgs |-> NONE]
         /\renoted = [m \in Msgs |-> FALSE]
         /\lost = 0
         /\strays = 0
+        /\cmSeen = [m \in Msgs |-> FALSE]
 
 (* 仕様の意味での「動いている依頼」（cloud.md:43-45）: 同じ課題に先に届いた、終わりの状態でない依頼 *)
 SemActive(i, r) == \E w \in Msgs : (w # r) /\(Issue(w) = i) /\(st[w] \in Active)
@@ -192,7 +195,8 @@ Lose(r) ==
   /\UNCHANGED <<st, run, cm, renoted, strays, ask, halted, waited, why, dup, issueN, comN, busyAt, ghost>>
 
 (* 受付が終わりの知らせを受ける。作業中の依頼だけを進め、終わりの状態の依頼には何もしない（G2・G3・G5）。
-   成功なら、その時点の課題のコメントを読み、印の付いた結果のコメントがあれば結果を返す（Q-S-020） *)
+   成功なら、その時点の課題のコメントを読み、印の付いた結果のコメントがあれば結果を返す（Q-S-020）。
+   cfg で EndSt を置き換えた形（種類と終わりの状態の対応を壊す）を陽性対照にする *)
 EndSt(k, c) == CASE k = KOK -> (IF c THEN DONE ELSE FAIL)
                  [] k = KCANCEL -> (IF CancelCut THEN CUT ELSE FAIL)
                  [] OTHER -> FAIL
@@ -202,8 +206,9 @@ HandleEnd(r) ==
   /\IF (st[r] = WORK) \/((~GuardTerminal) /\(st[r] \in { DONE, CUT, FAIL }))
     THEN /\st' = [st EXCEPT ![r] = EndSt(evt[r], cm[r])]
          /\endBy' = [endBy EXCEPT ![r] = evt[r]]
+         /\cmSeen' = [cmSeen EXCEPT ![r] = cm[r]]
          /\why' = [why EXCEPT ![r] = IF EndSt(evt[r], cm[r]) = FAIL THEN OTHERR ELSE why[r]]
-    ELSE UNCHANGED <<st, endBy, why>>
+    ELSE UNCHANGED <<st, endBy, cmSeen, why>>
   /\UNCHANGED <<run, cm, renoted, lost, strays, ask, halted, waited, dup, issueN, comN, busyAt, hit>>
 
 (* 作業を頼むコメントで起動した実行でない実行の終わりの知らせが届く（1 回まで。G2「エラー」・G2-7）。
@@ -218,7 +223,7 @@ Stray(i) ==
                          /\evt[m] = NONE
                          /\(\E k \in Kinds : evt' = [evt EXCEPT ![m] = k])
                          /\hit' = [hit EXCEPT ![m] = TRUE]
-  /\UNCHANGED <<st, run, cm, renoted, lost, ask, halted, waited, why, dup, issueN, comN, busyAt, endBy>>
+  /\UNCHANGED <<st, run, cm, renoted, lost, ask, halted, waited, why, dup, issueN, comN, busyAt, endBy, cmSeen>>
 
 (* 待つ時間（60 分）を過ぎる。受け付けた・課題に書いたで止まった依頼と、workflow が動いていない作業中の依頼だけに起きる
    （待つ時間は雛形の上限 30 分より長い。cloud.md:52-56・G2「測る値」） *)
@@ -249,7 +254,7 @@ Fair == \A r \in Msgs : WF_vars(Write(r)) /\WF_vars(Start(r)) /\WF_vars(BeginRun
                         /\WF_vars(HandleEnd(r)) /\WF_vars(Expire(r)) /\WF_vars(Patrol(r))
 Spec == Init /\[][Next]_vars /\Fair
 
-TypeOK == (st \in [Msgs -> { NONE } \union Active \union Ends]) /\(ask \in [Msgs -> 0..2])
+TypeOK == (st \in [Msgs -> { NONE } \union Active \union Ends]) /\(ask \in [Msgs -> 0..2]) /\(cmSeen \in [Msgs -> BOOLEAN])
 
 (* P-3・cloud.md:47: 同じ課題で動いている（受け付けた・課題に書いた・作業中）依頼は 1 件以下 *)
 OneActive == \A i \in Iss : Cardinality({ m \in Msgs : (Issue(m) = i) /\(st[m] \in Active) }) <= 1
@@ -259,10 +264,15 @@ AcceptJustified == \A m \in Msgs : (st[m] \in Active \union { DONE, CUT }) => (b
 (* 課題・コメントは 1 件だけ、作業を頼むコメントは 1 回だけ（G1・G4「エラー」・cloud.md:57） *)
 IssueOnce == \A m \in Msgs : (issueN[m] <= 1) /\(comN[m] <= 1) /\((~New(m)) => (issueN[m] = 0))
 AskOnce == \A m \in Msgs : ask[m] <= 1
-(* 知らせの種類と終わりの状態が合う（G2・G3・G5）: 取り消し・時間切れは打ち切った、それ以外の終わりは失敗、結果を返すのは結果のコメントがあるときだけ *)
-EndRight == \A m \in Msgs : /\((endBy[m] = KCANCEL) => (st[m] = CUT))
-                            /\((endBy[m] = KBAD) => (st[m] = FAIL))
-                            /\((st[m] = DONE) => (cm[m] /\(endBy[m] = KOK)))
+(* 知らせの種類と終わりの状態が両向きに合う（G2・G3・G5）。
+   EndRight（G5・cloud.md:507）: 取り消し・時間切れの知らせで終わった依頼は打ち切った。打ち切ったで終わるのは取り消し・時間切れの知らせのときだけ *)
+EndRight == \A m \in Msgs : ((endBy[m] = KCANCEL) => (st[m] = CUT)) /\((st[m] = CUT) => (endBy[m] = KCANCEL))
+(* BadFails（G2・cloud.md:232）: 成功でも取り消しでも時間切れでもなく終わった作業の依頼は失敗した *)
+BadFails == \A m \in Msgs : (endBy[m] = KBAD) => (st[m] = FAIL)
+(* ResultReturned（G3・cloud.md:337）: 成功の知らせを受けた時点で結果のコメントがあれば結果を返した。結果を返したのは、成功の知らせで結果のコメントがあったときだけ *)
+ResultReturned == \A m \in Msgs : (st[m] = DONE) <=> ((endBy[m] = KOK) /\cmSeen[m])
+(* NoResultFails（G2・cloud.md:236）: 成功の知らせを受けた時点で結果のコメントが無ければ失敗した *)
+NoResultFails == \A m \in Msgs : ((endBy[m] = KOK) /\(~cmSeen[m])) => (st[m] = FAIL)
 (* 無関係な実行の知らせで依頼を終わらせない（G2「エラー」・G2-7） *)
 NoStrayEnd == \A m \in Msgs : ~(hit[m] /\(st[m] \in Ends))
 TerminalStable == [][\A m \in Msgs : ((st[m] \in Ends) /\(dup'[m] = dup[m])) => (st'[m] = st[m])]_vars
