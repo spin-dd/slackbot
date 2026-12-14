@@ -61,6 +61,10 @@ function bodyOf(call: GhCall): string {
 }
 
 function created(call: GhCall, n: number): RunResult {
+  if (call.args[1] === "comment") {
+    // 続きの依頼のコメント（F4）: gh issue comment はコメントの URL を返す。
+    return { code: 0, stdout: `https://github.com/${repoOf(call)}/issues/${call.args[2]}#issuecomment-${n}\n`, stderr: "" };
+  }
   return { code: 0, stdout: `https://github.com/${repoOf(call)}/issues/${n}\n`, stderr: "" };
 }
 
@@ -77,16 +81,12 @@ function setup(respond?: (call: GhCall, n: number) => RunResult | Promise<RunRes
   const deps: Deps = { clock, proc, slack, github: createGitHub(proc), claude: createClaude(proc) };
   const logs: string[] = [];
   const started: AcceptedRequest[] = [];
-  const followed: MentionEvent[] = [];
   const receiver = new Receiver(deps, SETTINGS, START, { log: (line) => logs.push(line) }, {
     startWork: (r) => {
       started.push(r);
     },
-    followUp: (e) => {
-      followed.push(e);
-    },
   });
-  return { receiver, proc, slack, clock, logs, started, followed };
+  return { receiver, proc, slack, clock, logs, started };
 }
 
 function mention(text: string, over: Partial<MentionEvent> = {}): MentionEvent {
@@ -234,7 +234,7 @@ test("F1-12: 課題の無いスレッドの中でメンションすると、課�
   assert.equal(outcome, "課題の無いスレッド");
   assert.equal(t.proc.calls.length, 0);
   assert.deepEqual(t.slack.posted, [{ channel: "C0A", threadTs: "1700000150.000001", text: "スレッドの外で依頼してください" }]);
-  assert.equal(t.followed.length, 0);
+  assert.equal(t.started.length, 0);
 });
 
 test("F1-14: gh にログインしていないと、失敗したことと次にすることが返り、ログに理由が残る", async () => {
@@ -410,14 +410,17 @@ test("F1-28: 依頼 1 の課題が立つ前に、依頼 1 のスレッドでメ�
   const p1 = t.receiver.handleMention(mention("<@UBOT> 1 件目", { ts: "1700000100.000001" }));
   const outcome = await t.receiver.handleMention(mention("<@UBOT> 続き", { ts: "1700000101.000001", threadTs: "1700000100.000001" }));
   assert.equal(outcome, "課題の無いスレッド");
-  assert.equal(t.followed.length, 0, "続きの依頼にしない");
   assert.deepEqual(t.slack.posted, [{ channel: "C0A", threadTs: "1700000100.000001", text: "スレッドの外で依頼してください" }]);
   gate.resolve();
   await p1;
   assert.equal(t.proc.calls.length, 1, "課題は 1 件、コメントは無い");
-  // 課題が立った後のメンションは続きの依頼（F4）に渡る（陽性対照）。
-  assert.equal(await t.receiver.handleMention(mention("<@UBOT> 続き", { ts: "1700000102.000001", threadTs: "1700000100.000001" })), "続きの依頼");
-  assert.equal(t.followed.length, 1);
+  assert.deepEqual(t.proc.calls[0]!.args.slice(0, 2), ["issue", "create"]);
+  // 課題が立った後のメンションは続きの依頼（F4）として課題にコメントする（陽性対照）。1 件目が対応中なので断られ、コメントは付かない。
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> 続き", { ts: "1700000102.000001", threadTs: "1700000100.000001" })), "断った");
+  assert.equal(t.proc.calls.length, 1);
+  t.receiver.finish(t.started[0]!, "結果を返した");
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> 続き", { ts: "1700000103.000001", threadTs: "1700000100.000001" })), "続きの依頼を書いた");
+  assert.deepEqual(t.proc.calls[1]!.args.slice(0, 2), ["issue", "comment"]);
 });
 
 test("F1-29: 本文の途中の bot へのメンションは、メンションの文字列だけ除き、前後の空白 2 つは残る", async () => {
