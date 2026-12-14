@@ -58,7 +58,8 @@
 ### この環境で証明できないもの（未証明）
 
 - (e) 標準入力の EPIPE 以外の失敗は、起こす手段を見つけていない（実データで起こせない形）。コードの読みで reject に入ることだけを見る。
-- Linux（CI）で EPIPE が同じ形で出るか——手元は macOS。CI の 2 本（ubuntu・Node 22 と LTS）の緑で確かめる（PR の CI）。
+- Linux（CI）で EPIPE が同じ形で出るか——手元は macOS。CI の 2 本（ubuntu・Node 22 と LTS）の緑で確かめる（PR の CI）。Verifier 1 は Linux で ECONNRESET になりうると見立てた（未確認）——CI が赤ならそれが実物で、受入基準 1 を破るので直す。
+- (f) 入力が空・(g) `gh`・`claude -p` の経路は、専用のテストを置いていない。(f) は /code-review 1 の手元のプローブ（macOS）で resolve を見た。(g) はコードの読み（`createGitHub`・`createClaude` は `proc.run` をそのまま返す。`src/deps.ts` 68〜84 行）で見た。
 
 ### 生成物
 
@@ -77,6 +78,25 @@
 ## 関門の進捗（再開点）
 
 - 割り目（手順 4・手順 6）: 割らない（cruise の周）
+- 1 パス目の起点（先に渡した関門の時点の HEAD）: `edcd02f04c0acabe0a5de0506a9853bd96d4f4ac`
+- 1 パス目: Verifier（dev-loop:dev-loop-verifier・sonnet）反証 0 件（未確認のリスク 1 件: Linux で EPIPE でなく ECONNRESET になりうる）・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-41-verifier-1-20261214T081900Z.md`／/code-review（medium）指摘 4 件（どれも nit）・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-41-code-review-1-20261214T081900Z.md`。差し戻し: なし（直すの行 0 件）
+- 1 パス目の指摘対応の差分: `git diff edcd02f -- ':(top)' ':(top,exclude).claude/plans/issue-41.md'` が空・`git status --porcelain` は計画ファイルだけ → 0 行
+- 2 パス目: 該当なし（1 パス目の指摘対応の差分 0 行。起点 `edcd02f04c0acabe0a5de0506a9853bd96d4f4ac`）
+- 狭いパス: 該当なし
+- 実験: 上の「実機確認」の直す前の赤・直した後の緑・著者の変異。交絡の候補「テストが EPIPE を起こしていない（否定的な結果）」は、受け手を外す変異で (a)・(b) が `write EPIPE` で赤になる陽性対照で潰した（著者・Verifier・/code-review の 3 者が当てた）。観測窓: macOS・node 26.8.2・20MB の入力・3 回。Linux は PR の CI（ubuntu の Node 22 と LTS）で見る
+- 外部レビュー: 該当なし（`.claude/dev-loop.md` に `外部レビュー:` の宣言が無い——PR の後に `external-reviews.py` で確かめる）
+- /code-review 1 の呼び出しの結果（完了の通知）は `[]` で、報告のファイルは指摘 4 件（どれも nit）。食い違いは、通知の側が nit を外した形と読み、ファイルの 4 件を採否の表に載せた（体数で打ち消さない）
+- この周の起票: 0 件
+
+```dev-loop-gates
+周の base: 3c0ea5ac6bcd51cf99bc7d6748a2aeffabfeab95
+関門: Verifier 1 edcd02f04c0acabe0a5de0506a9853bd96d4f4ac 反証=0
+関門: /code-review 1 edcd02f04c0acabe0a5de0506a9853bd96d4f4ac 指摘=4
+関門: 2 パス目 該当なし edcd02f04c0acabe0a5de0506a9853bd96d4f4ac
+関門: 狭いパス 該当なし
+受入基準: 1 満たす
+マージの反映: なし
+```
 
 ## 既知の限界・決着済みの論点
 
@@ -86,3 +106,16 @@
 | テストを `test/deps.test.ts` に足さず `test/real.test.ts` に置く | 採った | 並行の周 #30 との重なりを避ける |
 | EPIPE を受けて捨て、結果は `close` で返す（reject にしない） | 採った | Issue のチェックリストが「結果（終了コードと標準エラー）か reject」を許す。子が読まずに終わるのは子の都合で、子の終了コードと標準エラーのほうが呼ぶ側の判断に役立つ |
 | 止める口・シグナルで終わった回の扱い | 採らなかった | Issue に無い（#28 の P1-6 の残課題） |
+
+### 1 パス目の採否の表
+
+関門 1 パス目の起点（先に渡した関門の時点の HEAD）: `edcd02f04c0acabe0a5de0506a9853bd96d4f4ac`。直す線: 既定。
+
+| # | 指摘 | 出所 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- | --- | --- |
+| P1-1 | Linux では子の標準入力が socketpair で、書き込みの失敗が EPIPE でなく ECONNRESET になりうる（なれば (a)・(b) が reject になり、標準エラーが失われる） | Verifier 1（未確認のリスク） | 示せない（macOS では起きない。Linux の手元が無い。PR の CI で見る） | 無し（示せたら 1） | 残課題（CI が赤なら示せたものとして直す） |
+| P1-2 | EPIPE 以外の標準入力の失敗で reject したとき、子を止めない（子は走り続ける） | /code-review 1 | 示せない（経路 (e) を起こす手段が無い） | 無し（1 は reject を 1 度返すことで、子を止めることを含まない） | 残課題 |
+| P1-3 | 読まずに 0 で終わる子（(b)）は、入力が届かなかったことを呼ぶ側が区別できない。決着の理由「終了コードと標準エラーが役立つ」は (b) で成り立たない | /code-review 1 | 示せる（(b) のテストが `{code: 0}` を返す） | 無し（1 は結果を返すことを許す。口を呼ぶ機能はまだ無い） | 残課題（決着の理由を「0 以外の回に限る」と読む。印を足すかは `claude -p` を呼ぶ機能の周で決める） |
+| P1-4 | テストのコメント「パイプの容量（数十 KB）」は事実と違う（node の stdio は socketpair で、容量はソケットのバッファ） | /code-review 1 | 示せない（20MB は十分大きく、テストの判別力に影響しない。将来の読み違いの形） | 無し | 残課題 |
+| P1-5 | (b) のテストが `code` しか見ない。(f)・(g) にテストが無く、未証明にも入れていない | /code-review 1 | 示せない（(f)・(g) が壊れる実物は無い） | 無し | 残課題（計画の未証明に (f)・(g) の見方を書いた。計画ファイルは成果物でない） |
+
