@@ -409,16 +409,19 @@ test("F4-16: 断った続きの依頼 2 を Slack が送り直しても（対応
   assert.equal(t.started.length, 1);
 });
 
-test("スレッドの記録: 設定のフォルダの threads.json に置き、JSON の配列でない記録は空で始めてログに残す", async () => {
+test("スレッドの記録: 設定のフォルダの threads.json に置き、JSON の配列でない記録は空で始めてログに残し、上書きしない（前の記録を消さない）", async () => {
   assert.equal(threadsPath("/home/u/.config/slackbot"), "/home/u/.config/slackbot/threads.json");
-  for (const text of ["{", JSON.stringify({ channel: "C0A" })]) {
+  const good = JSON.stringify([{ channel: "C0A", ts: PARENT, repo: "o/a", issue: { number: N, url: `https://github.com/o/a/issues/${N}` } }]);
+  for (const text of ["{", "", `${good.slice(0, -3)}`, `${good.slice(0, -1)},]`, JSON.stringify({ channel: "C0A" })]) {
     const file = new MemoryFile();
     file.text = text;
     const logs: string[] = [];
     const index = await ThreadIndex.open(file, { log: (l) => logs.push(l) });
     assert.equal(index.find("C0A", PARENT), undefined);
     assert.equal(logs.length, 1);
-    assert.match(logs[0]!, /空の記録で始める/);
+    assert.match(logs[0]!, /空の記録で始め、この起動のあいだは書かない/);
+    await index.remember({ channel: "C0B", ts: "1700000500.000001", repo: "o/b", issue: { number: 8, url: "https://github.com/o/b/issues/8" } });
+    assert.equal(file.text, text, "読めなかった記録を上書きしない");
   }
 });
 

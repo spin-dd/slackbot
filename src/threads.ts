@@ -67,7 +67,8 @@ export class ThreadIndex {
 
   /**
    * 記録のファイルを読んで開く。
-   * - 中身が JSON の配列でなければ、理由をログに残して空の記録で始める（読める記録が無いので、次に書くときに置き換える）。
+   * - 中身が JSON の配列でなければ（途中で切れた・長さ 0・手で直し損ねた）、理由をログに残して空の記録で始め、この起動のあいだはファイルに書かない
+   *   （直せば読める記録を、新しい 1 件だけの記録で上書きして消さない。直すか消すまで、再起動の後の続きの依頼は引けない——ログで知らせる）。
    * - 配列の中に形の違うものがあれば、それだけを外して残りで始め、外した数をログに残す（書くときに正しいものを消さない）。
    * - ファイルを読めなければ（権限・開けるファイルの数など）、空の記録で始め、この起動のあいだはファイルに書かない
    *   （読めなかった記録を、新しい 1 件だけの記録で上書きして消さない）。
@@ -85,12 +86,12 @@ export class ThreadIndex {
     try {
       parsed = JSON.parse(text);
     } catch (error) {
-      logger.log(`スレッドの記録: 記録のファイルの中身が JSON でないので、空の記録で始める（${errorText(error)}）`);
-      return new ThreadIndex(file, logger, [], true);
+      logger.log(`スレッドの記録: 記録のファイルの中身が JSON でないので、空の記録で始め、この起動のあいだは書かない（直すか消すと次の起動から書く。${errorText(error)}）`);
+      return new ThreadIndex(file, logger, [], false);
     }
     if (!Array.isArray(parsed)) {
-      logger.log("スレッドの記録: 記録のファイルの形が違うので、空の記録で始める");
-      return new ThreadIndex(file, logger, [], true);
+      logger.log("スレッドの記録: 記録のファイルの形が違うので、空の記録で始め、この起動のあいだは書かない（直すか消すと次の起動から書く）");
+      return new ThreadIndex(file, logger, [], false);
     }
     const list = parsed.filter(isThreadIssue);
     if (list.length !== parsed.length) {
