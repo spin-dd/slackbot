@@ -35,3 +35,38 @@ python3 tools/style-review-pptx.py build/req-loop/qa-review.pptx
 
 - `tools/style-review-pptx.py` は配色・見出しの帯・ページ番号・フォントだけを変え、質問・選択肢・推奨の文は変えない。
 - 出力先は既定のまま `build/req-loop/qa-review.pptx`（commit しない）。
+
+## 実装（TypeScript の npm パッケージ）
+
+- ソースは `src/`、テストは `test/`。Node.js 22 以上（`package.json` の `engines`）。
+- コマンド名は `slackbot`（`package.json` の `bin` → `dist/bin.js`）。`prepare` が `tsconfig.build.json` で `src/` だけを `dist/` にビルドする（`dist/` はコミットしない）。
+- 入れ方は要求「入れ方とコマンド」のとおり `npm install -g github:spin-dd/slackbot#<タグ>` と `npx github:spin-dd/slackbot`。
+
+### verify の手順（歯止めを全部回す 1 本のコマンド）
+
+```bash
+npm ci --ignore-scripts   # 初回だけ。依存を lockfile のとおり入れる
+npm run verify
+```
+
+`npm run verify` は次を順に全部回し、どれかが落ちれば 0 以外で終わる:
+
+1. `npm run typecheck` — 型の検査（`tsc --noEmit`。`src/` と `test/`）
+2. `npm test` — テストを全部回す（`.build/` にビルドしてから `node --test`）
+3. `npm run build` — 配る物のビルド（`dist/`）
+4. `npm run smoke:pack` — `npm pack` した物を一時のフォルダに `-g --prefix` で入れ、`slackbot --help` が 0 で終わるかを見る
+
+### テストの決まり
+
+- **外の世界（Slack・GitHub の `gh`・Claude Code の `claude -p`・時計・プロセス）は、`src/deps.ts` の口（`Deps`）を通して呼ぶ。** 機能のコードは `child_process`・`Date`・`setTimeout`・`fetch` を直に呼ばない。
+  本物は `src/real.ts` の `createRealDeps` が作り、CLI の入口だけが呼ぶ。テストは `test/fakes.ts` の偽物を渡す。
+- **テストは本物に繋がない。** `npm test` は `SLACKBOT_NO_REAL=1` で走り、そのとき本物の口を作ると投げる。
+- **設定と秘密は `~/.config/slackbot/` に置き、入れた先のフォルダ（`dist/` の隣）と cwd には置かない。** 読む口は `src/config.ts`。
+- **機能の Issue のテストの名前は、仕様のテストケースの番号で始める**——`test("F1-3: …")`・`test("C1-4: …")`。番号は `docs/v<n>/spec/` のテストケースの表の第 1 列のまま書き、1 つのテストに 1 つの番号を置く（2 つのケースを確かめるなら、テストを分ける）。
+
+### マージの扱い
+
+- デプロイは無い。GitHub Actions のワークフローも無い。
+- **main へのマージは配布にあたる**——タグ無しの `npx github:spin-dd/slackbot` は既定ブランチ（main）を取るので、マージした中身がそのまま届く。
+  タグで入れる `npm install -g github:spin-dd/slackbot#<タグ>` には、タグを打つまで届かない。
+- 版はタグで固定する（要求「入れ方とコマンド」）。`package.json` の `version` は PR ごとには上げない。

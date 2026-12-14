@@ -1,0 +1,32 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { EXIT_USAGE, USAGE, main } from "../src/cli.js";
+
+function run(argv: string[]) {
+  let stdout = "";
+  let stderr = "";
+  const code = main(argv, { stdout: (t) => (stdout += t), stderr: (t) => (stderr += t) });
+  return { code, stdout, stderr };
+}
+
+test("--help と -h は使い方を標準出力に出して 0 で終わる", () => {
+  for (const flag of ["--help", "-h"]) {
+    assert.deepEqual(run([flag]), { code: 0, stdout: USAGE, stderr: "" });
+  }
+});
+
+test("引数が無ければ、使い方を出して 0 以外で終わる", () => {
+  const result = run([]);
+  assert.equal(result.code, EXIT_USAGE);
+  assert.notEqual(result.code, 0);
+  assert.equal(result.stderr, USAGE);
+});
+
+test("知らないサブコマンドと指定は、使い方を出して 0 以外で終わる", () => {
+  for (const arg of ["nope", "--nope"]) {
+    const result = run([arg]);
+    assert.equal(result.code, EXIT_USAGE);
+    assert.match(result.stderr, /使い方: slackbot/);
+    assert.match(result.stderr, new RegExp(arg));
+  }
+});

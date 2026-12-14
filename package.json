@@ -1,0 +1,30 @@
+{
+  "name": "slackbot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Slack の依頼を、チャンネルごとの GitHub リポジトリの課題にして Claude Code に実行させる汎用の bot",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "slackbot": "dist/bin.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "prepare": "npm run build",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "pretest": "node -e \"require('node:fs').rmSync('.build',{recursive:true,force:true})\" && tsc -p tsconfig.json",
+    "test": "SLACKBOT_NO_REAL=1 node --test \".build/test/**/*.test.js\"",
+    "smoke:pack": "node scripts/pack-smoke.mjs",
+    "verify": "npm run typecheck && npm test && npm run build && npm run smoke:pack"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "typescript": "6.0.3"
+  }
+}

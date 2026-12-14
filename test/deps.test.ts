@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  NO_REAL_ENV,
+  RealDepsForbiddenError,
+  createRealClock,
+  createRealDeps,
+  createRealProcessRunner,
+  createRealSlack,
+} from "../src/real.js";
+import { createFakeDeps } from "./fakes.js";
+
+test("npm test は本物の口を作らせない（SLACKBOT_NO_REAL=1 で走る）", () => {
+  assert.equal(process.env[NO_REAL_ENV], "1");
+  assert.throws(() => createRealDeps(), RealDepsForbiddenError);
+});
+
+test("本物の口は、どれも SLACKBOT_NO_REAL=1 のとき作ると投げる", () => {
+  const env = { [NO_REAL_ENV]: "1" };
+  for (const create of [createRealDeps, createRealClock, createRealProcessRunner, createRealSlack]) {
+    assert.throws(() => create(env), RealDepsForbiddenError);
+  }
+});
+
+test("陽性対照: SLACKBOT_NO_REAL が無ければ本物の口を作れる（作るだけで何も呼ばない）", () => {
+  const deps = createRealDeps({});
+  assert.equal(typeof deps.proc.run, "function");
+  assert.equal(typeof deps.github.gh, "function");
+  assert.equal(typeof deps.claude.print, "function");
+  assert.equal(typeof deps.slack.postMessage, "function");
+  assert.ok(deps.clock.now() instanceof Date);
+});
+
+test("gh は偽のプロセスの口の上で走り、本物を呼ばない", async () => {
+  const deps = createFakeDeps();
+  await deps.github.gh(["issue", "view", "1"], { cwd: "/work" });
+  assert.deepEqual(deps.proc.calls, [{ command: "gh", args: ["issue", "view", "1"], options: { cwd: "/work" } }]);
+});
+
+test("claude -p は偽のプロセスの口の上で走り、依頼の文を標準入力で渡す", async () => {
+  const deps = createFakeDeps();
+  await deps.claude.print("課題を直す", { cwd: "/work", args: ["--output-format", "json"] });
+  assert.deepEqual(deps.proc.calls, [
+    { command: "claude", args: ["-p", "--output-format", "json"], options: { input: "課題を直す", cwd: "/work" } },
+  ]);
+});
+
+test("時計は差し替えられ、待っても実時間を使わない", async () => {
+  const deps = createFakeDeps(new Date("2026-01-01T00:00:00Z"));
+  await deps.clock.sleep(60_000);
+  assert.equal(deps.clock.now().toISOString(), "2026-01-01T00:01:00.000Z");
+});
+
+test("Slack は差し替えられ、送った文を偽物が受け取る", async () => {
+  const deps = createFakeDeps();
+  await deps.slack.postMessage({ channel: "C1", text: "受け付けた", threadTs: "1.2" });
+  assert.deepEqual(deps.slack.posted, [{ channel: "C1", text: "受け付けた", threadTs: "1.2" }]);
+});

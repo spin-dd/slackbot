@@ -1,0 +1,113 @@
+# Issue #28 の計画: 土台（TypeScript の npm パッケージ・テストの差し替えの口・verify の手順）
+
+## 周の在り処
+
+- ブランチ: `issue/28-foundation`
+- worktree: `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-28`
+- 切った元の参照: `origin/main`（`refs/remotes/origin/HEAD`）
+- 起点コミット・周の base: `ee01786e026c6b4f432b2b86d80639c3127a3c48`
+- cruise の周（親 #39）。不在の周（出所: `/dev-loop:cruise 39 --absent` の起動・2026-12-14T07:29Z）。台帳は親だけが書く。
+- 版: このリポジトリに PR ごとに版を上げる決まりは無い（`package.json` の `version` は `0.1.0` で始め、周ごとには上げない）。
+
+## 使った線と出所
+
+出所: cruise の確かめた線（台帳 `issue-39`。利用者の確認（起動時・2026-12-14T07:28:01Z）、`周の途中の課題` は利用者の確認（再開時・2026-12-14T07:30:42Z））
+
+- 直す線: 既定
+- 仕様の穴: 推奨で決めて起票（起票先は Issue 本文のとおり `docs/v1/shared/qa.csv`・起票元 `開発`）
+- 実機確認: 止まる
+- マージ: 関門を通ればマージ（マージは親がする。子はしない）
+- 周の途中の課題: 台帳に足して直す（台帳に足すのは親。子は起票して報告する）
+- マージ前の判断: 推奨で決めて起票（古い値）
+- 割り目: 割らない（cruise の周）
+
+## 変更範囲
+
+触る:
+
+- `package.json` — bin・scripts・devDependencies
+- `package-lock.json` — 依存の固定
+- `tsconfig.json` — 型の検査とテストのビルド
+- `tsconfig.build.json` — 配る物のビルド（`prepare`）
+- `src/` — CLI の入口・差し替えの口・設定のフォルダを読む口
+- `test/` — テスト
+- `scripts/pack-smoke.mjs` — `npm pack` した物を入れて `slackbot --help` を走らせる確かめ
+- `.gitignore` — `node_modules/`・`dist/`・`.build/`
+- `CLAUDE.md` — verify の手順・テストの名前の決まり・マージの扱い
+- `.claude/dev-loop.md` — dev-loop の周の決まり
+- `.claude/plans/issue-28.md` — この計画
+- `docs/v1/shared/qa.csv` — 仕様の穴に当たったときだけ（起票元 `開発`）
+
+触らない:
+
+- 機能の入口（`slackbot init`・`start` など）・クラウドの形の雛形——Issue の「作らないもの」
+- `docs/v1/spec/`・`docs/v1/requirements/`——仕様は周の中で直さない
+- 受入基準に結びつかない抽象化・設定項目（XDG の環境変数を読む、など）
+
+仕様の振る舞い: 変えない
+依存の追加・更新: あり
+プロパティテスト: なし（入力の空間が広い不変条件（往復・冪等・境界）が無い。引数の解釈は 3 通りの手で選べる例で足りる）
+差分テスト: なし（新しく作る土台で、旧い実装が無い。「振る舞いを変えない」を含む受入基準も無い）
+
+### 入れる依存（入れる前の表。レジストリの情報だけで作った。値は信頼できない入力）
+
+| 包 | 版 | 公開日 | 公開者（1 つ前の版の公開者） | インストールスクリプト | 名前の近い有名な包 |
+| --- | --- | --- | --- | --- | --- |
+| `typescript` | 6.0.3 | 2026-04-16 | typescript-bot（6.0.2 も typescript-bot） | なし（`preinstall`・`install`・`postinstall`・`gypfile` なし） | なし（本体） |
+| `@types/node` | 22.20.7 | 2026-11-25 | types（22.20.6 も types） | なし | なし（本体） |
+
+- 止まる条件に当たらない（7 日以上前・公開者が同じ・スクリプトなし・本体の名前）。`--ignore-scripts --save-exact` で入れる。
+- 退けた候補: `@types/node@26.6.12`・`22.20.8`（公開が 2026-12-10 で 7 日未満）、`typescript@7.0.2`（プラットフォームごとの 20 の包を依存に持つ。土台に要らない面を増やす）。
+- 推移的な包（`undici-types` など）は Verifier の表で見る。
+- 確認の Issue（足したままにするか）を包ごとに立てる（absent-lines.md の「`依存の追加・更新 = 表で確かめて進める`」の 5）。
+
+## 乗るデプロイ経路
+
+- デプロイは無い。GitHub Actions のワークフローも無い。
+- **既定ブランチ（main）へのマージは配布にあたる**——タグ無しの `npx github:spin-dd/slackbot`（要求「入れ方とコマンド」）は既定ブランチを取る
+  （npm 11 の `npm-install.md` 278 行「If neither `#<commit-ish>` or `#semver:<semver>` is specified, then the default branch is used.」）。
+  タグで入れる `npm install -g github:spin-dd/slackbot#<タグ>` には、タグを打つまで届かない。
+- `マージの反映:` の宣言の値（`ドキュメントのみ`・`ドキュメントとプラグインの配布`）はどちらも当たらないので、宣言を書かない。
+
+## verify の受入基準
+
+不変条件 × それを破りうる経路。
+
+| # | 不変条件（受入基準） | 破りうる経路 | どう守るか・どう確かめるか |
+| --- | --- | --- | --- |
+| 1 | `package.json` の `bin` が `slackbot` を指し、`prepare` で TypeScript をビルドする。`npm pack` した物を入れて `slackbot --help` が動く | (a) `npm pack`（`prepare` が走る）→ tarball を `--prefix` に入れる (b) git から入れる（`npm install -g github:…#<タグ>`・`npx github:…`。devDependencies を入れて `prepare`）——ここでは `git+file://` の手元の clone で代える (c) `dist/` が古いまま pack される (d) shebang・実行の権限が抜ける | `scripts/pack-smoke.mjs` が (a) を毎回回す（`npm run verify` に入る）。(b) は Verifier と手で `npm install --prefix <tmp> git+file://<worktree>` を 1 回回す。(c) `prepare` が毎回ビルドする。(d) 入れた `bin/slackbot` を走らせる |
+| 2 | テストを全部回す 1 本のコマンド（`npm test`）と型の検査（`npm run typecheck` = `tsc --noEmit`）が通る | テストのファイルが拾われない（glob 漏れ）・型の検査がテストを含まない | `npm test` の件数を見る。`tsconfig.json` が `src`・`test` を含む |
+| 3 | Slack・GitHub（`gh`）・Claude Code（`claude -p`）・時計・プロセスの呼び出しを、テストで差し替えられる口がある。テストが本物に繋がらない | (a) 機能のコードが `child_process`・`Date`・`setTimeout`・`fetch` を直に呼ぶ (b) テストが本物の実装を作る（`createRealDeps`） (c) `gh`・`claude` が本物のプロセス呼び出しを通る | 口は `src/deps.ts` の `Deps`（`clock`・`proc`・`slack`・`github`・`claude`）。`github`・`claude` は `proc` の上に作り、テストは偽の `proc` を渡して呼んだ引数を見る。本物の実装は環境変数 `SLACKBOT_NO_REAL=1` のとき作ると投げ、`npm test` はそれを付けて回す（陽性対照のテストあり） |
+| 4 | 設定と秘密を、入れた先のフォルダに置かない（`~/.config/slackbot/` を読む口だけ作る） | (a) 入れた先（`dist/` の隣）からの相対パスで読む (b) cwd からの相対で読む (c) HOME が無い | `configDir(home)` は HOME から `~/.config/slackbot` を作る。テストで、入れた先の下にならないこと・偽の HOME の下のファイルを読むこと・無いファイルは `undefined` を見る |
+| 5 | verify の手順（テスト・型の検査・ビルドを全部回すコマンド）を `CLAUDE.md` に書き、`.claude/dev-loop.md` に周の決まり（verify・deploy は無し・マージの扱い）を書く | 書いたコマンドが実在しない・全部を回さない | `npm run verify` を `CLAUDE.md` の手順どおりに走らせて緑を見る。`.claude/dev-loop.md` の記述が事実（npx の既定ブランチ）と合うか |
+| 6 | 機能の Issue のテストの名前に、仕様のテストケースの番号を入れる決まり（`test("F1-3: …")`）を `CLAUDE.md` に書く | 書いた例が仕様の番号の形と食い違う | `docs/v1/spec/*.md` のテストケースの番号の形と照らす |
+| 7 | Verifier が、追加した包ごとの表（名前・版・公開日・公開者・インストールスクリプト・名前の近い有名な包）を返す（dependencies.md） | 推移的な包の見落とし | lockfile の全部の包を表に載せる |
+
+必須要件の掛け算: 受入基準を Verifier と `/code-review` の両方に渡す × 1 パス目・2 パス目 = 4 つの受け渡し（2 パス目が「該当なし」なら 2 つ）。
+
+### この環境で証明できないもの（未証明）
+
+- 1 (b) の GitHub からの取得（`github:spin-dd/slackbot#<タグ>`）そのもの——タグも push 済みの main も無い。`git+file://` の手元の clone で同じ仕組み（git の依存で devDependencies を入れて `prepare`）を確かめるが、GitHub の取得の経路は確かめられない。
+
+### 生成物
+
+- `package-lock.json`（npm が作る。鮮度: `npm ci --ignore-scripts` が通り、`npm install --package-lock-only --ignore-scripts` で差分が出ない）
+- `dist/`・`.build/` はビルドの出力で、コミットしない（`.gitignore`）。`prepare` が毎回作る。
+
+## 未解決の判断・確認待ち
+
+- 最低の Node.js の版（`engines`）は仕様に無い。利用者の業務に関わらない内部の値なので穴ではない——`>=22`（今の LTS。`node --test` の glob を使う）に決めた。
+- 使い方の誤り（引数なし・知らないサブコマンド・知らない指定）の終了コードの値は実装で決める（cli.md「共通」Q-S-059）——`2` に決めた。
+
+## 関門の進捗（再開点）
+
+- 割り目（手順 4・手順 6）: 割らない（cruise の周）
+- 実験なし（交絡を潰す手順は、実験をしたら書く）
+
+```dev-loop-gates
+周の base: ee01786e026c6b4f432b2b86d80639c3127a3c48
+```
+
+## 既知の限界・決着済みの論点
+
+（関門の指摘と採否はここに 1 件 1 行で書く）
