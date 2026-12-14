@@ -4,7 +4,7 @@
 - deploy: 無い（デプロイの経路も GitHub Actions のワークフローも無い）。
 - マージの扱い: main へのマージは、タグ無しの `npx github:spin-dd/slackbot` が取る中身を変える（npm は commit-ish の無い git の依存に既定ブランチを使う）。タグで入れた利用者には、タグを打つまで届かない。
   マージの反映は「ドキュメントのみ」でも「ドキュメントとプラグインの配布」でもないので、その宣言は置かない。
-  なお今の npm では git から global で入れる形（`npm install -g github:…`）が `prepare` で落ちる（`CLAUDE.md` の「既知の課題」）。
+  なお今の npm では git から global で入れる形（`npm install -g github:…`）が `prepare` で落ちる（#40。`CLAUDE.md` の「既知の課題」）。
 - 版: PR ごとに上げない（タグで固定する）。
 - テストの名前: 機能の Issue のテストは仕様のテストケースの番号で始める（`test("F1-3: …")`）。`CLAUDE.md` の「テストの決まり」を正とする。
 - 仕様の穴: 実装で決めず、`docs/v1/shared/qa.csv` に起票元 `開発`（`Q-D-…`）で起票する。

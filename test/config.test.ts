@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative, isAbsolute } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -8,11 +10,23 @@ test("設定のフォルダは ~/.config/slackbot である", () => {
   assert.equal(configDir("/Users/someone"), join("/Users/someone", ".config", "slackbot"));
 });
 
-test("設定のフォルダは、入れた先のフォルダの下にならない", () => {
-  const installed = dirname(dirname(fileURLToPath(import.meta.url)));
-  const dir = createConfigStore().dir;
-  const rel = relative(installed, dir);
-  assert.ok(rel.startsWith("..") || isAbsolute(rel), `${dir} が ${installed} の下にある`);
+test("既定の設定のフォルダは HOME の下で、入れた先のフォルダと cwd の下にならない", () => {
+  const before = process.env.HOME;
+  const home = mkdtempSync(join(tmpdir(), "slackbot-home-"));
+  process.env.HOME = home;
+  try {
+    const dir = createConfigStore().dir;
+    assert.equal(dir, join(home, ".config", "slackbot"));
+    const packageRoot = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
+    for (const base of [packageRoot, process.cwd()]) {
+      const rel = relative(base, dir);
+      assert.ok(rel.startsWith("..") || isAbsolute(rel), `${dir} が ${base} の下にある`);
+    }
+  } finally {
+    if (before === undefined) delete process.env.HOME;
+    else process.env.HOME = before;
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("ホームが分からないか相対パスなら、設定のフォルダを決めずに止まる（cwd からの相対にしない）", () => {

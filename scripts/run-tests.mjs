@@ -1,8 +1,12 @@
 // npm test の本体: test/ の *.test.ts を 1 つも落とさずに、ビルドした .build/test/ の .js で node --test に渡す。
-// tsconfig.json の include から test が外れる・ビルドされないテストがある・テストが 0 件、のどれでも 0 以外で終わる
-// （node --test は渡したファイルが 0 件でも緑で終わるので、数をここで見る）。
+// 次のどれでも 0 以外で終わる（node --test はどれも緑で終わるので、ここで見る）:
+// - test/ に *.test.ts が 1 つも無い
+// - test/ に *.test.ts でないテストらしい名前（*.spec.ts・*.test.mts など）がある（拾われずに黙って走らない）
+// - ビルドされていない *.test.ts がある（tsconfig.json の include から test が外れた、など）
+// - 走って通ったテストが 0 件（テストが全部消えた・全部 skip・todo）
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,17 +18,37 @@ function walk(dir) {
   );
 }
 
-const sources = walk(join(root, "test")).filter((f) => f.endsWith(".test.ts")).sort();
-if (sources.length === 0) {
-  console.error("run-tests: test/ に *.test.ts が 1 つも無い");
+function fail(message) {
+  console.error(`run-tests: ${message}`);
   process.exit(1);
 }
+
+const files = walk(join(root, "test"));
+const sources = files.filter((f) => f.endsWith(".test.ts")).sort();
+const misnamed = files.filter((f) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(f) && !f.endsWith(".test.ts"));
+if (misnamed.length > 0) {
+  fail(`テストのファイルは *.test.ts で置く（この名前は拾わない）:\n${misnamed.map((f) => `  ${relative(root, f)}`).join("\n")}`);
+}
+if (sources.length === 0) fail("test/ に *.test.ts が 1 つも無い");
 const built = sources.map((f) => join(root, ".build", relative(root, f).replace(/\.ts$/, ".js")));
 const missing = built.filter((f) => !existsSync(f));
 if (missing.length > 0) {
-  console.error(`run-tests: ビルドされていないテストがある（tsconfig.json の include を見る）:\n${missing.map((f) => `  ${relative(root, f)}`).join("\n")}`);
-  process.exit(1);
+  fail(`ビルドされていないテストがある（tsconfig.json の include を見る）:\n${missing.map((f) => `  ${relative(root, f)}`).join("\n")}`);
 }
-const result = spawnSync(process.execPath, ["--test", ...built], { cwd: root, stdio: "inherit" });
-if (result.error) throw result.error;
-process.exit(result.status ?? 1);
+
+const work = mkdtempSync(join(tmpdir(), "slackbot-test-"));
+const tap = join(work, "result.tap");
+try {
+  const result = spawnSync(
+    process.execPath,
+    ["--test", "--test-reporter=spec", "--test-reporter-destination=stdout", "--test-reporter=tap", `--test-reporter-destination=${tap}`, ...built],
+    { cwd: root, stdio: "inherit" },
+  );
+  if (result.error) throw result.error;
+  if (result.status !== 0) process.exit(result.status ?? 1);
+  const pass = /^# pass (\d+)$/m.exec(readFileSync(tap, "utf8"));
+  if (!pass) fail("node --test の集計（# pass）を読めない");
+  if (Number(pass[1]) === 0) fail("通ったテストが 0 件（テストが無いか、全部 skip・todo）");
+} finally {
+  rmSync(work, { recursive: true, force: true });
+}
