@@ -15,6 +15,8 @@ export interface RunOptions {
   input?: string;
   /** 親の環境から外して子に渡す環境変数の名前（無ければ親の環境をそのまま渡す）。 */
   unsetEnv?: readonly string[];
+  /** 止める指定（F5）。止める指定が出たら子を止める。止まったかは run の終わりで分かる。 */
+  signal?: AbortSignal;
 }
 
 export interface RunResult {
@@ -52,6 +54,8 @@ export interface ClaudePrintOptions {
   cwd?: string;
   /** -p の後ろに足す指定。 */
   args?: readonly string[];
+  /** 止める指定（F5 の時間の上限）。 */
+  signal?: AbortSignal;
 }
 
 export interface ClaudeCloudOptions {
@@ -96,6 +100,7 @@ export function createClaude(proc: ProcessRunner): ClaudeCode {
     print(prompt, options = {}) {
       const runOptions: RunOptions = { input: prompt, unsetEnv: CLAUDE_UNSET_ENV };
       if (options.cwd !== undefined) runOptions.cwd = options.cwd;
+      if (options.signal !== undefined) runOptions.signal = options.signal;
       return proc.run("claude", ["-p", ...(options.args ?? [])], runOptions);
     },
     cloud(prompt, options = {}) {
