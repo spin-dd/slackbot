@@ -145,7 +145,7 @@
 ## 既知の限界・決着済みの論点
 
 - 見張り役（`service run`）そのものが異常終了したら、launchd は起動し直さない（`KeepAlive` 偽）。決着: 見張り役は子を起こして待つだけの短い処理で、異常終了の経路を持たない。次のログインか `slackbot service install` で起動する（原則 P-5 の向き）。
-- node の場所は install を打ったときの `process.execPath` を書く——node を入れ替えて前の場所が消えると、常駐は起動できない（ログに残る）。決着: `slackbot service install` を打ち直せば新しい場所になる（要求「入れ方とコマンド」の入れ直しと同じ手当て）。
+- node の場所は install を打ったときの `process.execPath` を書く——Homebrew ではバージョンつきの Cellar のパスになり、`brew upgrade node` で前の場所が消えると常駐は起動できない（launchd が起こせないので、ログのファイルに何も残らないことがある——2 パス目の CR2-3 で決着の理由を直した）。決着: この周では直さず、周の途中の課題として起票した（入れ替えで消えないパスを書く）。`slackbot service install` を打ち直せば新しい場所になる。
 - ログのファイルは大きくなり続ける（回さない）。決着: 範囲の外（仕様に量の決まりが無い）。PR コメントの残課題に書く。
 
 ## 関門の進捗（1 パス目）
@@ -171,3 +171,21 @@
 
 - 1 パス目の指摘対応の終点: この行を入れたコミット（下の関門の記録）。陽性対照: `waitGone` を常に真にする変異で、足した F7-9（待たずに返る）・C3-4（待たずに返る）・C3-20（待たずに返る）・I8（止まらない）の 4 本が赤（381 pass・4 fail）。戻して `npm run verify` 緑（385 件）。
 - 割り目（2 パス目の前）: 割らない（cruise の周）。2 パス目に残っているもの: Verifier の当て直しと /code-review 2 パス目の両方。
+
+## 関門の進捗（2 パス目）
+
+- 2 パス目の起点（関門に渡した HEAD）: `1fab2dd2012f40e47303a31acbd430feb01241f7`。値 `/private/tmp/claude-503/s/700913095005/scratchpad/c38-gate-values-2.md`。報告 Verifier `/private/tmp/claude-503/s/700913095005/scratchpad/gate-38-verifier-2-20261214T140545Z.md`・/code-review `/private/tmp/claude-503/s/700913095005/scratchpad/gate-38-code-review-2-20261214T140545Z.md`。
+- Verifier 2 パス目（sonnet）: 受入基準を破る反証 0 件（変異 5 本: 赤 3・素通り 2——M2b install の waitGone 失敗の分岐・M5 bootout 失敗の分岐の判別が無い）。/code-review 2 パス目（high）: 指摘 4 件。
+
+### 2 パス目の採否の表
+
+| 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- |
+| V2-M2b install の「前の常駐が終わらない」分岐を判別するテストが無い | 示せる（素通り）が、振る舞いは終了コード・設定の戻しとも同じで文だけが変わる | 無し | 残課題 |
+| V2-M5 bootout 失敗の分岐（install・uninstall）を判別するテストが弱い | 示せる（素通り）が、失敗は別の分岐で同じ結果になる | 無し | 残課題 |
+| CR2-1 見張り役が止めるシグナルを 2 回受けると、子に SIGTERM を 2 回渡し、bot は 2 回目で打ち切りを書かずに終わる | 示せる（偽の口で job に SIGTERM を 2 回——2 回目で bot が「待たずに終わる」。本物の launchd が job のプロセスグループに送るなら、bot は launchd から直に 1 回と見張り役から 1 回を受けうる） | F7-9（I6） | 直す（子への SIGTERM は 1 回だけ） |
+| CR2-2 「止まらない」で 1 の後にもう一度 uninstall すると、読み込まれていなければ待たずに消して 0 | 示せない（前提の「bootout が待たずにドメインから外す」が未証明。偽はそうしない） | 無し | 残課題 |
+| CR2-3 node の場所にバージョンつきの Cellar のパスを書くので、`brew upgrade node` で常駐が起動しなくなる。既知の限界の「ログに残る」は誤り | 示せる（この PC の `process.execPath` は `/opt/homebrew/Cellar/node/26.8.2/bin/node`） | 無し（受入基準の前提に node の入れ替えは無い） | 残課題・既知の限界の理由を直した。周の途中の課題の振り分けで「利用者に見える誤り」として直すに入れ、起票した（下） |
+| CR2-4 launchctl を起こせない（spawn が reject）と restore を通らない | 示せない（コードを読んだだけ。macOS の `/bin/launchctl` は常にあり、PATH は launchctl を探すのに使う） | 無し | 残課題 |
+
+- 2 パス目の指摘対応（狭いパス）の起点: この行を入れたコミット（下の関門の記録の値）。
