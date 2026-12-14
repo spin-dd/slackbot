@@ -759,3 +759,43 @@ test("I7: 端末を閉じた（SIGHUP）ときも、止める処理を通して�
   assert.equal(abortedPosts(w, A, 1).length, 1);
   assert.equal(abortedComments(w, "octo/one", 1).length, 1);
 });
+
+test("I8: 記録の実行の pid が生きていて始まった時刻が分からなければ、止めずに、止まるまで同じチャンネルの依頼を断り、起動の知らせに名指す", async (t) => {
+  const { w, bot } = await startRunning(t);
+  await request(w, bot, A, 1, 1);
+  const left = w.claudeRuns[0]!;
+  bot.crash();
+  w.table.unknownStart.add(left.pid);
+  const again = w.bot();
+  void again.start();
+  await again.untilReady(1_000);
+  assert.deepEqual(w.table.kills.filter((k) => k.pid === left.pid), [], "決められない pid には送らない");
+  assert.match(again.output(), /\/work\/one/, "起動の知らせに作業フォルダを名指す");
+  w.mention({ channel: A, ts: ts(2) });
+  await again.waitFor(() => w.postsTo(A, ts(2)).length === 1, "断る");
+  assert.deepEqual(w.postsTo(A, ts(2)).map((p) => p.text), [NOT_STOPPED_REPLY]);
+  w.table.unknownStart.delete(left.pid);
+  w.table.setStoppable(left.pid, true);
+  assert.equal(await again.stop(1_000), 0);
+});
+
+test("I8: プロセス表の kill が投げても（権限が無い、など）、起動は止まらず、止められなかった実行として扱う", async (t) => {
+  const { w, bot } = await startRunning(t);
+  await request(w, bot, A, 1, 1);
+  const left = w.claudeRuns[0]!;
+  bot.crash();
+  const original = w.table.kill.bind(w.table);
+  w.table.kill = (pid, signal, group) => {
+    if (pid === left.pid) throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+    original(pid, signal, group);
+  };
+  const again = w.bot();
+  void again.start();
+  await again.untilReady(1_000);
+  assert.match(again.output(), /\/work\/one/, "止められなかった実行の作業フォルダを名指す");
+  w.mention({ channel: A, ts: ts(2) });
+  await again.waitFor(() => w.postsTo(A, ts(2)).length === 1, "断る");
+  assert.deepEqual(w.postsTo(A, ts(2)).map((p) => p.text), [NOT_STOPPED_REPLY]);
+  w.table.kill = original;
+  assert.equal(await again.stop(1_000), 0);
+});

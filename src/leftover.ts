@@ -186,7 +186,7 @@ export class Leftovers {
 
   /** 記録の実行が生きているか（グループが残っている・先頭の pid が生きていて始まった時刻が合う）。 */
   private async running(record: RunRecord): Promise<boolean> {
-    if (this.table.alive(record.pid)) return !(await this.reused(record));
+    if (this.table.alive(record.pid)) return !(await this.reused(record)); // 時刻が分からなければ生きているとする（reused が false）
     return this.table.groupAlive(record.pid);
   }
 
@@ -197,13 +197,22 @@ export class Leftovers {
     return Math.abs(started.getTime() - new Date(record.startedAt).getTime()) > START_TIME_SLACK_MS;
   }
 
+  /** プロセス表の kill を呼ぶ。投げても（権限が無い、など）ログに残して続ける——止まったかは生きているかで見る。 */
+  private send(record: RunRecord, signal: "SIGTERM" | "SIGKILL"): void {
+    try {
+      this.table.kill(record.pid, signal, true);
+    } catch (error) {
+      this.log(`止めるシグナルを送れなかった: pid=${record.pid} workdir=${record.workdir}（${errorText(error)}）`);
+    }
+  }
+
   /** グループに SIGTERM を送り、待って止まっていなければ SIGKILL を送る。止まったか。 */
   private async kill(record: RunRecord): Promise<boolean> {
-    this.table.kill(record.pid, "SIGTERM", true);
+    this.send(record, "SIGTERM");
     if (!(await this.running(record))) return true;
     await this.clock.sleep(KILL_WAIT_MS);
     if (!(await this.running(record))) return true;
-    this.table.kill(record.pid, "SIGKILL", true);
+    this.send(record, "SIGKILL");
     if (!(await this.running(record))) return true;
     await this.clock.sleep(KILL_WAIT_MS);
     return !(await this.running(record));
@@ -221,6 +230,13 @@ export class Leftovers {
         if (this.table.alive(r.pid) && (await this.reused(r))) {
           this.log(`pid が別のプロセスに使い回されているので、止めずに記録から外す: pid=${r.pid} workdir=${r.workdir}`);
           this.remove(entry);
+          return;
+        }
+        if (this.table.alive(r.pid) && (await this.table.startedAt(r.pid)) === undefined) {
+          // 始まった時刻が分からない（ps が失敗した・応えない）: 前の bot の実行か、使い回された別のプロセスかを決められない。
+          // 別のプロセスに止めるシグナルを送らないよう止めず、止まるまで同じチャンネルの依頼を断り、起動の知らせに名指す（錠と同じく触らない側に倒す）。
+          entry.notStopped = true;
+          this.log(`前の bot の claude -p か決められない（始まった時刻が分からない）ので止めない（止まるまで同じチャンネルの依頼を断る）: pid=${r.pid} channel=${r.channel} workdir=${r.workdir}`);
           return;
         }
         if (!(await this.running(r))) {

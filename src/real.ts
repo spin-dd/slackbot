@@ -168,12 +168,15 @@ function stopOnAbort(child: ChildProcess, signal: AbortSignal, onStoppedExit: (c
 
 // ---- プロセスグループと本物のプロセス表（C2 slackbot start・#36）。並行の周の変更と重ならないよう末尾に別の塊で置く。----
 
-/** プロセスグループ（先頭の pid が pgid）にシグナルを送る。グループが無ければ何もしない。 */
+/**
+ * プロセスグループ（先頭の pid が pgid）にシグナルを送る。グループが無い（ESRCH）・送る権限が無い（EPERM）ときは何もしない——
+ * 止まったかは呼ぶ側が生きているかで見る（投げると、時間の上限の見張りから受け手の無い例外になって bot が落ちる）。
+ */
 function killGroup(pgid: number, sig: NodeJS.Signals): void {
   try {
     process.kill(-pgid, sig);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+  } catch {
+    // 止まったかは呼ぶ側が見る
   }
 }
 
@@ -216,8 +219,8 @@ export function createRealProcessTable(env: Env = process.env): ProcessTable {
       if (!(pid > 0)) return;
       try {
         process.kill(group ? -pid : pid, sig);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      } catch {
+        // 無い（ESRCH）・権限が無い（EPERM。別の利用者のプロセス）: 止まったかは呼ぶ側が生きているかで見る
       }
     },
   };
@@ -239,11 +242,14 @@ export function createRealStopSignals(env: Env = process.env): StopSignals {
     };
     process.on("SIGINT", onInt);
     process.on("SIGTERM", onTerm);
-    process.on("SIGHUP", onHup);
+    // SIGHUP は端末につながっているときだけ受ける。`nohup slackbot start` は端末から切り離して動かす形で、
+    // nohup が無視にした SIGHUP を受け手で上書きしない（nohup は出力を端末でないファイルに向ける）。
+    const hup = process.stdout.isTTY === true;
+    if (hup) process.on("SIGHUP", onHup);
     return () => {
       process.off("SIGINT", onInt);
       process.off("SIGTERM", onTerm);
-      process.off("SIGHUP", onHup);
+      if (hup) process.off("SIGHUP", onHup);
     };
   };
 }
