@@ -11,6 +11,7 @@
 #   AUTOPILOT_ACCOUNT  長期トークンのアカウント名（既定 alt）
 #   AUTOPILOT_VERSION  正本の版（既定 1）
 #   AUTOPILOT_MAX_USD  ループの費用の上限（既定 50。none で上限なし）
+#   AUTOPILOT_MODEL    外側のループが起こす claude のモデル（既定 opus。アカウントの既定のモデルに任せない）
 #
 # どのサブコマンドも、最初に build/autopilot/settings.json を今の spec-loop の場所で作り直す
 # （プラグインを更新しても作り直しを忘れないため）。外側のループも、claude を起こすたびに
@@ -20,6 +21,7 @@ set -euo pipefail
 ACCOUNT="${AUTOPILOT_ACCOUNT:-alt}"
 VERSION="${AUTOPILOT_VERSION:-1}"
 MAX_USD="${AUTOPILOT_MAX_USD:-50}"
+MODEL="${AUTOPILOT_MODEL:-opus}"
 
 ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 cd "$ROOT"
@@ -119,8 +121,10 @@ case "${1:-}" in
   _launch)
     # 外側のループが claude を起こすときの口（人は打たない）。上の make_settings で、起こすたびに
     # settings を今インストールされている spec-loop で作り直してから、長期トークンで起動する。
+    # モデルもここで渡す（トークンのアカウントの既定のモデルに任せると、入れ替えたときに周の途中で書き手が変わる）。
+    # 起こすたびにここを通るので、回している途中に変えても次の起動から当たる。
     shift
-    exec bash "$LAUNCH" --account "$ACCOUNT" "$@"
+    exec bash "$LAUNCH" --account "$ACCOUNT" --model "$MODEL" "$@"
     ;;
   status)
     ledger status "$VERSION" || true
