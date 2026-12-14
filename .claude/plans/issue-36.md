@@ -177,7 +177,8 @@ C2 の表（31 件）と #62 の 12 行。全部の行をテストで確かめ�
 - Verifier 2 パス目（sonnet）: 反証 0 件（観察 4 件）。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-36-verifier-2.md`。/code-review 2 パス目（high）: 指摘 6 件。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-36-code-review-2.md`。採否は下の「2 パス目の採否の表」。
 - 2 パス目の指摘対応（狭いパス）の起点: `732d777a8ac554255ad5ad2971a95d1ba1fdca28`（指摘対応に入る前に書いた）。
 - 2 パス目の指摘対応の終点: `c34baf91567c0e888c84e4953fe96314bf755fcf`（コミットの直後に書いた）。陽性対照: CR2-3・CR2-4 の直しをそれぞれ外すと、足したテストが 1 本ずつ赤。`npm run verify` 緑（335 件）。
-- 狭いパス（Verifier・sonnet）: 報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-36-narrow-1.md`
+- 狭いパス（Verifier・sonnet）: 報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-36-narrow-1.md`。反証 2 件（下の「狭いパスの指摘の振り分け」）。
+- 狭いパスの指摘のうち受入基準 I8 を破る 2 件を、マージ前の判断の線（推奨で決めて起票（後退・未達を含む））の「満たしていない受入基準は、推奨を決める前にまず周が直す」で直す。直しの起点: `810d2cbc` の HEAD（この行を入れる前のコミット `810d2cb`）。
 - Verifier 1 パス目（dev-loop:dev-loop-verifier・sonnet）: 反証 4 件。/code-review 1 パス目（high、汎用の体から Skill で起動）: 指摘 14 件（1 回目の起動は対象を取り違えたので数えない）。採否は下の表。
 - 手順 4 への差し戻し: あり（直す 7 件）。1 パス目の指摘対応の終点: `b152f8fb7239aec3487246e918c6320aa662a2ee`（差分 0 行でないので 2 パス目を回す）。2 パス目に残っているもの: Verifier の当て直しと /code-review 2 パス目の両方。
 - 割り目（2 パス目の前）: 割らない（cruise の周）。
