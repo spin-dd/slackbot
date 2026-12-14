@@ -238,6 +238,18 @@ test("F2-5: local の claude -p が結果のコメントを付けずに終わる
     assert.equal(await s.worker.start(it), "結果のコメントがある");
     assert.equal(it.current, "対応中");
   });
+  await t.test("0 以外で終わっても、印の付いた結果のコメントがあれば失敗にしない", async () => {
+    const marker = resultMarker("C0B", TS);
+    const s = setup(
+      () => ({ code: 1, stdout: "", stderr: "Error: Reached max turns" }),
+      (call) => (call.args[1] === "view" ? comments({ body: `直しました\n${marker}` }) : ok()),
+    );
+    const it = item(LOCAL);
+    assert.equal(await s.worker.start(it), "結果のコメントがある");
+    assert.equal(it.current, "対応中");
+    assert.deepEqual(s.slack.posted, []);
+    assert.equal(s.proc.ghCalls("comment").length, 0);
+  });
   await t.test("0 以外で終わり（ログインしていない）、課題のコメントも読めなければ、起動できなかったものとして `失敗した`", async () => {
     const s = setup(notLoggedIn, (call) => (call.args[1] === "view" ? { code: 1, stdout: "", stderr: "HTTP 502" } : ok()));
     const it = item(LOCAL);
