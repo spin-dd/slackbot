@@ -146,7 +146,11 @@ export class Worker {
     }
     const found = await this.hasResultComment(item);
     if (found === undefined) {
-      this.log(`claude -p が ${result.code} で終わったが、結果のコメントがあるかを読めない（依頼は対応中のまま）: ${where}`);
+      if (result.code !== 0) {
+        // 0 以外で終わり（ログインしていない、など）、結果のコメントも確かめられない: 起動できなかったものとして返す（F2 のエラー・P-2）。
+        return this.fail(item, `claude -p が ${result.code} で終わり、結果のコメントがあるかを読めない（${oneLine(result.stderr)}）: ${where}`);
+      }
+      this.log(`claude -p が 0 で終わったが、結果のコメントがあるかを読めない（依頼は対応中のまま）: ${where}`);
       return "結果のコメントが分からない";
     }
     if (found) {

@@ -112,11 +112,41 @@ Issue #32 の受入基準（仕様 `docs/v1/spec/request.md` の F2 のテスト
 
 - 仕様の穴: まだ見つかっていない（見つかったら Q-D-010 から起票し、確認の Issue を立てる）。
 
+## 実機確認（手順 5。著者が回したもの）
+
+- `npm ci --ignore-scripts`・`npm run typecheck && npm test`（run-serial 越し）: 緑。テスト 99 件・pass 99・fail 0（`c32-ci-2.txt`）。
+- `npm run verify`（run-serial 越し）: 緑（exit 0。pack-smoke・git-install-smoke も緑。`c32-verify-1.txt`）。どちらも scratchpad。
+- 実機確認の手段: 本物の Claude Code（ログイン・クラウドのセッション）・Slack・GitHub に繋ぐ手段をこの周は使わない（仕様もテストは差し替えの口で書くと決めている——Issue の「テスト」の節）。本物の子プロセスの環境から変数を外すことは、本物のプロセスの口で node を子にして確かめた（`test/real.test.ts`）。
+- 実験なし（交絡を潰す実験はしていない）。
+
+### 形式検査のモデル
+
+- `formal-sync.py touched e347867… --spec-loop …/spec-loop/0.170.1`: 「対応の無いモデル（未実装・行が無い）: cloud-flow, decision-table, pc-flow——触れたかを決められない」「触れたモデルは無い」。
+- この周は pc-flow の行為のうち「対応を頼む（`対応中` へ）」「local で結果の無い終わりを `失敗した` にする」を `Worker.start` で実装した。bot の停止と起動し直し・時間の上限・F3 の結果・残った実行はまだ無い。
+  **`実装の対応` は書かない**——#31 と同じ理由（モデルの行為の多くがまだ実装に無い）。PR コメントで渡し、C2・F5 の周で書く。
+
 ## 関門の進捗（再開点）
 
 - 割り目（手順 4）: 割らない（cruise の周）。
+- 1 パス目の起点（指摘対応の 0 行の判定に使う。関門に渡した時点の HEAD）: `b919d094f1f29ef41b3bd5918f0d972d43837b6b`
+- 1 パス目: Verifier（sonnet・`dev-loop:dev-loop-verifier`。起動したのは指定の体）反証 3 件・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-32-verifier-1-20261214T092630Z.md`／/code-review（medium。スキルの分岐した実行）指摘 6 件（important 2・nit 4）・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-32-code-review-1-20261214T092630Z.md`（終わりの印あり。呼び出しの結果と同じ中身）。
+- 1 パス目の差し戻し: あり（直す 5 件。下の採否の表）。指摘対応のコミットの後、2 パス目（Verifier・/code-review）へ。手順 5 の当て直しと手順 6 の 2 パス目の両方が残っている。
 
 ## 既知の限界・決着済みの論点
+
+### 1 パス目の採否の表
+
+| # | 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- | --- |
+| V1 | `fail()` の終わりの状態の検査を判別するテストが無い | 示せる: Verifier の変異 M3（検査を外す）で 99 件緑。著者が足したテストで M3 が赤（`m32/m3.txt`） | 12 | 直す（テストを足した） |
+| V2 | 続きの依頼で、bot のコメントと別に結果のコメントがあるときに失敗にしないことを判別するテストが無い | 示せる: 変異 M19 で緑。足したテストで赤（`m32/m19.txt`） | 5 | 直す（テストを足した） |
+| V3 | `workItemFromAccepted` の `threadTs` の写しを判別するテストが無い | 示せる: 変異 M22 で緑。足したテスト（F1 の受け付けから失敗まで）で赤（`m32/m22.txt`） | 4 | 直す（テストを足した） |
+| CR1 | cloud を `claude --cloud <頼み文>`（`-p` なし・TTY なし）で起こすと、対話を求めて失敗するか戻らないおそれ。無人の形は `claude -p --cloud` | 示せない: 本物の `claude --cloud` はクラウドのセッションを作る（利用枠・外への作用）ので走らせない。根拠は本物の CLI のバイナリの文字列だけ。資料（code.claude-on-the-web の「Start a cloud session from your terminal」）は `claude --cloud "<task>"` でセッションを作り、手元は続けて作業できると書く。バイナリには `claude -p --cloud needs a task` のほかに `the session is waiting on a question this run cannot answer`・`remote_headless_print_ended` があり、`-p --cloud` は作業の終わりまで待つ形の疑いがある（そうなら F2-8 の「0 で終わったら対応中のまま」の前提が変わる） | 無し（F2-1 のうちセッションが作られることは「未証明」に分けてある） | 残課題（未証明に「端末の無い子プロセスでの `claude --cloud` の振る舞い」を足し、PR コメントで人に渡す。要求「試作で確かめること」と HANDOFF.md の照合先で確かめられなかった事実と同じ項目） |
+| CR2 | local で 0 以外で終わり、課題のコメントも読めないと、失敗が書かれず `対応中` のまま残る | 示せる: 足したテスト（ログインしていない＋ gh view が 1）で、直す前の実装（`if (false)` の変異）では赤（`m32/cr2.txt`） | 4（F2-4 の「ログインしていない → 失敗した」） | 直す（0 以外で終わり読めないときは失敗にした。0 で終わり読めないときは今までどおり `対応中`） |
+| CR3 | `Worker.start` は claude -p の終わりまで resolve しないので、C2 が `startWork` で await すると `handleMention` が止まる | 示せない（F2 を F1 につなぐ C2 がまだ無い。テストは await しない形でつないでいる） | 無し | 残課題（C2 の周に渡す。PR コメント） |
+| CR4 | F2-1 の「依頼文は含まれない」の検査が、依頼文の無い WorkItem を使っていて判別しない | 示せる: 依頼文を写して頼み文に足す変異で、直す前は F2-3 だけが赤。直した後（F2-1 を依頼文つきの F1 の依頼から写す）は F2-1 も赤（`m32/cr4c.txt`） | 1 | 直す（F2-1 を `workItemFromAccepted` で依頼文つきの依頼から組む） |
+| CR5 | `childEnv` が `createRealProcessRunner(env)` の引数ではなく `process.env` を写す | 示せない（引数に手を加えた env を渡す呼び出しは無い。引数は本物の口を許すかの判定だけに使う既存の作り） | 無し | 残課題 |
+| CR6 | 起動済みの印を対応中の判定より前に登録する・印の集合が消えない | 示せない（`対応中` にする前に呼ぶ呼び出しは無い。F1 は `対応中` にしてから呼ぶ） | 無し | 残課題 |
 
 - F2 を呼ぶ口（C2 の `slackbot start` が F1 の `startWork` に F2 をつなぐ）は C2 の周。この周は `workItemFromAccepted` で F1 の依頼を F2 の依頼に写す口までを作る。決着: 採った。理由: 「作らないもの」と依存の順（C2 は F2 に依存）。
 - local の `claude -p` の実行が終わりの状態の後も残っている間の「動いている依頼」の数え方（Q-S-013）・時間の上限で止める・残った実行は F5 の周。決着: 採った。理由: F2 の仕様の「状態遷移」「呼ぶ側の分岐」が F5 を指す。

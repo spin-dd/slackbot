@@ -100,7 +100,17 @@ function assertFailed(t: ReturnType<typeof setup>, it: WorkItem & { current: Req
 
 test("F2-1: cloud のチャンネルでは作業フォルダ（o/r の clone）で claude --cloud を起こし、頼み文に課題 #N と印があり、依頼文は含まれない", async () => {
   const t = setup();
-  const it = item(CLOUD);
+  // 依頼文の入った F1 の依頼から写す（依頼文が頼み文に混ざる作りに変われば、下の検査が赤になる）。
+  const accepted: AcceptedRequest = {
+    channel: CLOUD,
+    ts: TS,
+    user: "U1",
+    text: REQUEST_TEXT,
+    state: "対応中",
+    issue: ISSUE,
+    createdNoticeDelivered: true,
+  };
+  const it = workItemFromAccepted(accepted, () => {});
   assert.equal(await t.worker.start(it), "セッションを作った");
   const calls = t.proc.claudeCalls();
   assert.equal(calls.length, 1);
@@ -214,7 +224,27 @@ test("F2-5: local の claude -p が結果のコメントを付けずに終わる
     const it = item(LOCAL, { followUpCommentUrl: url });
     assert.equal(await s.worker.start(it), "失敗した");
   });
-  await t.test("コメントを読めなければ、分からないので失敗を書かず `対応中` のまま", async () => {
+  await t.test("続きの依頼: bot の続きの依頼のコメントとは別に、印の付いた結果のコメントがあれば失敗にしない", async () => {
+    const marker = resultMarker("C0B", TS);
+    const url = "https://github.com/o/l/issues/7#issuecomment-99";
+    const s = setup(
+      () => ok(),
+      (call) =>
+        call.args[1] === "view"
+          ? comments({ body: `続きを頼む ${marker}`, url }, { body: `直しました ${marker}`, url: "https://github.com/o/l/issues/7#issuecomment-100" })
+          : ok(),
+    );
+    const it = item(LOCAL, { followUpCommentUrl: url });
+    assert.equal(await s.worker.start(it), "結果のコメントがある");
+    assert.equal(it.current, "対応中");
+  });
+  await t.test("0 以外で終わり（ログインしていない）、課題のコメントも読めなければ、起動できなかったものとして `失敗した`", async () => {
+    const s = setup(notLoggedIn, (call) => (call.args[1] === "view" ? { code: 1, stdout: "", stderr: "HTTP 502" } : ok()));
+    const it = item(LOCAL);
+    assert.equal(await s.worker.start(it), "失敗した");
+    assertFailed(s, it, LOCAL);
+  });
+  await t.test("0 で終わり、コメントを読めなければ、分からないので失敗を書かず `対応中` のまま", async () => {
     const s = setup(() => ok(), (call) => (call.args[1] === "view" ? { code: 1, stdout: "", stderr: "HTTP 502" } : ok()));
     const it = item(LOCAL);
     assert.equal(await s.worker.start(it), "結果のコメントが分からない");
@@ -233,6 +263,22 @@ test("F2-5: local の claude -p が結果のコメントを付けずに終わる
     assert.deepEqual(s.slack.posted, []);
     assert.equal(s.proc.ghCalls("comment").length, 0);
   });
+});
+
+test("起動に失敗した間に依頼が終わっていれば（F3・F5）、失敗を書かない（cloud の 0 以外・local の起こせない）", async () => {
+  for (const channel of [CLOUD, LOCAL]) {
+    let it!: WorkItem & { current: RequestState };
+    const s = setup(() => {
+      it.current = "打ち切った";
+      if (channel.mode === "local") throw new Error("spawn claude EAGAIN");
+      return { code: 1, stdout: "", stderr: "failed" };
+    });
+    it = item(channel);
+    assert.equal(await s.worker.start(it), "終わっていた");
+    assert.equal(it.current, "打ち切った");
+    assert.deepEqual(s.slack.posted, []);
+    assert.equal(s.proc.ghCalls("comment").length, 0);
+  }
 });
 
 test("F2-6: local のチャンネルで起こした claude -p の環境に SLACK_BOT_TOKEN・SLACK_APP_TOKEN が無い（口が外す指定を付ける）", async () => {
@@ -316,4 +362,27 @@ test("対応中でない依頼（起動の前に終わった）は起動しな�
   it.current = "打ち切った";
   assert.equal(await t.worker.start(it), "対応中でない");
   assert.equal(t.proc.claudeCalls().length, 0);
+});
+
+test("F1 の依頼から写した依頼が失敗すると、失敗はその依頼のスレッド（発言の時刻）に返り、F1 の依頼が `失敗した` になる", async () => {
+  const proc = new Runner(notLoggedIn, (call) =>
+    call.args[1] === "create" ? ok("https://github.com/o/l/issues/7\n") : call.args[1] === "view" ? comments() : ok(),
+  );
+  const slack = new FakeSlack();
+  const deps: Deps = { clock: new FakeClock(new Date(0)), proc, slack, github: createGitHub(proc), claude: createClaude(proc) };
+  const worker = new Worker(deps, { log: () => {} });
+  const started: Promise<unknown>[] = [];
+  const receiver: Receiver = new Receiver(
+    deps,
+    { botUserId: "UBOT", allowedUsers: ["U1"], channels: [LOCAL] },
+    new Date(1700000000123),
+    { log: () => {} },
+    { startWork: (r: AcceptedRequest) => void started.push(worker.start(workItemFromAccepted(r, (x, st) => receiver.finish(x, st)))) },
+  );
+  assert.equal(await receiver.handleMention({ channel: "C0B", user: "U1", text: "<@UBOT> README を直して", ts: TS }), "課題を立てた");
+  await Promise.all(started);
+  const failed = slack.posted.filter((m) => m.text.startsWith(workFailedText(7)));
+  assert.deepEqual(failed, [{ channel: "C0B", text: `${workFailedText(7)} <https://github.com/o/l/issues/7>`, threadTs: TS }]);
+  assert.equal(receiver.requests()[0]!.state, "失敗した");
+  assert.equal(receiver.busy("C0B"), false);
 });
