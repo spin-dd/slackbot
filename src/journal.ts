@@ -133,6 +133,8 @@ export class RequestJournal {
   /** stop が呼ばれた（その後の working は記録しない）。 */
   private stopped = false;
   private stopRun: Promise<void> | undefined;
+  /** 止めはじめた後に working が足した打ち切りのうち、まだ書きに行っていないもの（flushAborted が書く）。 */
+  private readonly lateAborted = new Set<JournalEntry>();
   private onAbort: ((request: AcceptedRequest) => void) | undefined;
 
   /** 打ち切った依頼を受付に知らせる（stop に渡された口）。口が投げてもログに残して続ける。 */
@@ -213,7 +215,7 @@ export class RequestJournal {
       // 止まりはじめた後に課題が立った依頼（課題を作っている途中で止まった）: `打ち切った` で残し、受付にも知らせる。
       // 書き先は「まだ」のまま——止まるときの書き込みが済んでいれば、次の起動で書く。
       if (found !== undefined) return;
-      this.list.push({
+      const late: JournalEntry = {
         channel: request.channel.id,
         ts: request.ts,
         ...threadOf(request),
@@ -222,7 +224,9 @@ export class RequestJournal {
         state: "打ち切った",
         thread: "まだ",
         issueComment: "まだ",
-      });
+      };
+      this.list.push(late);
+      this.lateAborted.add(late);
       this.notifyAbort([request]);
       await this.save();
       return;
@@ -300,9 +304,11 @@ export class RequestJournal {
   }
 
   /** 「まだ」の書き先に 1 回ずつ書く。書けなかった先は、giveUp なら「諦めた」にし、そうでなければ「まだ」のまま残す。 */
-  private async deliver(giveUp: boolean): Promise<void> {
+  private async deliver(giveUp: boolean, only?: (e: JournalEntry) => boolean): Promise<void> {
     for (const e of this.list) {
       if (e.state !== "打ち切った") continue;
+      if (only !== undefined && !only(e)) continue;
+      this.lateAborted.delete(e); // 書きに行った: flushAborted でもう一度書かない
       if (e.thread === "まだ") {
         if (await this.writeThread(e)) e.thread = "書いた";
         else if (giveUp) {
@@ -355,13 +361,15 @@ export class RequestJournal {
   }
 
   /**
-   * 止めはじめた後に足した打ち切り（課題を作っている途中で止まった依頼。working の止まった後の分岐）を、止める処理の書き込みの後でもう一度書く（#78）。
-   * 書けなかった先は「まだ」のまま残し、次の起動で書く。止めはじめていなければ何もしない。
+   * 止めはじめた後に足した打ち切り（課題を作っている途中で止まった依頼。working の止まった後の分岐）のうち、止める処理の書き込みがまだ書きに行っていないものを書く（#78）。
+   * 止める処理が書きに行って書けなかった先は、ここでは書き直さない（1 回の止める処理で同じ先に 2 回書きに行かない）。書けなかった先は「まだ」のまま残し、次の起動で書く。
+   * 止めはじめていなければ何もしない。
    */
   async flushAborted(): Promise<void> {
     if (this.stopRun === undefined) return;
     await this.stopRun;
-    await this.deliver(false);
+    if (this.lateAborted.size === 0) return;
+    await this.deliver(false, (e) => this.lateAborted.has(e));
   }
 
   /**

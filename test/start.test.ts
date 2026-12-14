@@ -809,6 +809,18 @@ test("I7: 課題を作っている途中で止めて、課題を立てた後の�
   assert.equal(abortedComments(w, "octo/one", 1).length, 1, "課題には 1 回だけ");
 });
 
+test("I7: 止めるときにスレッドと課題に書けなければ、止める処理の中で同じ先に 2 回書きに行かない（V2-1）", async (t) => {
+  const { w, bot } = await startRunning(t);
+  await request(w, bot, A, 1, 1);
+  w.ghComment = "fail";
+  w.failPost = (p) => p.text.startsWith("打ち切りました");
+  const commentsBefore = w.procCalls.filter((c) => c.bot === bot && c.command === "gh" && c.args[1] === "comment").length;
+  assert.equal(await bot.stop(1_000), 0);
+  const tries = w.procCalls.filter((c) => c.bot === bot && c.command === "gh" && c.args[1] === "comment").length - commentsBefore;
+  assert.equal(tries, 1, "課題には 1 回だけ書きに行く");
+  assert.equal(w.failedPosts.filter((p) => p.channel === A && p.text.startsWith("打ち切りました")).length, 1, "スレッドには 1 回だけ書きに行く");
+});
+
 test("I7: 課題を作っている途中で止めて、課題の作成が応えなければ、上限（10 秒）まで待ってから止まる", async (t) => {
   const { w, bot } = await startRunning(t);
   w.ghCreateGate = new Promise<void>(() => undefined);
