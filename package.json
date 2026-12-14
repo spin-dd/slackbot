@@ -21,7 +21,9 @@
     "pretest": "node -e \"require('node:fs').rmSync('.build',{recursive:true,force:true})\" && tsc -p tsconfig.json",
     "test": "SLACKBOT_NO_REAL=1 node scripts/run-tests.mjs",
     "smoke:pack": "node scripts/pack-smoke.mjs",
-    "verify": "npm run typecheck && npm test && npm run build && npm run smoke:pack"
+    "smoke:git": "node scripts/git-install-smoke.mjs",
+    "release:commit": "node scripts/release-commit.mjs",
+    "verify": "npm run typecheck && npm test && npm run build && npm run smoke:pack && npm run smoke:git"
   },
   "devDependencies": {
     "@types/node": "22.20.7",
