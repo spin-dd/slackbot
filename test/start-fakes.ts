@@ -281,21 +281,23 @@ export class World {
    * 呼び出し中に端末のシグナル（Bot.terminalSignal）が来ると止まる: 呼び出しはシグナルで終わった形で返り、その後の世界への作用（課題を立てる・コメントを付ける）は起きない。
    */
   run(bot: Bot, command: string, args: readonly string[], options?: RunOptions): Promise<RunResult> {
-    if (options?.processGroup === true) return this.runChild(bot, command, args, options, () => false);
+    // 端末を持たない呼び出し手（test/service-fakes.ts の install・uninstall の持ち主は Bot でなく、terminalGroup を持たない）は、端末のシグナルを受けない。
+    const group = (bot as Partial<Bot>).terminalGroup;
+    if (options?.processGroup === true || group === undefined) return this.runChild(bot, command, args, options, () => false);
     let killedBy: "SIGINT" | "SIGHUP" | undefined;
     return new Promise<RunResult>((resolve, reject) => {
       const kill = (signal: "SIGINT" | "SIGHUP") => {
         killedBy ??= signal;
         resolve({ code: signal === "SIGINT" ? 130 : 129, stdout: "", stderr: "" });
       };
-      bot.terminalGroup.add(kill);
+      group.add(kill);
       this.runChild(bot, command, args, options, () => killedBy !== undefined).then(
         (result) => {
-          bot.terminalGroup.delete(kill);
+          group.delete(kill);
           if (killedBy === undefined) resolve(result);
         },
         (error: unknown) => {
-          bot.terminalGroup.delete(kill);
+          group.delete(kill);
           if (killedBy === undefined) reject(error);
         },
       );
