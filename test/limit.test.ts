@@ -651,3 +651,50 @@ test("F5 エラー: Slack が返信に応えなくても（失敗でなく返ら
   assert.equal(s.request(1).state, "打ち切った");
   assert.deepEqual(s.issueComments(), [ABORT_A1_ISSUE]);
 });
+
+/** 口を差し替えた Limiter で、local の依頼 1 件を見張る。 */
+async function soloLocal(onResult: (item: WorkItem) => unknown) {
+  const s = await setup([LOCAL_A]);
+  const limiter = new Limiter(s.deps, { log: (l) => s.logs.push(l) }, { limitMinutes: 1, onResult: (item) => onResult(item) as void });
+  let state: "対応中" | "結果を返した" | "打ち切った" | "失敗した" = "対応中";
+  const item: WorkItem = {
+    channel: LOCAL_A,
+    issue: ISSUE_A1,
+    ts: ts(7),
+    threadTs: ts(7),
+    state: () => state,
+    finish: (st) => {
+      if (state === "対応中") state = st as typeof state;
+    },
+  };
+  s.proc.ghView = () => commentsJson([{ body: `${resultMarker("C0A", ts(7))}\n結果`, createdAt: at(30) }]);
+  limiter.start(new Worker(limiter.workerDeps(), { log: () => undefined }), item);
+  await settle();
+  return { s, limiter, item, state: () => state };
+}
+
+test("L6: 上限を過ぎて結果を返すとき、結果を返す口（F3）の返り（Slack の送り直しなど）を待たずに local の実行を止める", async () => {
+  const t = await soloLocal((item) => {
+    item.finish("結果を返した");
+    return never(); // 送り直しが続いて返らない
+  });
+  await t.s.clock.advanceTo(START, 61_000);
+  assert.equal(t.s.proc.claudeRuns[0]!.aborted, true);
+  assert.equal(t.s.proc.claudeRuns[0]!.ended, true);
+  assert.equal(t.state(), "結果を返した");
+  assert.equal(t.limiter.refusal(LOCAL_A), undefined); // 実行が止まったのでチャンネルは空く
+});
+
+test("L2: 結果を返す口がすぐ返り、依頼を後から `結果を返した` にしても、「打ち切った」は書かない", async () => {
+  let later!: () => void;
+  const t = await soloLocal((item) => {
+    later = () => item.finish("結果を返した");
+  });
+  await t.s.clock.advanceTo(START, 61_000);
+  later();
+  await t.s.clock.advance(STOP_WAIT_MS);
+  await t.limiter.settled();
+  assert.equal(t.state(), "結果を返した");
+  assert.equal(t.s.slack.posted.filter((m) => m.text.startsWith("打ち切りました")).length, 0);
+  assert.deepEqual(t.s.issueComments(), []);
+});

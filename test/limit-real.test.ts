@@ -63,3 +63,15 @@ test("止める指定: 子が止まれば、孫が標準出力を握っていて
   assert.notEqual(result.code, 0);
   assert.ok(Date.now() - abortedAt < 2_000, `${Date.now() - abortedAt} ms で返った`);
 });
+
+test("止める指定: 子が自分で終わった後（孫が標準出力を握って close が来ていない）に止める指定が出ても、呼び出しはすぐ返る", { timeout: 15_000 }, async () => {
+  const script = "require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 4000)'], { stdio: 'inherit' }); setTimeout(() => process.exit(0), 100)";
+  const controller = new AbortController();
+  const running = runner().run(process.execPath, ["-e", script], { signal: controller.signal });
+  await wait(600); // 子は 100 ms で終わっている
+  const abortedAt = Date.now();
+  controller.abort();
+  const result = await running;
+  assert.equal(result.code, 0);
+  assert.ok(Date.now() - abortedAt < 2_000, `${Date.now() - abortedAt} ms で返った`);
+});

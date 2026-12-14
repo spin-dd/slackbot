@@ -207,19 +207,27 @@ export class Limiter {
       if (run !== undefined && !run.ended) await this.stop(run, `依頼は既に ${item.state()}・${where}`);
       return;
     }
+    let stopping: Promise<void> | undefined;
     if (read.kind === "結果") {
       this.log(`上限までに付いた結果のコメントがあるので打ち切らない（${read.comment.url}）: ${where}`);
+      // 口を呼んでから（口が同期で依頼を終わりの状態にする分を先に済ませてから）、口の返りを待たずに local の実行を止めはじめる——上限はもう過ぎている（L6）。
+      const returning = (async () => this.options.onResult(item, read.comment))();
+      if (run !== undefined && !run.ended) stopping = this.stop(run, `上限を過ぎた・結果を返す・${where}`);
+      let threw = false;
       try {
-        await this.options.onResult(item, read.comment);
+        await returning;
       } catch (error) {
+        threw = true;
         this.log(`結果を返す口が投げた: ${where}（${errorText(error)}）`);
       }
-      if (TERMINAL_STATES.has(item.state())) {
-        if (run !== undefined && !run.ended) await this.stop(run, `結果を返した後・${where}`);
+      if (!threw || TERMINAL_STATES.has(item.state())) {
+        // 口が返った: 依頼を終わりの状態にするのは口（F3）で、後から進めることもある。打ち切りは書かない（L2）。
+        if (!TERMINAL_STATES.has(item.state())) this.log(`結果を返す口が返った後も依頼は ${item.state()}（口が後で進める）: ${where}`);
+        await stopping;
         return;
       }
-      // 結果を返す口が依頼を終わりの状態にしなかった（投げた、など）: 対応中のまま残すとチャンネルが断られ続けるので打ち切る。
-      this.log(`結果を返す口の後も依頼が ${item.state()} のままなので打ち切る: ${where}`);
+      // 口が投げて依頼が終わりの状態でない: 対応中のまま残すとチャンネルが断られ続けるので打ち切る。
+      this.log(`結果を返す口が投げ、依頼が ${item.state()} のままなので打ち切る: ${where}`);
     }
 
     item.finish("打ち切った");
@@ -228,9 +236,9 @@ export class Limiter {
       return;
     }
     this.log(
-      `時間の上限（${this.options.limitMinutes} 分）を超えたので打ち切った（${read.kind === "読めない" ? `コメントを読めない: ${read.reason}` : "上限までに結果のコメントが無い"}）: ${where}`,
+      `時間の上限（${this.options.limitMinutes} 分）を超えたので打ち切った（${read.kind === "読めない" ? `コメントを読めない: ${read.reason}` : read.kind === "結果" ? "結果を返す口が投げた" : "上限までに結果のコメントが無い"}）: ${where}`,
     );
-    const stopping = run !== undefined && !run.ended ? this.stop(run, `打ち切った・${where}`) : Promise.resolve();
+    stopping ??= run !== undefined && !run.ended ? this.stop(run, `打ち切った・${where}`) : Promise.resolve();
     if (this.options.journal !== undefined) {
       try {
         await this.options.journal.finished(item, "打ち切った");

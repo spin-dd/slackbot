@@ -126,7 +126,10 @@ export const STOP_KILL_AFTER_MS = 5_000;
 function stopOnAbort(child: ChildProcess, signal: AbortSignal, onStoppedExit: (code: number | null) => void): void {
   let timer: NodeJS.Timeout | undefined;
   const stop = () => {
-    if (child.exitCode !== null || child.signalCode !== null) return;
+    if (child.exitCode !== null || child.signalCode !== null) {
+      onStoppedExit(child.exitCode); // 止める指定の前に子はもう終わっていた（孫が標準出力を握っていて close が来ていない）
+      return;
+    }
     child.kill("SIGTERM");
     timer = setTimeout(() => {
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
@@ -137,6 +140,7 @@ function stopOnAbort(child: ChildProcess, signal: AbortSignal, onStoppedExit: (c
     signal.removeEventListener("abort", stop);
     if (timer !== undefined) clearTimeout(timer);
     if (signal.aborted) onStoppedExit(code);
+    else signal.addEventListener("abort", () => onStoppedExit(code), { once: true }); // 終わった後に止める指定が出ても、close を待たずに返す
   });
   if (signal.aborted) stop();
   else signal.addEventListener("abort", stop, { once: true });
