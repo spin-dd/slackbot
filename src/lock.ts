@@ -1,9 +1,11 @@
 // 同じ設定の slackbot start を 1 つにする錠（docs/v1/spec/cli.md の C2「呼ぶ側の分岐」の「量が重なる」）。
 // 錠は設定のフォルダの start.lock（持ち主の pid と始まった時刻）。作るのは link（あれば失敗する）なので、同時に 2 つ起こしても 1 つだけが取る。
-// 残った錠（持ち主が生きていない・pid が別のプロセスに使い回された）は、壊す側の錠 start.lock.break（mkdir）を持ってから読み直して消す。
+// 残った錠（持ち主が生きていない・pid が別のプロセスに使い回された）は、壊す側の錠 start.lock.break を持ってから読み直して消す。
+// 壊す側の錠は、持ち主を書いたフォルダを rename で置く（置いた時から持ち主が読める）。残った壊す側の錠・残った錠を消すときは、
+// 一意な名前へ rename で奪い、奪ったものが死んでいると見たものと同じときだけ消す——見た後で別の起動が取り直したものなら戻す（#79・CR2-2）。
 // 生きているかは、pid のプロセスがあり、その始まった時刻が錠の時刻と合う（ずれが START_TIME_SLACK_MS 以下）ことで見る。
 // 別の PC で動いているかは確かめない（範囲の文書）。
-import { link, mkdir, readFile, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 /** プロセス表の口（生きているか・止める・始まった時刻）。本物は real.ts の createRealProcessTable、テストは偽物。 */
@@ -86,6 +88,80 @@ async function linkNew(path: string, text: string, tag: string): Promise<boolean
   }
 }
 
+/** 一意な名前（同じプロセスの中でも重ならない）。 */
+let sequence = 0;
+function uniquePath(base: string, tag: string, kind: string): string {
+  sequence += 1;
+  return `${base}.${tag}.${sequence}.${kind}`;
+}
+
+const isCode = (error: unknown, ...codes: string[]): boolean => codes.includes((error as NodeJS.ErrnoException).code ?? "");
+
+/** 壊す側の錠の持ち主の中身（読めなければ undefined）。 */
+async function breakOwnerText(breakDir: string): Promise<string | undefined> {
+  return readText(join(breakDir, "owner")).catch(() => undefined);
+}
+
+/** 壊す側の錠を取る: 持ち主を書いた一時のフォルダを rename で置く。既に（中身のある）壊す側の錠があれば false。 */
+async function takeBreak(breakDir: string, text: string, tag: string): Promise<boolean> {
+  const tmp = uniquePath(breakDir, tag, "new");
+  try {
+    await mkdir(tmp);
+    await writeFile(join(tmp, "owner"), text, { encoding: "utf8", mode: 0o600 });
+    await rename(tmp, breakDir);
+    return true;
+  } catch (error) {
+    if (isCode(error, "EEXIST", "ENOTEMPTY")) return false;
+    throw error;
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+}
+
+/**
+ * 壊す側の錠を、中身が expected のときだけ外す: 一意な名前へ rename で奪い、奪ったものの持ち主が expected なら消す。
+ * 違えば（見た後で別の起動が取り直した）元の名前へ戻す——戻せなければ（その間に別の起動が置いた）奪ったものを消す
+ * （奪われた起動は、錠を消す前に壊す側の錠を確かめ直すので、錠に触れずにやり直す）。
+ */
+async function dropBreakIf(breakDir: string, expected: string | undefined, tag: string): Promise<void> {
+  const taken = uniquePath(breakDir, tag, "old");
+  try {
+    await rename(breakDir, taken);
+  } catch (error) {
+    if (isCode(error, "ENOENT")) return;
+    throw error;
+  }
+  if ((await breakOwnerText(taken)) === expected) {
+    await rm(taken, { recursive: true, force: true });
+    return;
+  }
+  try {
+    await rename(taken, breakDir);
+  } catch {
+    await rm(taken, { recursive: true, force: true });
+  }
+}
+
+/**
+ * 残った錠を、中身が expected のときだけ消す: 一意な名前へ rename で奪い、中身が expected なら消す。
+ * 違えば（見た後で取り直された）link で戻す（その間に別の錠が置かれていれば戻さない）。
+ */
+async function dropLockIf(path: string, expected: string, tag: string): Promise<void> {
+  const taken = uniquePath(path, tag, "old");
+  try {
+    await rename(path, taken);
+  } catch (error) {
+    if (isCode(error, "ENOENT")) return;
+    throw error;
+  }
+  try {
+    if ((await readText(taken)) === expected) return;
+    await link(taken, path).catch(() => undefined);
+  } finally {
+    await unlink(taken).catch(() => undefined);
+  }
+}
+
 /**
  * 錠を取る。既に生きている持ち主がいれば「既に動いている」を返し、何も書き換えない。
  * self は自分の pid と始まった時刻（プロセス表で見た時刻。持ち主が生きているかを同じ物差しで比べる）。
@@ -102,28 +178,25 @@ export async function acquireLock(configDir: string, self: LockOwner, table: Pro
       const owner = parseOwner(await readText(path));
       if (owner !== undefined && (await ownerAlive(owner, table))) return { kind: "既に動いている", owner };
       // 残った錠: 壊す側の錠を持ってから読み直して消す（同時に壊しに来た起動が、取り直した錠を消さないように）。
-      try {
-        await mkdir(breakDir);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        const breaker = parseOwner(await readText(join(breakDir, "owner")));
-        // 持ち主の書かれていない壊す側の錠（mkdir と書き込みの間で止まった起動が残した）は、作られてから BREAK_STALE_MS たてば消す。
+      if (!(await takeBreak(breakDir, text, tag))) {
+        const seen = await breakOwnerText(breakDir);
+        const breaker = parseOwner(seen);
+        // 持ち主の読めない壊す側の錠（前の版の起動が mkdir と書き込みの間で止まった）は、作られてから BREAK_STALE_MS たてば残ったものとする。
         const ownerless = breaker === undefined && (await breakDirAge(breakDir, self)) > BREAK_STALE_MS;
         if (ownerless || (breaker !== undefined && !(await ownerAlive(breaker, table)))) {
-          // 壊す途中で止まった起動の残した壊す側の錠は消す。
-          await rm(breakDir, { recursive: true, force: true });
+          // 壊す途中で止まった起動の残した壊す側の錠: 見たものと同じときだけ奪って消す。
+          await dropBreakIf(breakDir, seen, tag);
         }
         continue; // ほかの起動が壊している: 読み直す
       }
       try {
-        await writeFile(join(breakDir, "owner"), text, { encoding: "utf8", mode: 0o600 });
         const raw = await readText(path);
         const again = parseOwner(raw);
         const stale = raw !== undefined && (again === undefined || !(await ownerAlive(again, table)));
-        if (stale) await unlink(path).catch((error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? undefined : Promise.reject(error)));
+        // 消す直前に、壊す側の錠がまだ自分のものかを確かめる（奪われていれば、錠に触れずに読み直す）。
+        if (stale && raw !== undefined && (await breakOwnerText(breakDir)) === text) await dropLockIf(path, raw, tag);
       } finally {
-        await rm(join(breakDir, "owner"), { force: true });
-        await rmdir(breakDir).catch(() => undefined);
+        await dropBreakIf(breakDir, text, tag);
       }
     }
     return { kind: "取れない", reason: `錠 ${path} を取れない（壊す側の錠 ${breakDir} が残っている。動いている bot が無ければ消す）` };
@@ -132,7 +205,7 @@ export async function acquireLock(configDir: string, self: LockOwner, table: Pro
   }
 }
 
-/** 持ち主の書かれていない壊す側の錠を、残ったものとみなすまでの長さ（ミリ秒）。壊す側は mkdir の直後に持ち主を書くので、ふつうは数ミリ秒で書かれる。 */
+/** 持ち主の読めない壊す側の錠を、残ったものとみなすまでの長さ（ミリ秒）。今の版は持ち主を書いてから置くので、読めないのは前の版の残りか壊れたものだけ。 */
 export const BREAK_STALE_MS = 30_000;
 
 /** 壊す側の錠が作られてからの長さ（自分の始まった時刻から数える）。読めなければ 0（残ったとみなさない）。 */

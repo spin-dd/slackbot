@@ -760,6 +760,40 @@ test("I7: 端末を閉じた（SIGHUP）ときも、止める処理を通して�
   assert.equal(abortedComments(w, "octo/one", 1).length, 1);
 });
 
+test("I7: 課題を作っている途中で止めると、課題が立つのを待ってから止まり、依頼を `打ち切った` で記録に残し、次の起動でスレッドと課題に「打ち切った」を 1 回ずつ書く（CR2-1）", async (t) => {
+  const { w, bot } = await startRunning(t);
+  let created!: () => void;
+  w.ghCreateGate = new Promise<void>((resolve) => (created = resolve));
+  w.mention({ channel: A, ts: ts(1) });
+  await bot.waitFor(() => w.procCalls.some((c) => c.bot === bot && c.command === "gh" && c.args[1] === "create"), "課題を作りはじめる");
+  bot.signal();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(bot.code, undefined, "課題を作り終えるのを待つ");
+  created();
+  await bot.waitFor(() => bot.code !== undefined, "終わる");
+  assert.equal(bot.code, 0);
+  assert.equal(w.issues.length, 1, "課題が立った");
+  const journal = JSON.parse(readFileSync(join(w.dir, "requests.json"), "utf8")) as { ts: string; state: string }[];
+  assert.deepEqual(journal.filter((e) => e.ts === ts(1)).map((e) => e.state), ["打ち切った"], "記録に残す");
+  assert.equal(w.claudeRuns.length, 0, "対応を頼まない");
+  const again = w.bot();
+  void again.start();
+  await again.untilReady();
+  await again.waitFor(() => abortedPosts(w, A, 1).length === 1 && abortedComments(w, "octo/one", 1).length === 1, "次の起動で打ち切ったを書く");
+  assert.equal(await again.stop(), 0);
+  assert.equal(abortedPosts(w, A, 1).length, 1);
+  assert.equal(abortedComments(w, "octo/one", 1).length, 1);
+});
+
+test("I7: 課題を作っている途中で止めて、課題の作成が応えなければ、上限（10 秒）まで待ってから止まる", async (t) => {
+  const { w, bot } = await startRunning(t);
+  w.ghCreateGate = new Promise<void>(() => undefined);
+  w.mention({ channel: A, ts: ts(1) });
+  await bot.waitFor(() => w.procCalls.some((c) => c.bot === bot && c.command === "gh" && c.args[1] === "create"), "課題を作りはじめる");
+  assert.equal(await bot.stop(1_000), 0);
+  assert.match(bot.output(), /受付の途中の依頼（1 件）を 10 秒待っても終わらないので、待たずに止まる/);
+});
+
 test("I8: 記録の実行の pid が生きていて始まった時刻が分からなければ、止めずに、止まるまで同じチャンネルの依頼を断り、起動の知らせに名指す", async (t) => {
   const { w, bot } = await startRunning(t);
   await request(w, bot, A, 1, 1);
@@ -796,6 +830,39 @@ test("I8: 先頭の claude -p は終わったが子のグループが残った�
   await request(w, again, A, 2, 2);
   assert.equal(w.postsTo(A, ts(2), NOT_STOPPED_REPLY).length, 0, "断らない");
   assert.equal(await again.stop(), 0);
+});
+
+test("I12: 止めるとき、この bot の呼び出し中の claude -p は、始まった時刻が分からなくても（ps が失敗した）グループごと止める", async (t) => {
+  const { w, bot } = await startRunning(t);
+  await request(w, bot, A, 1, 1);
+  const run = w.claudeRuns[0]!;
+  w.table.unknownStart.add(run.pid);
+  assert.equal(await bot.stop(1_000), 0);
+  assert.ok(w.table.kills.some((k) => k.pid === run.pid && k.group), "自分の claude -p に送る");
+  assert.ok(run.ended, "止めた");
+  assert.doesNotMatch(readFileSync(join(w.dir, "runs.json"), "utf8"), new RegExp(String(run.pid)), "記録から外す");
+});
+
+test("I8: 起動で止められなかった、先頭の終わった子のグループは、止めるときに止められるようになっていれば止め、記録から外す", async (t) => {
+  const { w, bot } = await startRunning(t);
+  await request(w, bot, A, 1, 1);
+  const left = w.claudeRuns[0]!;
+  bot.crash();
+  // 前の bot が落ちた後、claude -p（先頭）だけが終わり、止められない子がグループに残った。
+  w.table.orphanGroups.set(left.pid, { stoppable: false });
+  w.table.die(left.pid);
+  const again = w.bot();
+  void again.start();
+  await again.untilReady(1_000);
+  assert.match(again.output(), /\/work\/one/, "起動では止められない");
+  assert.equal(w.table.groupAlive(left.pid), true);
+  // 止めるときには止められる（子が止まる指定を受けるようになった）。
+  w.table.orphanGroups.set(left.pid, { stoppable: true });
+  const before = w.table.kills.filter((k) => k.pid === left.pid).length;
+  assert.equal(await again.stop(1_000), 0);
+  assert.ok(w.table.kills.filter((k) => k.pid === left.pid && k.group).length > before, "止めるときにグループに送る");
+  assert.equal(w.table.groupAlive(left.pid), false, "グループが止まった");
+  assert.doesNotMatch(readFileSync(join(w.dir, "runs.json"), "utf8"), new RegExp(String(left.pid)), "記録から外す");
 });
 
 test("I8: プロセス表の kill が投げても（権限が無い、など）、起動は止まらず、止められなかった実行として扱う", async (t) => {
