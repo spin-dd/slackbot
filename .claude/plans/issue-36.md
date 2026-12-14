@@ -174,6 +174,8 @@ C2 の表（31 件）と #62 の 12 行。全部の行をテストで確かめ�
 - 1 パス目の起点（関門に渡した HEAD）: `18cdd90a1cf5f53833318f06174596f6c1999eb9`。報告 Verifier `/private/tmp/claude-503/s/700913095005/scratchpad/gate-36-verifier-1.md`・/code-review `/private/tmp/claude-503/s/700913095005/scratchpad/gate-36-code-review-1.md`
 
 - 2 パス目の起点（関門に渡した HEAD）: この行を入れたコミット（下の関門の記録の値）。報告 Verifier `/private/tmp/claude-503/s/700913095005/scratchpad/gate-36-verifier-2.md`・/code-review `/private/tmp/claude-503/s/700913095005/scratchpad/gate-36-code-review-2.md`
+- Verifier 2 パス目（sonnet）: 反証 0 件（観察 4 件）。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-36-verifier-2.md`。/code-review 2 パス目（high）: 指摘 6 件。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-36-code-review-2.md`。採否は下の「2 パス目の採否の表」。
+- 2 パス目の指摘対応（狭いパス）の起点: `732d777a8ac554255ad5ad2971a95d1ba1fdca28`（指摘対応に入る前に書いた）。
 - Verifier 1 パス目（dev-loop:dev-loop-verifier・sonnet）: 反証 4 件。/code-review 1 パス目（high、汎用の体から Skill で起動）: 指摘 14 件（1 回目の起動は対象を取り違えたので数えない）。採否は下の表。
 - 手順 4 への差し戻し: あり（直す 7 件）。1 パス目の指摘対応の終点: `b152f8fb7239aec3487246e918c6320aa662a2ee`（差分 0 行でないので 2 パス目を回す）。2 パス目に残っているもの: Verifier の当て直しと /code-review 2 パス目の両方。
 - 割り目（2 パス目の前）: 割らない（cruise の周）。
