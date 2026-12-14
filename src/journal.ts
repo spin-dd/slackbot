@@ -27,8 +27,13 @@ export type Delivery = "まだ" | "書いた" | "諦めた";
 export interface JournalEntry {
   /** チャンネルの ID。 */
   channel: string;
-  /** 依頼の発言の時刻（スレッドの親）。 */
+  /** 依頼の発言の時刻（記録の照合の印）。続きの依頼（F4）ならスレッドの中の返信の時刻。 */
   ts: string;
+  /**
+   * 続きの依頼（F4）だけ: 「打ち切った」を返すスレッドの親の時刻（F4・F3 の返す先と同じ）。
+   * 無ければ（スレッドの外の依頼・前の版が書いた記録）ts に返す。
+   */
+  threadTs?: string;
   /** 作業のリポジトリ（owner/name）。 */
   repo: string;
   issue: { number: number; url: string };
@@ -76,6 +81,11 @@ export function createJournalFile(path: string): JournalFile {
   };
 }
 
+/** 記録に残す返す先: 続きの依頼ならスレッドの親の時刻、スレッドの外の依頼なら何も足さない（ts がスレッドの親）。 */
+function threadOf(request: AcceptedRequest): Pick<JournalEntry, "threadTs"> {
+  return request.threadTs === undefined ? {} : { threadTs: request.threadTs };
+}
+
 function keyOf(channel: string, ts: string): string {
   return `${channel.toLowerCase()}:${ts}`;
 }
@@ -96,6 +106,7 @@ function isEntry(x: unknown): x is JournalEntry {
   return (
     typeof e["channel"] === "string" &&
     typeof e["ts"] === "string" &&
+    (e["threadTs"] === undefined || typeof e["threadTs"] === "string") &&
     typeof e["repo"] === "string" &&
     typeof issue === "object" &&
     issue !== null &&
@@ -205,6 +216,7 @@ export class RequestJournal {
       this.list.push({
         channel: request.channel.id,
         ts: request.ts,
+        ...threadOf(request),
         repo: request.channel.repo,
         issue: { number: request.issue.number, url: request.issue.url },
         state: "打ち切った",
@@ -222,6 +234,7 @@ export class RequestJournal {
       this.list.push({
         channel: request.channel.id,
         ts: request.ts,
+        ...threadOf(request),
         repo: request.channel.repo,
         issue: { number: request.issue.number, url: request.issue.url },
         state: request.state,
@@ -256,12 +269,17 @@ export class RequestJournal {
     return aborted;
   }
 
+  /** 「打ち切った」を返すスレッド（親の発言の時刻）。 */
+  private threadTsOf(e: JournalEntry): string {
+    return e.threadTs ?? e.ts;
+  }
+
   private async writeThread(e: JournalEntry): Promise<boolean> {
     try {
-      await this.deps.slack.postMessage({ channel: e.channel, threadTs: e.ts, text: abortedReply(e.issue.number, e.issue.url) });
+      await this.deps.slack.postMessage({ channel: e.channel, threadTs: this.threadTsOf(e), text: abortedReply(e.issue.number, e.issue.url) });
       return true;
     } catch (error) {
-      this.log(`打ち切りをスレッドに書けなかった: channel=${e.channel} thread=${e.ts}（${errorText(error)}）`);
+      this.log(`打ち切りをスレッドに書けなかった: channel=${e.channel} thread=${this.threadTsOf(e)}（${errorText(error)}）`);
       return false;
     }
   }
@@ -289,7 +307,7 @@ export class RequestJournal {
         if (await this.writeThread(e)) e.thread = "書いた";
         else if (giveUp) {
           e.thread = "諦めた";
-          this.log(`打ち切りをスレッドに書けなかったので、もう書き直さない: channel=${e.channel} thread=${e.ts}`);
+          this.log(`打ち切りをスレッドに書けなかったので、もう書き直さない: channel=${e.channel} thread=${this.threadTsOf(e)}`);
         }
         await this.save();
       }
