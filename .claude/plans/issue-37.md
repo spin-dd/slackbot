@@ -138,6 +138,11 @@ Issue #37 の受入基準（仕様 `docs/v1/spec/cli.md` の C4 のテストケ�
 ## 関門の進捗（再開点）
 
 - 割り目（手順 4）: 割らない（cruise の周）。
+- 1 パス目の起点（指摘対応の 0 行の判定に使う。関門に渡した時点の HEAD）: `c360de80e01de3769c76702493dd627db924ed9b`
+- 1 パス目: Verifier（sonnet・`dev-loop:dev-loop-verifier`）反証 2 件＋未テスト経路 2 件・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-37-verifier-1-20261214T091812Z.md`／/code-review（medium）指摘 9 件・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-37-code-review-1-20261214T091812Z.md`
+- 1 パス目の指摘対応: 手順 4 へ 1 回差し戻し（P1-V1・P1-C1・P1-C4 を直した。`1ba1b84c70094b0e375889598a28a7ab636805cb`）。陽性対照（リポジトリの外の写し `/private/tmp/claude-503/s/700913095005/scratchpad/pc37`）: c360de8 の `src/check.ts` に戻すと「C4-1: 行頭の export…」「C4-4: 届かなかったときの文にも…」が赤、直した `src/check.ts` で緑（写しの C1-7 の赤は README を写していないため。関係しない）。直した後は verify 緑（62 件）
+- 1 パス目の指摘対応の差分: 0 行でない（`src/check.ts`・`test/check.test.ts`）→ 2 パス目を回す。残っているのは Verifier 2 と /code-review 2 の両方
+- 割り目（手順 6・2 パス目の前）: 割らない（cruise の周）
 
 ## 既知の限界・決着済みの論点
 
@@ -149,3 +154,21 @@ Issue #37 の受入基準（仕様 `docs/v1/spec/cli.md` の C4 のテストケ�
 - `src/deps.ts` の `Deps` に Slack の読む口・HTTP の口を足さず、`check.ts` の `CheckDeps` に閉じた。決着: 採った（並行の周 #31 が `deps.ts`・`fakes.ts` を触る。後で寄せる。CLAUDE.md の「外の世界は deps.ts の口を通す」からの外れは PR に書く）。
 - C2（`start`）の起動の検査は、この周では作らない（Issue #37 の範囲の外）。
 - 本物の Slack・GitHub・gh・claude の応えの形は、テストでは偽物で確かめる（未証明の節）。実機確認で、偽のトークンで本物の Slack（invalid_auth）・GitHub（401）・本物の gh・claude・git に当てた結果は「実機確認」の節。
+
+### 1 パス目の採否の表
+
+| # | 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- | --- |
+| P1-V1 | （Verifier 反証 1）`.env` の行頭の `export ` を無視しない（cli.md 88 行目の読み方） | 示せる（関門の probe で正しい設定が「Slack のトークン」の誤り・code=1。著者の陽性対照: c360de8 で新しい C4-1 が赤） | 1（正しい設定が通らない） | 直す（1ba1b84） |
+| P1-V2 | （Verifier 反証 2・/code-review 7）確かめる repo が 0 件でも「GitHub のトークン」を通ったと出す | 示せる（関門の probe） | 無し（全体は別の誤りで 0 以外） | 残課題 |
+| P1-V3 | （Verifier M5）Slack がトークンを拒む分岐を見るテストが無い | 示せる（変異で緑） | 無し（C4 のケースに無い。テストの穴） | 残課題 |
+| P1-V4 | （Verifier M6・M7）作業フォルダの git の根・ホストの検査を外す変異が素通り | 示せる（変異と陽性対照） | 無し（C4 のケースに無い。C2-3・C2-26 の範囲。テストの穴） | 残課題 |
+| P1-C1 | （/code-review 1）ヘッダに置けない文字のトークンで fetch が値を含む文を投げ、「届かなかった」の詳細に出る | 示せる（関門の node -e。著者の陽性対照: c360de8 で新しい C4-4 が赤） | 20（P-1） | 直す（1ba1b84） |
+| P1-C2 | （/code-review 2）origin の URL の壊れた % で check 全体が止まる | 示せる（decodeURIComponent が投げる） | 無し（ふつうの remote の URL で起きない） | 残課題 |
+| P1-C3 | （/code-review 3）小文字のチャンネルの ID を conversations.info にそのまま送り、本物の Slack が見つけられなければ「加わっていない」と誤る | 示せない（本物の Slack が小文字を受けるかを確かめていない） | 無し | 残課題 |
+| P1-C4 | （/code-review 4）経路の表に挙げた channel_not_found・5xx・欄が無い・= の無い行と origin の URL の秘密がテストで通っていない | 示せる（分岐を消しても赤にならない） | 2・4・13・20（表の「確かめ方」がテストで判別していない） | 直す（1ba1b84。テストを足した） |
+| P1-C5 | （/code-review 5）gh・claude・git の呼び出しに時間の上限が無い | 示せない | 無し | 残課題 |
+| P1-C6 | （/code-review 6）クラウドの形の mode・workdir の型の誤りを 2 つの項目で名指す・空の値を書いてあると数える | 示せる（合成の形） | 無し | 残課題 |
+| P1-C8 | （/code-review 8）test/cli.test.ts の check の使い方のテストが番号で始まらない | 示せる | 無し（C4 のケースではない使い方の誤りのテストで、cli.test.ts の既存のテストと同じく番号を持たない。#30 の P2-6 で同じ扱いにした） | 捨てる |
+| P1-C9 | （/code-review 9）設定のファイルが無いときも末尾の行が「もう一度 slackbot check」を案内する（共通「知らせる文」は代わりに init を案内） | 示せる | 無し（C4-5・C4-19 の init の案内は出る） | 残課題 |
+
