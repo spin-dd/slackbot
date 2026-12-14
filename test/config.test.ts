@@ -15,8 +15,17 @@ test("設定のフォルダは、入れた先のフォルダの下にならな�
   assert.ok(rel.startsWith("..") || isAbsolute(rel), `${dir} が ${installed} の下にある`);
 });
 
-test("ホームが分からなければ、設定のフォルダを決めずに止まる", () => {
-  assert.throws(() => configDir(""));
+test("ホームが分からないか相対パスなら、設定のフォルダを決めずに止まる（cwd からの相対にしない）", () => {
+  for (const home of ["", ".", "tmp", "./u"]) {
+    assert.throws(() => configDir(home), Error, home);
+  }
+});
+
+test("設定のフォルダの中のフォルダ（cloud/）のファイルも読む", async () => {
+  const read: string[] = [];
+  const store = createConfigStore({ home: "/home/u", readText: async (path) => (read.push(path), "x") });
+  assert.equal(await store.read("cloud/.env"), "x");
+  assert.deepEqual(read, [join("/home/u", ".config", "slackbot", "cloud", ".env")]);
 });
 
 test("設定のフォルダの中のファイルを読み、無ければ undefined を返す", async () => {
@@ -35,7 +44,7 @@ test("設定のフォルダの中のファイルを読み、無ければ undefin
 
 test("設定のフォルダの外を指す名前は読まない", async () => {
   const store = createConfigStore({ home: "/home/u", readText: async () => "x" });
-  for (const name of ["../x", "a/b", "..", ".", ""]) {
+  for (const name of ["../x", "a/../../x", "/etc/passwd", "..", ".", ""]) {
     await assert.rejects(store.read(name));
   }
 });

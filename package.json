@@ -19,7 +19,7 @@
     "prepare": "npm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "pretest": "node -e \"require('node:fs').rmSync('.build',{recursive:true,force:true})\" && tsc -p tsconfig.json",
-    "test": "SLACKBOT_NO_REAL=1 node --test \".build/test/**/*.test.js\"",
+    "test": "SLACKBOT_NO_REAL=1 node scripts/run-tests.mjs",
     "smoke:pack": "node scripts/pack-smoke.mjs",
     "verify": "npm run typecheck && npm test && npm run build && npm run smoke:pack"
   },

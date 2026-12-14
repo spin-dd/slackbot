@@ -2,18 +2,20 @@
 // 入れた先のフォルダ（npm が置いた dist/ の隣）と cwd には置かないし、そこから読まない。
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 
 /** ホームのフォルダから、設定のフォルダの絶対パスを作る。 */
 export function configDir(home: string): string {
-  if (home === "") throw new Error("ホームのフォルダが分からないので、設定のフォルダを決められない");
+  if (home === "" || !isAbsolute(home)) {
+    throw new Error(`ホームのフォルダが絶対パスでないので、設定のフォルダを決められない: ${JSON.stringify(home)}`);
+  }
   return join(home, ".config", "slackbot");
 }
 
 export interface ConfigStore {
   /** 設定のフォルダの絶対パス。 */
   readonly dir: string;
-  /** 設定のフォルダの中のファイルを読む。無ければ undefined。 */
+  /** 設定のフォルダの中のファイルを読む（`cloud/.env` のように中のフォルダも書ける）。無ければ undefined。 */
   read(name: string): Promise<string | undefined>;
 }
 
@@ -28,11 +30,13 @@ export function createConfigStore(options: ConfigStoreOptions = {}): ConfigStore
   return {
     dir,
     async read(name) {
-      if (name === "" || basename(name) !== name || name === "." || name === "..") {
-        throw new Error(`設定のファイルの名前が正しくない: ${name}`);
+      const path = resolve(dir, name);
+      const rel = relative(dir, path);
+      if (name === "" || isAbsolute(name) || rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
+        throw new Error(`設定のフォルダの中のファイルを指していない: ${name}`);
       }
       try {
-        return await readText(join(dir, name));
+        return await readText(path);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
         throw error;

@@ -41,6 +41,9 @@ python3 tools/style-review-pptx.py build/req-loop/qa-review.pptx
 - ソースは `src/`、テストは `test/`。Node.js 22 以上（`package.json` の `engines`）。
 - コマンド名は `slackbot`（`package.json` の `bin` → `dist/bin.js`）。`prepare` が `tsconfig.build.json` で `src/` だけを `dist/` にビルドする（`dist/` はコミットしない）。
 - 入れ方は要求「入れ方とコマンド」のとおり `npm install -g github:spin-dd/slackbot#<タグ>` と `npx github:spin-dd/slackbot`。
+- **既知の課題**: 今の npm（11.19.1 で確かめた）では、git から **global で**入れる `npm install -g github:…` が `prepare` で落ちる（`git dep preparation failed`・`sh: tsc: command not found`）。
+  外の `npm install -g` の `npm_config_global=true` が、npm が prepare の前に走らせる `npm install` に引き継がれ、devDependencies（typescript）が入らないため。
+  global でない `npm install github:…` と `npx github:spin-dd/slackbot` は動く。直し方は別の Issue で決める。
 
 ### verify の手順（歯止めを全部回す 1 本のコマンド）
 
@@ -52,7 +55,7 @@ npm run verify
 `npm run verify` は次を順に全部回し、どれかが落ちれば 0 以外で終わる:
 
 1. `npm run typecheck` — 型の検査（`tsc --noEmit`。`src/` と `test/`）
-2. `npm test` — テストを全部回す（`.build/` にビルドしてから `node --test`）
+2. `npm test` — テストを全部回す（`.build/` にビルドしてから `node --test`。`scripts/run-tests.mjs` が `test/` の `*.test.ts` を 1 つも落とさずに渡し、0 件・ビルド漏れなら落ちる）
 3. `npm run build` — 配る物のビルド（`dist/`）
 4. `npm run smoke:pack` — `npm pack` した物を一時のフォルダに `-g --prefix` で入れ、`slackbot --help` が 0 で終わるかを見る
 
