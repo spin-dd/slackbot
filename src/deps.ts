@@ -13,6 +13,8 @@ export interface RunOptions {
   cwd?: string;
   /** 標準入力に渡す文字列。 */
   input?: string;
+  /** 親の環境から外して子に渡す環境変数の名前（無ければ親の環境をそのまま渡す）。 */
+  unsetEnv?: readonly string[];
 }
 
 export interface RunResult {
@@ -52,9 +54,16 @@ export interface ClaudePrintOptions {
   args?: readonly string[];
 }
 
-/** Claude Code への口。claude -p を走らせる。 */
+export interface ClaudeCloudOptions {
+  /** 走らせるフォルダ。claude --cloud はこのフォルダのリポジトリを対象にする。 */
+  cwd?: string;
+}
+
+/** Claude Code への口。claude -p と claude --cloud を走らせる。 */
 export interface ClaudeCode {
   print(prompt: string, options?: ClaudePrintOptions): Promise<RunResult>;
+  /** claude --cloud <頼み文>: cwd のリポジトリを対象にクラウドのセッションを作る（F2）。 */
+  cloud(prompt: string, options?: ClaudeCloudOptions): Promise<RunResult>;
 }
 
 /** 機能のコードが受け取る口の全部。 */
@@ -75,13 +84,24 @@ export function createGitHub(proc: ProcessRunner): GitHubCli {
   };
 }
 
-/** claude -p を、渡されたプロセスの口の上で走らせる。依頼の文は標準入力で渡す。 */
+/** bot が claude を起動するときに環境から外す変数（共通「許す操作」）。 */
+export const CLAUDE_UNSET_ENV: readonly string[] = ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"];
+
+/**
+ * claude を、渡されたプロセスの口の上で走らせる。-p の依頼の文は標準入力で渡す。
+ * どちらの起動でも、Slack のトークンを環境から外す（共通「許す操作」）。
+ */
 export function createClaude(proc: ProcessRunner): ClaudeCode {
   return {
     print(prompt, options = {}) {
-      const runOptions: RunOptions = { input: prompt };
+      const runOptions: RunOptions = { input: prompt, unsetEnv: CLAUDE_UNSET_ENV };
       if (options.cwd !== undefined) runOptions.cwd = options.cwd;
       return proc.run("claude", ["-p", ...(options.args ?? [])], runOptions);
+    },
+    cloud(prompt, options = {}) {
+      const runOptions: RunOptions = { unsetEnv: CLAUDE_UNSET_ENV };
+      if (options.cwd !== undefined) runOptions.cwd = options.cwd;
+      return proc.run("claude", ["--cloud", prompt], runOptions);
     },
   };
 }

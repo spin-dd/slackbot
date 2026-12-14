@@ -41,7 +41,19 @@ test("claude -p は偽のプロセスの口の上で走り、依頼の文を標�
   const deps = createFakeDeps();
   await deps.claude.print("課題を直す", { cwd: "/work", args: ["--output-format", "json"] });
   assert.deepEqual(deps.proc.calls, [
-    { command: "claude", args: ["-p", "--output-format", "json"], options: { input: "課題を直す", cwd: "/work" } },
+    {
+      command: "claude",
+      args: ["-p", "--output-format", "json"],
+      options: { input: "課題を直す", unsetEnv: ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"], cwd: "/work" },
+    },
+  ]);
+});
+
+test("claude --cloud は偽のプロセスの口の上で走り、頼み文を引数で渡し、Slack のトークンを外す", async () => {
+  const deps = createFakeDeps();
+  await deps.claude.cloud("課題を直す", { cwd: "/work" });
+  assert.deepEqual(deps.proc.calls, [
+    { command: "claude", args: ["--cloud", "課題を直す"], options: { unsetEnv: ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"], cwd: "/work" } },
   ]);
 });
 
