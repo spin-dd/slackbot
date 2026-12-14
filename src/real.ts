@@ -1,5 +1,5 @@
 // 本物の口。テストでは作れない（SLACKBOT_NO_REAL=1 のとき作ると投げる）。
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import {
   createClaude,
   createGitHub,
@@ -58,6 +58,7 @@ export function createRealProcessRunner(env: Env = process.env): ProcessRunner {
           if (error.code !== "EPIPE") reject(error);
         });
         child.stdin.end(options.input ?? "");
+        if (options.signal !== undefined) stopOnAbort(child, options.signal, (code) => resolve({ code: code ?? 1, stdout, stderr }));
       });
     },
   };
@@ -110,4 +111,37 @@ export function createRealHttp(env: Env = process.env): HttpClient {
       return { status: res.status, body: await res.text() };
     },
   };
+}
+
+// ---- 止める指定（F5 の時間の上限で local の claude -p を止める）。並行の周の変更と重ならないよう末尾に別の塊で置く。----
+
+/** SIGTERM を送ってから SIGKILL を送るまでの待ち（ミリ秒）。 */
+export const STOP_KILL_AFTER_MS = 5_000;
+
+/**
+ * 止める指定が出たら子を止める: SIGTERM を送り、STOP_KILL_AFTER_MS たっても終わらなければ SIGKILL を送る。
+ * 止まったかは呼び出しの Promise で分かる: 止める指定の後は、子が終わった（exit）時点で返す——孫が標準出力を握っていて close が来なくても、
+ * 子が止まったことを「止められなかった」と読まない。子が終わったら待ちを外す。
+ */
+function stopOnAbort(child: ChildProcess, signal: AbortSignal, onStoppedExit: (code: number | null) => void): void {
+  let timer: NodeJS.Timeout | undefined;
+  const stop = () => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      onStoppedExit(child.exitCode); // 止める指定の前に子はもう終わっていた（孫が標準出力を握っていて close が来ていない）
+      return;
+    }
+    child.kill("SIGTERM");
+    timer = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    }, STOP_KILL_AFTER_MS);
+    timer.unref();
+  };
+  child.on("exit", (code) => {
+    signal.removeEventListener("abort", stop);
+    if (timer !== undefined) clearTimeout(timer);
+    if (signal.aborted) onStoppedExit(code);
+    else signal.addEventListener("abort", () => onStoppedExit(code), { once: true }); // 終わった後に止める指定が出ても、close を待たずに返す
+  });
+  if (signal.aborted) stop();
+  else signal.addEventListener("abort", stop, { once: true });
 }
