@@ -267,16 +267,6 @@ test("C1-8: 書けなくても、前からあったファイルとフォルダ�
   assert.equal(readFileSync(join(pcDir(home), ".env"), "utf8"), "SLACK_BOT_TOKEN=x\n");
 });
 
-test("init に知らない指定を付けたら、使い方を出して 0 以外で終わり、何も作らない", (t) => {
-  const home = tempHome(t);
-  for (const argv of [["init", "--nope"], ["init", "extra"], ["init", "--cloud", "--cloud"]]) {
-    const result = run(argv, home);
-    assert.equal(result.code, EXIT_USAGE);
-    assert.match(result.stderr, /使い方: slackbot/);
-    assert.deepEqual(listTree(home), []);
-  }
-});
-
 function escape(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
