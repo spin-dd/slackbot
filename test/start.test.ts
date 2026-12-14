@@ -128,6 +128,7 @@ test("C2-6: SLACK_BOT_TOKEN が誤りなら 1 で、端末の出力・ログに�
 test("C2-7: 動いている bot（local の依頼 1 が対応中）があるとき、2 つ目は「既に動いている」で 1、依頼 1 の claude -p は止められず、2 つ目は Slack にも GitHub にも書かない", async (t) => {
   const { w, bot } = await startRunning(t);
   await request(w, bot, A, 1, 1);
+  await bot.waitFor(() => readFileSync(join(w.dir, "runs.json"), "utf8").includes(String(w.claudeRuns[0]!.pid)), "実行の記録を書き終える");
   const runsBefore = readFileSync(join(w.dir, "runs.json"), "utf8");
   const before = { posts: w.posts.length, comments: w.comments.length, issues: w.issues.length };
   const second = w.bot();
@@ -719,7 +720,7 @@ test("I12: claude -p が子を残して終わったら、グループごと止�
   await request(w, bot, A, 1, 1);
   const run = w.claudeRuns[0]!;
   run.exitLeavingGroup();
-  await bot.waitFor(() => w.table.kills.some((k) => k.pid === run.pid && k.group) && !w.table.alive(run.pid), "残った子をグループごと止める", 1_000);
+  await bot.waitFor(() => w.table.kills.some((k) => k.pid === run.pid && k.group) && !w.table.groupAlive(run.pid), "残った子をグループごと止める", 1_000);
   await request(w, bot, A, 2, 2);
   assert.equal(w.postsTo(A, ts(2), NOT_STOPPED_REPLY).length, 0);
   assert.equal(await bot.stop(), 0);
@@ -737,7 +738,7 @@ test("I12: claude -p が残した子を止められなければ、止まるま�
   w.mention({ channel: A, ts: ts(2) });
   await bot.waitFor(() => w.postsTo(A, ts(2)).length === 1, "断る");
   assert.deepEqual(w.postsTo(A, ts(2)).map((p) => p.text), [NOT_STOPPED_REPLY]);
-  w.table.die(run.pid);
+  w.table.orphanGroups.delete(run.pid); // 残った子が自分で終わった
   w.mention({ channel: A, ts: ts(3) });
   await bot.waitFor(() => w.postsTo(A, ts(3)).length >= 1, "依頼 3 に応える", 1_000);
   // 止まったと見張りが気づく前に届けば断られうる——気づいた後の依頼 4 は断らない
@@ -745,6 +746,16 @@ test("I12: claude -p が残した子を止められなければ、止まるま�
   w.mention({ channel: A, ts: ts(4) });
   await bot.waitFor(() => w.postsTo(A, ts(4)).length >= 1, "依頼 4 に応える", 1_000);
   assert.equal(w.postsTo(A, ts(4), NOT_STOPPED_REPLY).length, 0);
-  w.table.setStoppable(run.pid, true);
   assert.equal(await bot.stop(), 0);
+});
+
+test("I7: 端末を閉じた（SIGHUP）ときも、止める処理を通して依頼を打ち切り、claude -p をグループごと止める", async (t) => {
+  const { w, bot } = await startRunning(t);
+  await request(w, bot, A, 1, 1);
+  bot.signal("SIGHUP");
+  await bot.waitFor(() => bot.code !== undefined, "終わる", 1_000);
+  assert.equal(bot.code, 0);
+  assert.ok(w.claudeRuns[0]!.ended, "claude -p を止めた");
+  assert.equal(abortedPosts(w, A, 1).length, 1);
+  assert.equal(abortedComments(w, "octo/one", 1).length, 1);
 });

@@ -229,11 +229,21 @@ export function createRealStopSignals(env: Env = process.env): StopSignals {
   return (handler) => {
     const onInt = () => handler("SIGINT");
     const onTerm = () => handler("SIGTERM");
+    // 端末を閉じた（SIGHUP）: claude -p は別のプロセスグループで起こすので端末からは届かない（Q-D-070 の A）。bot が止める処理を通して止める。
+    // 端末はもう無いので、出力の書き込みの誤り（EIO・EPIPE）で落ちないよう受けておく。
+    const ignore = () => undefined;
+    const onHup = () => {
+      process.stdout.on("error", ignore);
+      process.stderr.on("error", ignore);
+      handler("SIGHUP");
+    };
     process.on("SIGINT", onInt);
     process.on("SIGTERM", onTerm);
+    process.on("SIGHUP", onHup);
     return () => {
       process.off("SIGINT", onInt);
       process.off("SIGTERM", onTerm);
+      process.off("SIGHUP", onHup);
     };
   };
 }

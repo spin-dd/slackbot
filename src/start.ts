@@ -22,7 +22,8 @@ import { Worker } from "./work.js";
 
 
 /** 止めるシグナルを受ける口。受け手を渡すと受けはじめ、返した関数で受けるのをやめる。 */
-export type StopSignals = (handler: (signal: "SIGINT" | "SIGTERM") => void) => () => void;
+/** 止めるシグナル（SIGHUP は端末を閉じたとき。claude -p は別のプロセスグループなので届かず、bot が止める）。 */
+export type StopSignals = (handler: (signal: "SIGINT" | "SIGTERM" | "SIGHUP") => void) => () => void;
 
 /** start が外から受け取るもの。本物は CLI の入口が作り、テストは偽物を渡す。 */
 export interface StartDeps {

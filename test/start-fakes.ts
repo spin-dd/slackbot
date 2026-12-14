@@ -77,8 +77,10 @@ export class FakeProcessTable implements ProcessTable {
   alive(pid: number): boolean {
     return this.procs.get(pid)?.alive ?? false;
   }
+  /** 先頭（pgid のプロセス）は終わったが、同じグループの子が残っているグループ（pgid → 子が止められるか）。 */
+  readonly orphanGroups = new Map<number, { stoppable: boolean }>();
   groupAlive(pgid: number): boolean {
-    return this.alive(pgid);
+    return this.alive(pgid) || this.orphanGroups.has(pgid);
   }
   async startedAt(pid: number): Promise<Date | undefined> {
     const p = this.procs.get(pid);
@@ -87,6 +89,8 @@ export class FakeProcessTable implements ProcessTable {
   }
   kill(pid: number, signal: "SIGTERM" | "SIGKILL", group: boolean): void {
     this.kills.push({ pid, signal, group });
+    const orphans = this.orphanGroups.get(pid);
+    if (group && orphans?.stoppable) this.orphanGroups.delete(pid);
     const p = this.procs.get(pid);
     if (p?.alive && p.stoppable) this.die(pid);
   }
@@ -315,6 +319,9 @@ export class World {
         exitLeavingGroup: (result = ok()) => {
           if (run.ended) return;
           run.ended = true;
+          // 先頭（claude -p）は終わり、子だけがグループに残る。
+          this.table.orphanGroups.set(pid, { stoppable: this.table.procs.get(pid)?.stoppable ?? true });
+          this.table.die(pid);
           resolve(result);
         },
       };
@@ -342,7 +349,7 @@ export class Bot {
   readonly exits: number[] = [];
   /** プロセスが消えた（異常終了・終わった）。口は全部応えなくなる。 */
   gone = false;
-  private handler: ((signal: "SIGINT" | "SIGTERM") => void) | undefined;
+  private handler: ((signal: "SIGINT" | "SIGTERM" | "SIGHUP") => void) | undefined;
   result: Promise<number> | undefined;
   code: number | undefined;
 
@@ -427,7 +434,7 @@ export class Bot {
   }
 
   /** 止めるシグナルを送る。 */
-  signal(name: "SIGINT" | "SIGTERM" = "SIGINT"): void {
+  signal(name: "SIGINT" | "SIGTERM" | "SIGHUP" = "SIGINT"): void {
     if (this.handler === undefined) throw new Error("bot がシグナルを受けていない");
     this.handler(name);
   }
