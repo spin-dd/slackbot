@@ -5,11 +5,14 @@ import { test } from "node:test";
 import type { MentionEvent } from "../src/accept.js";
 import type { HttpClient, HttpRequest, HttpResponse } from "../src/check.js";
 import { SlackApiError, isSlackRefusal } from "../src/deps.js";
+import { channel } from "node:diagnostics_channel";
 import {
   HELLO_WAIT_MS,
+  PING_WAIT_MS,
   SocketMode,
   createRealWebSocket,
   createSlackWebClient,
+  watchPings,
   type SocketConnection,
   type SocketHandlers,
 } from "../src/slack-real.js";
@@ -171,6 +174,62 @@ test("Socket Mode: 最初の接続で hello が来なければつながらない
   const r = socketMode({ appReply: () => json({ ok: false, error: "invalid_auth" }) });
   assert.equal(await r.mode.connect(), "拒まれた");
   assert.equal(r.sockets.opened.length, 0);
+});
+
+/** Slack から ping のフレームが届いたことを、接続の口に知らせる（届いたと分かる口だけが呼ぶ）。 */
+const ping = (handlers: SocketHandlers) => (handlers as { ping?: () => void }).ping?.();
+
+test("Socket Mode: ping が届いていた接続に 30 秒の間 ping も知らせも届かなければ（半開きの接続）、閉じてつなぎ直す（CR2-6）", async () => {
+  const s = socketMode();
+  assert.equal(await s.mode.connect(), "つながった");
+  const first = s.sockets.last();
+  // ping が 10 秒ごとに届くあいだは、つなぎ直さない。
+  for (let i = 0; i < 9; i += 1) {
+    ping(first.handlers);
+    await s.clock.advance(10_000);
+  }
+  assert.equal(s.http.calls.length, 1, "ping が届くあいだはつなぎ直さない");
+  assert.equal(first.closed, false);
+  // ping が止まった（回線が半開きになった）。
+  await s.clock.advance(2 * PING_WAIT_MS);
+  assert.equal(first.closed, true, "半開きの接続を閉じる");
+  await s.clock.advance(1_000);
+  assert.equal(s.http.calls.length, 2, "つなぎ直す");
+  assert.equal(s.sockets.opened.length, 2);
+  assert.match(s.logs.join("\n"), /ping も知らせも届かない/);
+  s.mode.close();
+});
+
+test("Socket Mode: ping が届いたと分からない口（ping を 1 度も知らせない）では、知らせが無くてもつなぎ直さない", async () => {
+  const s = socketMode();
+  assert.equal(await s.mode.connect(), "つながった");
+  await s.clock.advance(10 * PING_WAIT_MS);
+  assert.equal(s.http.calls.length, 1);
+  assert.equal(s.sockets.last().closed, false);
+  // 知らせだけが届く接続も、ping が 1 度届いた後なら、知らせが届くあいだは生きているとする。
+  ping(s.sockets.last().handlers);
+  for (let i = 0; i < 6; i += 1) {
+    s.sockets.last().handlers.message(JSON.stringify({ type: "events_api", envelope_id: `e${i}`, payload: { event: { type: "message" } } }));
+    await s.clock.advance(PING_WAIT_MS / 2);
+  }
+  assert.equal(s.http.calls.length, 1);
+  s.mode.close();
+  await s.clock.advance(10 * PING_WAIT_MS);
+  assert.equal(s.http.calls.length, 1, "閉じた後は見張らない");
+});
+
+test("本物の WebSocket の口の ping の受け方: undici:websocket:ping の知らせのうち、その接続のもの（websocket の無い知らせも）を渡し、やめた後は渡さない", () => {
+  const mine = {};
+  let n = 0;
+  const stop = watchPings(mine, () => (n += 1));
+  const ch = channel("undici:websocket:ping");
+  ch.publish({ payload: Buffer.from("a"), websocket: mine });
+  ch.publish({ payload: Buffer.from("b"), websocket: {} });
+  ch.publish({ payload: Buffer.from("c") }); // Node.js 22 の undici は websocket を入れない
+  assert.equal(n, 2);
+  stop();
+  ch.publish({ payload: Buffer.from("d"), websocket: mine });
+  assert.equal(n, 2);
 });
 
 test("本物の WebSocket の口は、SLACKBOT_NO_REAL=1 のとき作ると投げる", () => {
