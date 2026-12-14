@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { EXIT_USAGE, USAGE, main } from "../src/cli.js";
 
@@ -28,5 +31,18 @@ test("知らないサブコマンドと指定は、使い方を出して 0 以�
     assert.equal(result.code, EXIT_USAGE);
     assert.match(result.stderr, /使い方: slackbot/);
     assert.match(result.stderr, new RegExp(arg));
+  }
+});
+
+test("init に知らない指定を付けたら、使い方を出して 0 以外で終わり、何も作らない", (t) => {
+  const home = mkdtempSync(join(tmpdir(), "slackbot-cli-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  for (const argv of [["init", "--nope"], ["init", "extra"], ["init", "--cloud", "--cloud"]]) {
+    let stderr = "";
+    const code = main(argv, { stdout: () => {}, stderr: (s) => (stderr += s) }, { home });
+    const result = { code, stderr };
+    assert.equal(result.code, EXIT_USAGE);
+    assert.match(result.stderr, /使い方: slackbot/);
+    assert.deepEqual(readdirSync(home), []);
   }
 });
