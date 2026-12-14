@@ -89,8 +89,7 @@ Issue #49 の受入基準。入口は `slackbot init`（`main` → `createTempla
 周の base: 37f268367d9828de9ee6b2976a8f9e9bb8a1b7c1
 関門: Verifier 1 131022702f9a17a7dfb33944b0957e7e06ec654e 反証=0
 関門: /code-review 1 131022702f9a17a7dfb33944b0957e7e06ec654e 指摘=4
-関門: Verifier 2 該当なし
-関門: /code-review 2 該当なし
+関門: 2 パス目 該当なし 131022702f9a17a7dfb33944b0957e7e06ec654e
 関門: 狭いパス 該当なし
 受入基準: 1 満たす
 受入基準: 2 満たす
