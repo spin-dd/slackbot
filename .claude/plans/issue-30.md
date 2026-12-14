@@ -199,3 +199,9 @@ Issue #30 の受入基準（仕様 `docs/v1/spec/cli.md` の C1 のテストケ�
 | P2-4 | （/code-review 4）C1-7 が README のバッククォート無しの行・空行の後の行を読み飛ばす | 示せる（関門の M1・M4 が緑。著者の陽性対照: 直した後は赤） | 7（経路「README だけを直す」を判別していない） | 直す（2b67045） |
 | P2-6 | （/code-review 6）番号で始まらないテスト「init に知らない指定を付けたら…」が test/init.test.ts にある（CLAUDE.md の決まり） | 示せる（test/init.test.ts の該当行） | 受入基準の前書き「テストの名前はケースの番号で始まる」 | 直す（test/cli.test.ts へ移した） |
 | P2-5 | （/code-review 5）C1-2・C1-3 のテストは PC の形だけで、経路の表は `init --cloud` も挙げる | 示せない（クラウドの形だけ上書きする実装の道が無い。変異は当てていない） | 無し（C1-2・C1-3 の操作は `slackbot init`） | 残課題 |
+
+## 手順 7・8（この周の範囲）
+
+- PR: https://github.com/spin-dd/slackbot/pull/47（head `a3ebf3c108fc55a553db5e6d7ffc02076d68b0c3`）。CI の verify（Node.js 22・lts/*）は緑。`check-gates.py --absent` は通った。
+- マージ（手順 7）はこの周ではしない（cruise の親がする）。
+- 手順 8: 起票は 0 件。マージ前の判断（R-1: マージする（翌朝に直す））と確認の Issue の材料は PR コメント https://github.com/spin-dd/slackbot/pull/47#issuecomment-7692591485 にある。
