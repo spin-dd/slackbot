@@ -67,6 +67,9 @@ export function createRealSlack(env: Env = process.env): SlackClient {
     async postMessage() {
       throw new Error("Slack への接続はまだ無い（機能の Issue で足す）");
     },
+    async permalink() {
+      throw new Error("Slack への接続はまだ無い（機能の Issue で足す）");
+    },
   };
 }
 

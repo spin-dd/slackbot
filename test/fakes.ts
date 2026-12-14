@@ -30,9 +30,19 @@ export class FakeClock implements Clock {
 
 export class FakeSlack implements SlackClient {
   readonly posted: SlackMessage[] = [];
+  /** 返信を失敗させる条件（既定は失敗させない）。失敗させた返信は posted に入れず、failed に入れる。 */
+  failPost: (message: SlackMessage) => boolean = () => false;
+  readonly failed: SlackMessage[] = [];
   async postMessage(message: SlackMessage): Promise<{ ts: string }> {
+    if (this.failPost(message)) {
+      this.failed.push(message);
+      throw new Error("偽の Slack: 返信に失敗した");
+    }
     this.posted.push(message);
     return { ts: String(this.posted.length) };
+  }
+  async permalink(channel: string, ts: string): Promise<string> {
+    return `https://example.slack.com/archives/${channel}/p${ts.replace(".", "")}`;
   }
 }
 

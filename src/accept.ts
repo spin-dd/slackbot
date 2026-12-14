@@ -1,0 +1,352 @@
+// F1 依頼を受け付ける（docs/v1/spec/request.md の「F1 依頼を受け付ける」と「共通」）。
+// Slack の app_mention を 1 件ずつ受け取り、決定表 1〜4・6・12 行目で振り分け、課題を立ててスレッドに返す。
+// 課題を立てた依頼は F2 の口（対応を頼む）に、課題のあるスレッドへのメンションは F4 の口に渡す。
+// Slack との接続（Socket Mode）は C2 の周が入れ、ここの handleMention を呼ぶ。
+import type { Deps } from "./deps.js";
+
+/** 依頼の状態（共通「依頼の状態」）。 */
+export type RequestState = "受け付けた" | "課題に書いた" | "対応中" | "結果を返した" | "打ち切った" | "失敗した" | "断った";
+
+/** 終わりの状態。ここから戻らない。 */
+export const TERMINAL_STATES: ReadonlySet<RequestState> = new Set<RequestState>(["結果を返した", "打ち切った", "失敗した", "断った"]);
+
+/** チャンネルの設定（channels.yml の 1 件）。 */
+export interface ChannelSetting {
+  id: string;
+  /** 作業のリポジトリ（owner/name）。 */
+  repo: string;
+  mode: "cloud" | "local";
+  /** 作業フォルダ（絶対パス）。 */
+  workdir: string;
+}
+
+export interface AcceptSettings {
+  /** bot 自身のメンバー ID（本文から bot へのメンションを除くのに使う）。 */
+  botUserId: string;
+  /** 許可リスト（メンバー ID）。 */
+  allowedUsers: readonly string[];
+  channels: readonly ChannelSetting[];
+}
+
+/** Slack の app_mention から受け取るもの（F1 の入出力）。 */
+export interface MentionEvent {
+  channel?: string | undefined;
+  user?: string | undefined;
+  text?: string | undefined;
+  /** 発言の時刻（秒と 6 桁の小数の文字列）。 */
+  ts: string;
+  /** スレッドの親の時刻（スレッドの中の発言のとき）。 */
+  threadTs?: string | undefined;
+}
+
+export interface Logger {
+  log(line: string): void;
+}
+
+/** 受け付けた依頼（スレッドの外の発言 1 件）。 */
+export interface AcceptedRequest {
+  readonly channel: ChannelSetting;
+  readonly ts: string;
+  readonly user: string;
+  /** 課題の本文に書いた依頼文（メンションを除き、エスケープを戻し、@claude を変えた後）。 */
+  readonly text: string;
+  readonly state: RequestState;
+  /** 課題（立てた後）。 */
+  readonly issue: { readonly number: number; readonly url: string } | undefined;
+  /** 「課題 #N を作りました」がスレッドに届いたか。届いていなければ F3 が結果の返信に課題へのリンクを添える。 */
+  readonly createdNoticeDelivered: boolean;
+}
+
+export interface AcceptHooks {
+  /** F2: 課題に書いた依頼の対応を頼む。呼ぶ前に依頼は `対応中` になっている。 */
+  startWork(request: AcceptedRequest): void | Promise<void>;
+  /** F4: 課題のあるスレッドの中のメンション。無ければログにだけ残す。 */
+  followUp?(event: MentionEvent, parent: AcceptedRequest): void | Promise<void>;
+}
+
+/** handleMention が何をしたか（テストとログのため）。 */
+export type MentionOutcome =
+  | "古い発言"
+  | "入力が欠けた"
+  | "同じ発言"
+  | "チャンネルが設定に無い"
+  | "許可リストに無い"
+  | "課題の無いスレッド"
+  | "続きの依頼"
+  | "依頼文が空"
+  | "断った"
+  | "課題を作れなかった"
+  | "課題を立てた";
+
+/** スレッドに返す文（共通「返す文」）。 */
+export const REPLIES = {
+  created: (n: number, url: string) => `課題 #${n} を作りました <${url}>`,
+  refused: "前の依頼が動いています。終わってから、もう一度依頼してください",
+  empty: "依頼の内容を書いて、もう一度メンションしてください",
+  noIssueThread: "スレッドの外で依頼してください",
+  /** 課題を作れなかったとき（P-2）。パス・トークンを含めない。課題が無いのでリンクは無い。 */
+  createFailed: "依頼を課題にできませんでした。`slackbot check` で設定を確かめてから、もう一度依頼してください",
+} as const;
+
+export const TITLE_PREFIX = "Slack からの依頼: ";
+/** 題の長さの上限（コードポイントの数。F1 の「境界の細部」）。 */
+export const TITLE_LIMIT = 256;
+
+const WHITE_SPACE_ONLY = /^\p{White_Space}*$/u;
+const LEADING_WS = /^\p{White_Space}+/u;
+const TRAILING_WS = /\p{White_Space}+$/u;
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** 依頼文の中の @claude（大文字小文字を問わない綴りのすべて）を、作業を起動しない形 `@ claude` に変える（Q-S-046・Q-S-052）。 */
+export function neutralizeClaude(text: string): string {
+  return text.replace(/@(claude)/giu, "@ $1");
+}
+
+/**
+ * 本文から依頼文を作る: bot へのメンション `<@bot の ID>` を全部除き（前後の空白は残す）、
+ * Slack が置き換えた `&amp;`・`&lt;`・`&gt;` だけを戻し、@claude を変える。
+ */
+export function requestText(raw: string, botUserId: string): string {
+  const mention = new RegExp(`<@${escapeRegExp(botUserId)}>`, "giu");
+  const withoutMention = raw.replace(mention, "");
+  const unescaped = withoutMention.replace(/&(amp|lt|gt);/g, (_, name: string) => (name === "amp" ? "&" : name === "lt" ? "<" : ">"));
+  return neutralizeClaude(unescaped);
+}
+
+/** 依頼文が空（空白だけ）か。空白は Unicode の White_Space で、幅の無い文字（U+200B・U+FEFF）は含まない。 */
+export function isBlank(text: string): boolean {
+  return WHITE_SPACE_ONLY.test(text);
+}
+
+function trimWhiteSpace(s: string): string {
+  return s.replace(LEADING_WS, "").replace(TRAILING_WS, "");
+}
+
+/** 課題の題: 「Slack からの依頼: 」＋空でない最初の行（前後の空白を除く）。コードポイントで 256 文字を超えたら末尾を切る。 */
+export function issueTitle(text: string): string {
+  const first = text.split(/\r\n|\n|\r/).find((line) => !isBlank(line)) ?? "";
+  const title = neutralizeClaude(`${TITLE_PREFIX}${trimWhiteSpace(first)}`);
+  const chars = Array.from(title);
+  return chars.length > TITLE_LIMIT ? chars.slice(0, TITLE_LIMIT).join("") : title;
+}
+
+/** 課題の本文: 依頼文とスレッドへのリンク。 */
+export function issueBody(text: string, threadLink: string): string {
+  return `${text}\n\nSlack のスレッド: ${threadLink}\n`;
+}
+
+/** Slack の発言の時刻（"1700000000.122999"）をマイクロ秒の整数にする。形が違えば undefined。 */
+export function slackTsMicros(ts: string): bigint | undefined {
+  const m = /^(\d+)(?:\.(\d{1,6}))?$/.exec(ts);
+  if (!m) return undefined;
+  return BigInt(m[1]!) * 1_000_000n + BigInt((m[2] ?? "").padEnd(6, "0"));
+}
+
+interface MutableRequest {
+  channel: ChannelSetting;
+  ts: string;
+  user: string;
+  text: string;
+  state: RequestState;
+  issue: { number: number; url: string } | undefined;
+  createdNoticeDelivered: boolean;
+  /** 課題を作れずに `失敗した` で終わった（同じ発言が届いたら受け付け直す）。 */
+  createFailed: boolean;
+}
+
+/**
+ * F1 の受け付け。1 つの bot（PC の形）に 1 つ作る。
+ * 起動した時刻は作るときに 1 回だけ決め、Slack とつなぎ直しても変えない（F1 の「境界の細部」）。
+ */
+export class Receiver {
+  private readonly startedMicros: bigint;
+  /** 届いた発言の印（チャンネルの ID の小文字・発言の時刻）→ 受け付けた依頼（依頼でない発言は null）。 */
+  private readonly seen = new Map<string, MutableRequest | null>();
+  private readonly all: MutableRequest[] = [];
+
+  constructor(
+    private readonly deps: Deps,
+    private readonly settings: AcceptSettings,
+    startedAt: Date,
+    private readonly logger: Logger,
+    private readonly hooks: AcceptHooks,
+  ) {
+    // ミリ秒より細かい桁は 0 とする。
+    this.startedMicros = BigInt(startedAt.getTime()) * 1000n;
+  }
+
+  /** 受け付けた依頼の全部（届いた順）。 */
+  requests(): readonly AcceptedRequest[] {
+    return this.all;
+  }
+
+  /** F2・F3・F5 が依頼を終わりの状態に進める。終わりの状態からは戻さない。 */
+  finish(request: AcceptedRequest, state: RequestState): void {
+    const r = this.all.find((x) => x === request);
+    if (r === undefined || TERMINAL_STATES.has(r.state) || !TERMINAL_STATES.has(state)) return;
+    r.state = state;
+  }
+
+  /** 同じチャンネルに動いている依頼（終わりの状態でない依頼）があるか。 */
+  busy(channelId: string): boolean {
+    const id = channelId.toLowerCase();
+    return this.all.some((r) => r.channel.id.toLowerCase() === id && !TERMINAL_STATES.has(r.state));
+  }
+
+  private log(line: string): void {
+    this.logger.log(`受付: ${line}`);
+  }
+
+  private async reply(channel: string, threadTs: string, text: string): Promise<boolean> {
+    try {
+      await this.deps.slack.postMessage({ channel, text, threadTs });
+      return true;
+    } catch (error) {
+      this.log(`スレッドに返せなかった: channel=${channel} thread=${threadTs}（${errorText(error)}）`);
+      return false;
+    }
+  }
+
+  /**
+   * bot へのメンション 1 件を受け付ける。判定は await を挟まずに済ませ（同じ発言・動いている依頼の登録を含む）、
+   * 同時に届いた発言でも、先に呼ばれたほうから順に決まる。
+   */
+  async handleMention(event: MentionEvent): Promise<MentionOutcome> {
+    const tsMicros = slackTsMicros(event.ts);
+    if (tsMicros === undefined || event.channel === undefined || event.channel === "" || event.user === undefined || event.user === "") {
+      this.log(`反応しない（チャンネルの ID か発言した人か時刻が取れない）: channel=${event.channel ?? "?"} user=${event.user ?? "?"} ts=${event.ts}`);
+      return "入力が欠けた";
+    }
+    if (tsMicros < this.startedMicros) {
+      this.log(`拾わない（起動した時刻より前の発言）: channel=${event.channel} ts=${event.ts}`);
+      return "古い発言";
+    }
+    const key = `${event.channel.toLowerCase()}:${event.ts}`;
+    const previous = this.seen.get(key);
+    if (previous !== undefined && !(previous !== null && previous.createFailed)) {
+      this.log(`同じ発言なので何も書かない: channel=${event.channel} ts=${event.ts}`);
+      return "同じ発言";
+    }
+    this.seen.set(key, null);
+
+    const channelId = event.channel.toLowerCase();
+    const channel = this.settings.channels.find((c) => c.id.toLowerCase() === channelId);
+    if (channel === undefined) {
+      this.log(`反応しない（チャンネルが設定に無い）: channel=${event.channel} user=${event.user} ts=${event.ts}`);
+      return "チャンネルが設定に無い";
+    }
+    const userId = event.user.toLowerCase();
+    if (!this.settings.allowedUsers.some((u) => u.toLowerCase() === userId)) {
+      this.log(`反応しない（許可リストに無い）: channel=${event.channel} user=${event.user} ts=${event.ts}`);
+      return "許可リストに無い";
+    }
+
+    const raw = event.text ?? "";
+    if (event.threadTs !== undefined && event.threadTs !== event.ts) {
+      const parent = this.seen.get(`${channelId}:${event.threadTs}`);
+      if (parent !== undefined && parent !== null && parent.issue !== undefined) {
+        if (this.hooks.followUp === undefined) {
+          this.log(`続きの依頼（F4 がまだ無いので何もしない）: channel=${event.channel} thread=${event.threadTs} ts=${event.ts}`);
+        } else {
+          await this.hooks.followUp(event, parent);
+        }
+        return "続きの依頼";
+      }
+      this.log(`課題の無いスレッド: channel=${event.channel} thread=${event.threadTs} ts=${event.ts}`);
+      await this.reply(event.channel, event.threadTs, REPLIES.noIssueThread);
+      return "課題の無いスレッド";
+    }
+
+    const text = requestText(raw, this.settings.botUserId);
+    if (isBlank(text)) {
+      this.log(`依頼文が空: channel=${event.channel} ts=${event.ts}`);
+      await this.reply(event.channel, event.ts, REPLIES.empty);
+      return "依頼文が空";
+    }
+
+    const request: MutableRequest = {
+      channel,
+      ts: event.ts,
+      user: event.user,
+      text,
+      state: "受け付けた",
+      issue: undefined,
+      createdNoticeDelivered: false,
+      createFailed: false,
+    };
+    if (this.busy(channel.id)) {
+      request.state = "断った";
+      this.all.push(request);
+      this.seen.set(key, request);
+      this.log(`断った（同じチャンネルに動いている依頼がある）: channel=${event.channel} ts=${event.ts}`);
+      await this.reply(event.channel, event.ts, REPLIES.refused);
+      return "断った";
+    }
+    this.all.push(request);
+    this.seen.set(key, request);
+    this.log(`受け付けた: channel=${event.channel} user=${event.user} ts=${event.ts}`);
+
+    const issue = await this.createIssue(request);
+    if (issue === undefined) {
+      request.state = "失敗した";
+      request.createFailed = true;
+      await this.reply(event.channel, event.ts, REPLIES.createFailed);
+      return "課題を作れなかった";
+    }
+    request.issue = issue;
+    request.state = "課題に書いた";
+    this.log(`課題を立てた: channel=${event.channel} ts=${event.ts} repo=${channel.repo} issue=#${issue.number}`);
+    request.createdNoticeDelivered = await this.reply(event.channel, event.ts, REPLIES.created(issue.number, issue.url));
+    request.state = "対応中";
+    try {
+      await this.hooks.startWork(request);
+    } catch (error) {
+      this.log(`対応を頼む口が投げた: channel=${event.channel} ts=${event.ts}（${errorText(error)}）`);
+    }
+    return "課題を立てた";
+  }
+
+  /** 課題を立てる。立てられなければ理由をログに残して undefined。 */
+  private async createIssue(request: MutableRequest): Promise<{ number: number; url: string } | undefined> {
+    const where = `channel=${request.channel.id} ts=${request.ts} repo=${request.channel.repo}`;
+    let link: string;
+    try {
+      link = await this.deps.slack.permalink(request.channel.id, request.ts);
+    } catch (error) {
+      this.log(`課題を作れなかった（スレッドへのリンクを取れない）: ${where}（${errorText(error)}）`);
+      return undefined;
+    }
+    let result;
+    try {
+      result = await this.deps.github.gh(
+        ["issue", "create", "--repo", request.channel.repo, "--title", issueTitle(request.text), "--body-file", "-"],
+        { input: issueBody(request.text, link) },
+      );
+    } catch (error) {
+      this.log(`課題を作れなかった（gh を走らせられない）: ${where}（${errorText(error)}）`);
+      return undefined;
+    }
+    if (result.code !== 0) {
+      this.log(`課題を作れなかった（gh が ${result.code} で終わった）: ${where}（${oneLine(result.stderr)}）`);
+      return undefined;
+    }
+    const url = result.stdout.trim().split(/\r?\n/).pop() ?? "";
+    const m = /^https:\/\/\S+\/issues\/(\d+)$/.exec(url);
+    if (!m) {
+      this.log(`課題を作れなかった（gh が課題の URL を返さない）: ${where}（${oneLine(result.stdout)}）`);
+      return undefined;
+    }
+    return { number: Number(m[1]), url };
+  }
+}
+
+function oneLine(s: string): string {
+  return s.trim().replace(/\s*\r?\n\s*/g, " / ");
+}
+
+function errorText(error: unknown): string {
+  return oneLine(error instanceof Error ? error.message : String(error));
+}
