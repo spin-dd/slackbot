@@ -9,6 +9,7 @@ import {
   type RunResult,
   type SlackClient,
 } from "./deps.js";
+import type { HttpClient } from "./check.js";
 
 /** この環境変数が "1" のとき、本物の口を作らない。npm test が付ける。 */
 export const NO_REAL_ENV = "SLACKBOT_NO_REAL";
@@ -82,5 +83,22 @@ export function createRealDeps(env: Env = process.env): Deps {
     slack: createRealSlack(env),
     github: createGitHub(proc),
     claude: createClaude(proc),
+  };
+}
+
+// ---- 本物の HTTP の口（C4 slackbot check が Slack・GitHub の API を呼ぶ）。並行の周の変更と重ならないよう末尾に別の塊で置く。----
+
+/** 1 回の問い合わせを待つ上限（ミリ秒）。超えたら届かなかったとして投げる。 */
+export const HTTP_TIMEOUT_MS = 15_000;
+
+export function createRealHttp(env: Env = process.env): HttpClient {
+  assertRealAllowed(env, "HTTP の口");
+  return {
+    async request(req) {
+      const init: RequestInit = { method: req.method, headers: { ...req.headers }, signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) };
+      if (req.body !== undefined) init.body = req.body;
+      const res = await fetch(req.url, init);
+      return { status: res.status, body: await res.text() };
+    },
   };
 }

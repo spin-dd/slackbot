@@ -46,3 +46,12 @@ test("init に知らない指定を付けたら、使い方を出して 0 以外
     assert.deepEqual(readdirSync(home), []);
   }
 });
+
+test("check に知らない指定を付けたら、使い方を出して 0 以外で終わる", async () => {
+  for (const argv of [["check", "--nope"], ["check", "extra"], ["check", "--cloud", "--cloud"]]) {
+    let stderr = "";
+    const code = await main(argv, { stdout: () => {}, stderr: (s) => (stderr += s) });
+    assert.equal(code, EXIT_USAGE);
+    assert.match(stderr, /使い方: slackbot/);
+  }
+});
