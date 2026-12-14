@@ -138,6 +138,9 @@ F3 の入口は 3 つ: (a) `ResultReturner.watch`（対応中の依頼の課題�
 - 狭いパスの報告: `/private/tmp/claude-503/s/700913095005/scratchpad/gate-33-narrow-1-20261214T112500Z.md`——反証 0 件（変異 9 本のうち 8 本が赤、1 本は等価。逃がしは長さ 0〜9 の総当たりで CommonMark の読みと一致）。
 - 終点 `ca17254` で `npm run verify` 緑（194 件）。PR #64、PR 側の CI（verify 2 本）緑。
 - 外部レビュー: 該当なし（`.claude/dev-loop.md` に `外部レビュー:` の宣言が無い）。
+- マージの直前の取り込み（親の依頼 2026-12-14T11:28:27Z）: 先端 `bcd2368` に origin/main `3f1863e`（spec の周 11・PR #63。docs と spec-review の 70 ファイル）を merge した（`ff5d189`）。衝突なし。main の差分は `docs/`・`spec-review/` だけで、`src/`・`test/`・`.claude/` を触らず、この周が足した名前（`src/result.ts`・`test/result.test.ts`・`deps.ts` の末尾の export）とも、Q&A の番号（この周は足していない）ともぶつからない。
+  F3 の節（テストケースを含む）は 0ef8dd6 と 3f1863e で同じ（`## F3` から `## F4` までを diff して差 0）。取り込んだ後の base（merge-base）は `3f1863e` で、依存・仕様への戻し・形式検査の照合をその base で当て直して通った。`npm run verify` 緑（194 件）。衝突を解いていないので当て直しの Verifier は回していない。
+- 親の判断: #65 は推奨 C で決めた（確認の Issue #67）。23・26 の BLOCKED の確認の Issue は #66。
 - 受入基準の判定: 23・26 は「口に渡す文」までを確かめて緑、見え方は BLOCKED（マージ前の判断に推奨で回す——推奨は「マージする」）。ほかは満たす。
 
 ### 形式検査のモデル
