@@ -113,8 +113,10 @@ export function parseEnv(text: string): EnvFile {
   const values = new Map<string, string>();
   const badLines: number[] = [];
   text.split(/\r?\n/).forEach((raw, i) => {
-    const line = trimSpace(raw);
+    let line = trimSpace(raw);
     if (line === "" || line.startsWith("#")) return;
+    // 行頭の `export ` は無視する（cli.md C1「入出力」の .env の読み方）。
+    line = line.replace(/^export\p{White_Space}+/u, "");
     const eq = line.indexOf("=");
     if (eq < 0) {
       badLines.push(i + 1);
@@ -265,8 +267,9 @@ async function slackCall(http: HttpClient, method: string, token: string, params
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/x-www-form-urlencoded" },
       body: query,
     });
-  } catch (error) {
-    return { kind: "unreachable", why: `Slack に届かなかった（${errorText(error)}）` };
+  } catch {
+    // 通信の誤りの文は出さない——ヘッダに置けない文字を含むトークンでは、文にトークンの値が入る（原則 P-1）。
+    return { kind: "unreachable", why: "Slack に届かなかった（通信に失敗した）" };
   }
   if (res.status === 429 || res.status >= 500) return { kind: "unreachable", why: `Slack が応えなかった（HTTP ${res.status}）` };
   let data: Record<string, unknown>;
@@ -674,8 +677,8 @@ async function githubTokenCheck(http: HttpClient, token: string, repo: string): 
   let read: HttpResponse;
   try {
     read = await http.request({ method: "GET", url: `${base}/issues?per_page=1`, headers });
-  } catch (error) {
-    return { kind: "unreachable", why: errorText(error) };
+  } catch {
+    return { kind: "unreachable", why: "通信に失敗した" }; // 誤りの文は出さない（トークンの値が入りうる。P-1）
   }
   if (read.status >= 500 || read.status === 429) return { kind: "unreachable", why: `HTTP ${read.status}` };
   if (read.status === 401) return { kind: "denied", what: "読めない（トークンを GitHub が拒んだ）" };
@@ -683,8 +686,8 @@ async function githubTokenCheck(http: HttpClient, token: string, repo: string): 
   let write: HttpResponse;
   try {
     write = await http.request({ method: "POST", url: `${base}/issues`, headers: { ...headers, "Content-Type": "application/json" }, body: "{}" });
-  } catch (error) {
-    return { kind: "unreachable", why: errorText(error) };
+  } catch {
+    return { kind: "unreachable", why: "通信に失敗した" }; // 誤りの文は出さない（トークンの値が入りうる。P-1）
   }
   if (write.status === 422) return "ok";
   if (write.status >= 500 || write.status === 429) return { kind: "unreachable", why: `HTTP ${write.status}` };

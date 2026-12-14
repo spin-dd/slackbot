@@ -15,9 +15,11 @@ const SECRETS = ["xoxb-secret-bot", "xapp-secret-app", "xoxb-cloud-secret", "sig
 
 interface World {
   /** Slack の bot のトークン・アプリのトークンへの応え。down は通信の失敗。 */
-  slack: "ok" | "rejected" | "down";
+  slack: "ok" | "rejected" | "down" | "5xx" | "throwsWithToken";
   /** bot が加わっているチャンネルの ID。 */
   members: Set<string>;
+  /** Slack が channel_not_found を返すチャンネルの ID。 */
+  unknownChannels: Set<string>;
   ghLoggedIn: boolean;
   /** gh のログインで読めるリポジトリ（小文字）。 */
   ghReadable: Set<string>;
@@ -34,6 +36,7 @@ function newWorld(): World {
   return {
     slack: "ok",
     members: new Set(["C0000000001", "C0000000002"]),
+    unknownChannels: new Set(),
     ghLoggedIn: true,
     ghReadable: new Set(["octo/one", "octo/two"]),
     claude: { loggedIn: true, authMethod: "claude.ai" },
@@ -55,13 +58,16 @@ class FakeHttp implements HttpClient {
     const json = (status: number, body: unknown): HttpResponse => ({ status, body: JSON.stringify(body) });
     if (req.url.startsWith("https://slack.com/api/")) {
       if (w.slack === "down") throw new Error("fetch failed");
+      // 本物の fetch はヘッダに置けない文字のトークンで、値を含む文を投げる（Headers.append: "Bearer …" is an invalid header value.）
+      if (w.slack === "throwsWithToken") throw new TypeError(`Headers.append: "${req.headers.Authorization}" is an invalid header value.`);
+      if (w.slack === "5xx") return { status: 503, body: "Service Unavailable" };
       const method = req.url.slice("https://slack.com/api/".length);
       if (w.slack === "rejected") return json(200, { ok: false, error: "invalid_auth" });
       if (method === "auth.test") return json(200, { ok: true, user: "mybot", user_id: "UBOT" });
       if (method === "apps.connections.open") return json(200, { ok: true, url: "wss://example" });
       if (method === "conversations.info") {
         const channel = new URLSearchParams(req.body ?? "").get("channel") ?? "";
-        if (!channel.startsWith("C")) return json(200, { ok: false, error: "channel_not_found" });
+        if (!channel.startsWith("C") || w.unknownChannels.has(channel)) return json(200, { ok: false, error: "channel_not_found" });
         return json(200, { ok: true, channel: { id: channel, is_member: w.members.has(channel) } });
       }
       if (method.startsWith("chat.")) w.created++;
@@ -205,6 +211,19 @@ test("C4-1: 設定が正しければ全項目が通り、0 で終わる", async 
   assert.match(r.stdout, /全部の項目が通った/);
 });
 
+test("C4-1: 行頭の export・値を囲む引用符・資格の入った origin の URL でも、正しい設定は全項目が通り、トークンを出さない", async (t) => {
+  const env = 'export SLACK_BOT_TOKEN="xoxb-secret-bot"\nexport\tSLACK_APP_TOKEN=\'xapp-secret-app\'\nTIME_LIMIT_MINUTES = 30\n';
+  const world = newWorld();
+  world.git.set("/work/one", "https://x-access-token:ghp-secret-token@github.com/octo/one.git");
+  const r = await check(tempHome(t, { ".env": env, "channels.yml": PC_CHANNELS }), world);
+  assert.equal(r.code, 0, r.stdout);
+  assert.deepEqual(errorItems(r), []);
+  const auth = r.http.calls.find((c) => c.url.endsWith("/auth.test"));
+  assert.equal(auth?.headers.Authorization, "Bearer xoxb-secret-bot");
+  const app = r.http.calls.find((c) => c.url.endsWith("/apps.connections.open"));
+  assert.equal(app?.headers.Authorization, "Bearer xapp-secret-app");
+});
+
 test("C4-2: bot が加わっていないチャンネルを名指し、招く手順を添えて 0 以外で終わる", async (t) => {
   const world = newWorld();
   world.members.delete("C0000000002");
@@ -215,6 +234,18 @@ test("C4-2: bot が加わっていないチャンネルを名指し、招く手�
   assert.match(l!.text, /C0000000002/);
   assert.doesNotMatch(l!.text, /C0000000001/);
   assert.match(l!.text, /\/invite @mybot/);
+});
+
+test("C4-2: Slack がチャンネルを見つけられない（bot が加わっていない非公開のチャンネル）ときも、そのチャンネルを名指して 0 以外で終わる", async (t) => {
+  const world = newWorld();
+  world.unknownChannels.add("C0000000001");
+  const r = await check(tempHome(t, { ".env": PC_ENV, "channels.yml": PC_CHANNELS }), world);
+  assert.notEqual(r.code, 0);
+  const l = line(r, "チャンネルへの参加");
+  assert.equal(l?.status, "誤り");
+  assert.match(l!.text, /C0000000001/);
+  assert.doesNotMatch(l!.text, /C0000000002/);
+  assert.match(l!.text, /\/invite/);
 });
 
 test("C4-3: 実行の方法を書いていないチャンネルを名指す", async (t) => {
@@ -239,6 +270,31 @@ test("C4-4: Slack に届かなければ Slack の項目は届かなかったと�
   for (const item of ["時間の上限", "許可リスト", "作業フォルダ", "Claude Code のログイン", "Claude Code のログインの種類"]) {
     assert.equal(line(r, item)?.status, "通った", item);
   }
+});
+
+test("C4-4: Slack が 5xx で応えるときも、Slack の項目は届かなかったと出し、0 以外で終わる", async (t) => {
+  const world = newWorld();
+  world.slack = "5xx";
+  const r = await check(tempHome(t, { ".env": PC_ENV, "channels.yml": PC_CHANNELS }), world);
+  assert.notEqual(r.code, 0);
+  assert.equal(line(r, "Slack への接続")?.status, "届かなかった");
+  assert.equal(line(r, "チャンネルへの参加")?.status, "届かなかった");
+  assert.equal(line(r, "GitHub のログイン")?.status, "通った");
+});
+
+test("C4-4: 届かなかったときの文にも、= の無い行の名指しにも、トークンの値を出さない", async (t) => {
+  const world = newWorld();
+  world.slack = "throwsWithToken";
+  // = の無い行（トークンだけを貼った行）がある .env
+  const env = `${PC_ENV}xoxb-secret-bot\n`;
+  const r = await check(tempHome(t, { ".env": env, "channels.yml": PC_CHANNELS }), world); // check() がトークンの値が出ないことを見る
+  assert.notEqual(r.code, 0);
+  assert.equal(line(r, "Slack への接続")?.status, "届かなかった");
+  const l = line(r, "設定のファイルの読み方");
+  assert.equal(l?.status, "誤り");
+  assert.match(l!.text, /4 行目/);
+  // 陽性対照: 偽の Slack は実際にトークンを含む文を投げている
+  await assert.rejects(new FakeHttp(world).request({ method: "POST", url: "https://slack.com/api/auth.test", headers: { Authorization: "Bearer xoxb-secret-bot" } }), /xoxb-secret-bot/);
 });
 
 test("C4-5: 設定のファイルが無ければ slackbot init を走らせるよう知らせる", async (t) => {
@@ -344,6 +400,14 @@ test("C4-10: クラウドの形で署名の鍵が空なら署名の鍵の項目�
   assert.equal(l?.status, "誤り");
   assert.match(l!.text, /SLACK_SIGNING_SECRET/);
   assert.doesNotMatch(l!.text, /SLACK_BOT_TOKEN/);
+});
+
+test("C4-10: クラウドの形で署名の鍵の欄が無いときも、署名の鍵の項目が誤りになり、0 以外で終わる", async (t) => {
+  const env = CLOUD_ENV.replace("SLACK_SIGNING_SECRET=sign-secret-value\n", "");
+  const r = await check(tempHome(t, { "cloud/.env": env, "cloud/channels.yml": CLOUD_CHANNELS }), newWorld(), ["check", "--cloud"]);
+  assert.notEqual(r.code, 0);
+  assert.match(line(r, "Slack のトークンと署名の鍵")!.text, /SLACK_SIGNING_SECRET/);
+  assert.equal(line(r, "Slack のトークンと署名の鍵")?.status, "誤り");
 });
 
 test("C4-11: claude にログインしていなければ Claude Code のログインが誤りになり、0 以外で終わる", async (t) => {
