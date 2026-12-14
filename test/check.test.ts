@@ -1,0 +1,418 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { HttpClient, HttpRequest, HttpResponse } from "../src/check.js";
+import { main } from "../src/cli.js";
+import type { RunResult } from "../src/deps.js";
+import { FakeProcessRunner, type RecordedRun } from "./fakes.js";
+
+// ---- 偽の世界（Slack・GitHub・gh・claude・git）----
+
+/** 出力に出てはならない値（原則 P-1）。 */
+const SECRETS = ["xoxb-secret-bot", "xapp-secret-app", "xoxb-cloud-secret", "sign-secret-value", "ghp-secret-token", "hook-secret-value"];
+
+interface World {
+  /** Slack の bot のトークン・アプリのトークンへの応え。down は通信の失敗。 */
+  slack: "ok" | "rejected" | "down";
+  /** bot が加わっているチャンネルの ID。 */
+  members: Set<string>;
+  ghLoggedIn: boolean;
+  /** gh のログインで読めるリポジトリ（小文字）。 */
+  ghReadable: Set<string>;
+  claude: { loggedIn: boolean; authMethod?: string } | "missing";
+  /** git の clone の根 → origin の URL。 */
+  git: Map<string, string>;
+  /** クラウドの形の GitHub のトークンで、課題を読めるか・書けるか。 */
+  token: { read: boolean; write: boolean };
+  /** 作られた課題とコメントの数（増えてはならない）。 */
+  created: number;
+}
+
+function newWorld(): World {
+  return {
+    slack: "ok",
+    members: new Set(["C0000000001", "C0000000002"]),
+    ghLoggedIn: true,
+    ghReadable: new Set(["octo/one", "octo/two"]),
+    claude: { loggedIn: true, authMethod: "claude.ai" },
+    git: new Map([
+      ["/work/one", "git@github.com:octo/one.git"],
+      ["/work/two", "https://github.com/Octo/Two"],
+    ]),
+    token: { read: true, write: true },
+    created: 0,
+  };
+}
+
+class FakeHttp implements HttpClient {
+  readonly calls: HttpRequest[] = [];
+  constructor(private readonly world: World) {}
+  async request(req: HttpRequest): Promise<HttpResponse> {
+    this.calls.push(req);
+    const w = this.world;
+    const json = (status: number, body: unknown): HttpResponse => ({ status, body: JSON.stringify(body) });
+    if (req.url.startsWith("https://slack.com/api/")) {
+      if (w.slack === "down") throw new Error("fetch failed");
+      const method = req.url.slice("https://slack.com/api/".length);
+      if (w.slack === "rejected") return json(200, { ok: false, error: "invalid_auth" });
+      if (method === "auth.test") return json(200, { ok: true, user: "mybot", user_id: "UBOT" });
+      if (method === "apps.connections.open") return json(200, { ok: true, url: "wss://example" });
+      if (method === "conversations.info") {
+        const channel = new URLSearchParams(req.body ?? "").get("channel") ?? "";
+        if (!channel.startsWith("C")) return json(200, { ok: false, error: "channel_not_found" });
+        return json(200, { ok: true, channel: { id: channel, is_member: w.members.has(channel) } });
+      }
+      if (method.startsWith("chat.")) w.created++;
+      return json(200, { ok: false, error: "unknown_method" });
+    }
+    const m = /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)\/issues(?:\?.*)?$/.exec(req.url);
+    if (m) {
+      if (req.method === "GET") return w.token.read ? json(200, []) : json(404, { message: "Not Found" });
+      const body = JSON.parse(req.body ?? "{}") as { title?: string };
+      if (!w.token.write) return json(403, { message: "Resource not accessible by personal access token" });
+      if (body.title === undefined) return json(422, { message: "Validation Failed" });
+      w.created++;
+      return json(201, { number: 1 });
+    }
+    return json(404, {});
+  }
+}
+
+function fakeProc(world: World): FakeProcessRunner {
+  return new FakeProcessRunner((call: RecordedRun): RunResult => {
+    const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "" });
+    const ng = (stderr: string, code = 1): RunResult => ({ code, stdout: "", stderr });
+    const a = call.args;
+    if (call.command === "gh") {
+      if (a[0] === "auth" && a[1] === "status") return world.ghLoggedIn ? ok("") : ng("You are not logged into any GitHub hosts. To log in, run: gh auth login");
+      if (a[0] === "repo" && a[1] === "view") {
+        if (!world.ghLoggedIn) return ng("not logged in");
+        return world.ghReadable.has(String(a[2]).toLowerCase()) ? ok('{"name":"x"}') : ng("GraphQL: Could not resolve to a Repository");
+      }
+    }
+    if (call.command === "claude") {
+      if (world.claude === "missing") throw Object.assign(new Error("spawn claude ENOENT"), { code: "ENOENT" });
+      return ok(JSON.stringify(world.claude));
+    }
+    if (call.command === "git" && a[0] === "-C") {
+      const dir = String(a[1]);
+      const url = world.git.get(dir);
+      if (url === undefined) return ng("fatal: not a git repository", 128);
+      if (a[2] === "rev-parse") return ok(`${dir}\n`);
+      if (a[2] === "remote") return ok(`${url}\n`);
+    }
+    return ng(`偽物が知らない呼び出し: ${call.command} ${a.join(" ")}`, 127);
+  });
+}
+
+// ---- 設定のファイル ----
+
+const PC_ENV = "SLACK_BOT_TOKEN=xoxb-secret-bot\nSLACK_APP_TOKEN=xapp-secret-app\nTIME_LIMIT_MINUTES=30\n";
+const PC_CHANNELS = `allowed_users: [U0123456789]
+channels:
+  - id: C0000000001
+    repo: octo/one
+    mode: local
+    workdir: /work/one
+  - id: C0000000002
+    repo: octo/two
+    mode: cloud
+    workdir: /work/two
+`;
+const CLOUD_ENV = "SLACK_BOT_TOKEN=xoxb-cloud-secret\nSLACK_SIGNING_SECRET=sign-secret-value\nGITHUB_TOKEN=ghp-secret-token\nGITHUB_WEBHOOK_SECRET=hook-secret-value\n";
+const CLOUD_CHANNELS = `allowed_users:
+  - U0123456789
+channels:
+  - id: C0000000001
+    repo: octo/one
+`;
+
+function tempHome(t: { after(fn: () => void): void }, files: Record<string, string>): string {
+  const home = mkdtempSync(join(tmpdir(), "slackbot-check-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  for (const [name, text] of Object.entries(files)) {
+    const path = join(home, ".config", "slackbot", name);
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, text);
+  }
+  return home;
+}
+
+interface Run {
+  code: number;
+  stdout: string;
+  stderr: string;
+  http: FakeHttp;
+  proc: FakeProcessRunner;
+  /** [状態] 項目 の組。 */
+  lines: { status: string; item: string; text: string }[];
+}
+
+async function check(home: string, world: World, argv: string[] = ["check"]): Promise<Run> {
+  const http = new FakeHttp(world);
+  const proc = fakeProc(world);
+  const known = new Set(world.git.keys());
+  const realpath = async (p: string) => {
+    if (known.has(p)) return p;
+    throw Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
+  };
+  let stdout = "";
+  let stderr = "";
+  const code = await main(argv, { stdout: (s) => (stdout += s), stderr: (s) => (stderr += s) }, { home, check: { http, proc, realpath } });
+  for (const s of SECRETS) assert.ok(!stdout.includes(s) && !stderr.includes(s), `トークンの値が出た: ${s}\n${stdout}${stderr}`);
+  const lines = stdout
+    .split("\n")
+    .map((text) => {
+      const m = /^\[(通った|誤り|届かなかった)\] ([^:　]+)/.exec(text);
+      return m ? { status: m[1]!, item: m[2]!, text } : undefined;
+    })
+    .filter((l): l is { status: string; item: string; text: string } => l !== undefined);
+  return { code, stdout, stderr, http, proc, lines };
+}
+
+const line = (r: Run, item: string) => r.lines.find((l) => l.item === item);
+const errorItems = (r: Run) => r.lines.filter((l) => l.status !== "通った").map((l) => l.item).sort();
+
+// ---- テストケース（docs/v1/spec/cli.md の C4）----
+
+test("C4-1: 設定が正しければ全項目が通り、0 で終わる", async (t) => {
+  const r = await check(tempHome(t, { ".env": PC_ENV, "channels.yml": PC_CHANNELS }), newWorld());
+  assert.equal(r.code, 0, r.stdout);
+  assert.deepEqual(errorItems(r), []);
+  assert.deepEqual(
+    r.lines.map((l) => l.item),
+    [
+      "設定のファイル",
+      "設定のファイルの読み方",
+      "Slack のトークン",
+      "チャンネルの数",
+      "時間の上限",
+      "許可リスト",
+      "チャンネルの ID",
+      "作業のリポジトリ",
+      "実行の方法",
+      "作業フォルダ",
+      "同じ作業フォルダ",
+      "Slack への接続",
+      "チャンネルへの参加",
+      "GitHub のログイン",
+      "Claude Code のログイン",
+      "Claude Code のログインの種類",
+    ],
+  );
+  assert.match(r.stdout, /全部の項目が通った/);
+});
+
+test("C4-2: bot が加わっていないチャンネルを名指し、招く手順を添えて 0 以外で終わる", async (t) => {
+  const world = newWorld();
+  world.members.delete("C0000000002");
+  const r = await check(tempHome(t, { ".env": PC_ENV, "channels.yml": PC_CHANNELS }), world);
+  assert.notEqual(r.code, 0);
+  const l = line(r, "チャンネルへの参加");
+  assert.equal(l?.status, "誤り");
+  assert.match(l!.text, /C0000000002/);
+  assert.doesNotMatch(l!.text, /C0000000001/);
+  assert.match(l!.text, /\/invite @mybot/);
+});
+
+test("C4-3: 実行の方法を書いていないチャンネルを名指す", async (t) => {
+  const channels = PC_CHANNELS.replace("    mode: cloud\n", "");
+  const r = await check(tempHome(t, { ".env": PC_ENV, "channels.yml": channels }), newWorld());
+  assert.notEqual(r.code, 0);
+  const l = line(r, "実行の方法");
+  assert.equal(l?.status, "誤り");
+  assert.match(l!.text, /C0000000002/);
+  assert.doesNotMatch(l!.text, /C0000000001/);
+});
+
+test("C4-4: Slack に届かなければ Slack の項目は届かなかったと出し、ほかの項目は確かめ、0 以外で終わる", async (t) => {
+  const world = newWorld();
+  world.slack = "down";
+  world.ghLoggedIn = false; // ほかの項目が確かめられていることを、誤りが出ることで見る
+  const r = await check(tempHome(t, { ".env": PC_ENV, "channels.yml": PC_CHANNELS }), world);
+  assert.notEqual(r.code, 0);
+  assert.equal(line(r, "Slack への接続")?.status, "届かなかった");
+  assert.equal(line(r, "チャンネルへの参加")?.status, "届かなかった");
+  assert.equal(line(r, "GitHub のログイン")?.status, "誤り");
+  for (const item of ["時間の上限", "許可リスト", "作業フォルダ", "Claude Code のログイン", "Claude Code のログインの種類"]) {
+    assert.equal(line(r, item)?.status, "通った", item);
+  }
+});
+
+test("C4-5: 設定のファイルが無ければ slackbot init を走らせるよう知らせる", async (t) => {
+  const r = await check(tempHome(t, {}), newWorld());
+  assert.notEqual(r.code, 0);
+  const l = line(r, "設定のファイル");
+  assert.equal(l?.status, "誤り");
+  assert.match(l!.text, /slackbot init を走らせ/);
+  assert.match(l!.text, /\.env/);
+  assert.match(l!.text, /channels\.yml/);
+});
+
+test("C4-19: check --cloud で cloud/ に設定のファイルが無ければ slackbot init --cloud を案内し、slackbot init とは案内しない", async (t) => {
+  // PC の形の設定はあるが、cloud/ には無い
+  const r = await check(tempHome(t, { ".env": PC_ENV, "channels.yml": PC_CHANNELS }), newWorld(), ["check", "--cloud"]);
+  assert.notEqual(r.code, 0);
+  assert.equal(line(r, "設定のファイル")?.status, "誤り");
+  assert.match(r.stdout, /slackbot init --cloud/);
+  assert.doesNotMatch(r.stdout, /slackbot init(?! --cloud)/);
+  assert.match(line(r, "設定のファイル")!.text, /cloud\/\.env/);
+});
+
+test("C4-17: .env が無い・作業のリポジトリが owner/name でない・gh にログインしていないとき、その 3 つだけを名指す", async (t) => {
+  const world = newWorld();
+  world.ghLoggedIn = false;
+  const channels = PC_CHANNELS.replace("repo: octo/two", "repo: octo");
+  const r = await check(tempHome(t, { "channels.yml": channels }), world);
+  assert.notEqual(r.code, 0);
+  assert.deepEqual(errorItems(r), ["GitHub のログイン", "作業のリポジトリ", "設定のファイル"].sort());
+  assert.match(line(r, "設定のファイル")!.text, /無い: [^　]*\.env/);
+  assert.doesNotMatch(line(r, "設定のファイル")!.text, /無い: [^　]*channels\.yml/);
+  assert.equal(line(r, "Slack のトークン"), undefined);
+  assert.equal(line(r, "チャンネルへの参加"), undefined);
+});
+
+test("C4-18: channels.yml が無い・.env は正しい・claude にログインしていないとき、その 2 つだけを名指す", async (t) => {
+  const world = newWorld();
+  world.claude = { loggedIn: false };
+  const r = await check(tempHome(t, { ".env": PC_ENV }), world);
+  assert.notEqual(r.code, 0);
+  assert.deepEqual(errorItems(r), ["Claude Code のログイン", "設定のファイル"].sort());
+  assert.match(line(r, "設定のファイル")!.text, /無い: [^　]*channels\.yml/);
+  assert.equal(line(r, "チャンネルへの参加"), undefined);
+  assert.equal(line(r, "Claude Code のログインの種類"), undefined);
+});
+
+test("C4-6: gh にログインしていなければ GitHub のログインが誤りになり、gh auth login の手順を添える", async (t) => {
+  const world = newWorld();
+  world.ghLoggedIn = false;
+  const r = await check(tempHome(t, { ".env": PC_ENV, "channels.yml": PC_CHANNELS }), world);
+  assert.notEqual(r.code, 0);
+  const l = line(r, "GitHub のログイン");
+  assert.equal(l?.status, "誤り");
+  assert.match(l!.text, /gh auth login/);
+});
+
+test("C4-7: クラウドの形で GitHub のトークンが課題を書けなければ GitHub のトークンが誤りになる", async (t) => {
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+  const good = await check(home, newWorld(), ["check", "--cloud"]);
+  assert.equal(line(good, "GitHub のトークン")?.status, "通った", good.stdout);
+  const world = newWorld();
+  world.token.write = false;
+  const r = await check(home, world, ["check", "--cloud"]);
+  assert.notEqual(r.code, 0);
+  const l = line(r, "GitHub のトークン");
+  assert.equal(l?.status, "誤り");
+  assert.match(l!.text, /octo\/one/);
+  assert.match(l!.text, /書けない/);
+  assert.equal(world.created, 0);
+});
+
+test("C4-8: check の前後で設定のファイルは変わっていない", async (t) => {
+  const home = tempHome(t, { ".env": PC_ENV, "channels.yml": PC_CHANNELS, "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+  const dir = join(home, ".config", "slackbot");
+  const snapshot = () =>
+    readdirSync(dir, { recursive: true, encoding: "utf8" })
+      .sort()
+      .map((p) => {
+        const s = statSync(join(dir, p));
+        return [p, s.isFile() ? readFileSync(join(dir, p), "utf8") : "dir", s.mtimeMs, s.mode];
+      });
+  const before = snapshot();
+  const r1 = await check(home, newWorld());
+  const r2 = await check(home, newWorld(), ["check", "--cloud"]);
+  assert.equal(r1.code, 0, r1.stdout);
+  assert.equal(r2.code, 0, r2.stdout);
+  assert.deepEqual(snapshot(), before);
+});
+
+test("C4-9: channels.yml にチャンネルが 1 つも無ければチャンネルの数が誤りになり、0 以外で終わる", async (t) => {
+  for (const channels of ["allowed_users: [U0123456789]\nchannels: []\n", "allowed_users: [U0123456789]\nchannels:\n"]) {
+    const r = await check(tempHome(t, { ".env": PC_ENV, "channels.yml": channels }), newWorld());
+    assert.notEqual(r.code, 0);
+    assert.equal(line(r, "チャンネルの数")?.status, "誤り", channels);
+  }
+});
+
+test("C4-10: クラウドの形で署名の鍵が空なら署名の鍵の項目が誤りになり、0 以外で終わる", async (t) => {
+  const env = CLOUD_ENV.replace("SLACK_SIGNING_SECRET=sign-secret-value", "SLACK_SIGNING_SECRET=");
+  const r = await check(tempHome(t, { "cloud/.env": env, "cloud/channels.yml": CLOUD_CHANNELS }), newWorld(), ["check", "--cloud"]);
+  assert.notEqual(r.code, 0);
+  const l = line(r, "Slack のトークンと署名の鍵");
+  assert.equal(l?.status, "誤り");
+  assert.match(l!.text, /SLACK_SIGNING_SECRET/);
+  assert.doesNotMatch(l!.text, /SLACK_BOT_TOKEN/);
+});
+
+test("C4-11: claude にログインしていなければ Claude Code のログインが誤りになり、0 以外で終わる", async (t) => {
+  const home = tempHome(t, { ".env": PC_ENV, "channels.yml": PC_CHANNELS });
+  for (const claude of [{ loggedIn: false }, "missing" as const]) {
+    const world = newWorld();
+    world.claude = claude;
+    const r = await check(home, world);
+    assert.notEqual(r.code, 0);
+    assert.equal(line(r, "Claude Code のログイン")?.status, "誤り", JSON.stringify(claude));
+  }
+});
+
+test("C4-12: 作業のリポジトリを gh のログインで読めなければ、そのチャンネルの作業のリポジトリを名指して GitHub のログインが誤りになる", async (t) => {
+  const world = newWorld();
+  world.ghReadable.delete("octo/two");
+  const r = await check(tempHome(t, { ".env": PC_ENV, "channels.yml": PC_CHANNELS }), world);
+  assert.notEqual(r.code, 0);
+  const l = line(r, "GitHub のログイン");
+  assert.equal(l?.status, "誤り");
+  assert.match(l!.text, /C0000000002/);
+  assert.match(l!.text, /octo\/two/);
+  assert.doesNotMatch(l!.text, /octo\/one/);
+});
+
+test("C4-13: 設定が正しければ、PC の形でもクラウドの形でも、Slack に発言せず、課題もコメントも増やさない", async (t) => {
+  const home = tempHome(t, { ".env": PC_ENV, "channels.yml": PC_CHANNELS, "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+  for (const argv of [["check"], ["check", "--cloud"]]) {
+    const world = newWorld();
+    const r = await check(home, world, argv);
+    assert.equal(r.code, 0, r.stdout);
+    assert.equal(world.created, 0);
+    const slackMethods = r.http.calls.filter((c) => c.url.startsWith("https://slack.com/api/")).map((c) => c.url.slice("https://slack.com/api/".length));
+    assert.ok(slackMethods.length > 0);
+    for (const m of slackMethods) assert.ok(["auth.test", "apps.connections.open", "conversations.info"].includes(m), m);
+    for (const c of r.http.calls.filter((c) => c.url.startsWith("https://api.github.com/"))) {
+      if (c.method === "POST") assert.equal((JSON.parse(c.body ?? "{}") as { title?: unknown }).title, undefined);
+    }
+    for (const c of r.proc.calls) {
+      if (c.command === "gh") assert.ok(["auth", "repo"].includes(String(c.args[0])) && ["status", "view"].includes(String(c.args[1])), c.args.join(" "));
+    }
+  }
+});
+
+test("C4-14: 実行の方法が cloud のチャンネルがあり、claude が API キーでログインしていれば、ログインの種類が誤りになり claude auth login の手順を添える", async (t) => {
+  const world = newWorld();
+  world.claude = { loggedIn: true, authMethod: "api_key" };
+  const r = await check(tempHome(t, { ".env": PC_ENV, "channels.yml": PC_CHANNELS }), world);
+  assert.notEqual(r.code, 0);
+  const l = line(r, "Claude Code のログインの種類");
+  assert.equal(l?.status, "誤り");
+  assert.match(l!.text, /claude auth login/);
+  assert.match(l!.text, /claude\.ai/);
+});
+
+test("C4-15: 実行の方法が local のチャンネルだけなら、API キーでもログインの種類の項目は通る", async (t) => {
+  const world = newWorld();
+  world.claude = { loggedIn: true, authMethod: "api_key" };
+  const channels = PC_CHANNELS.replace("mode: cloud", "mode: Local");
+  const r = await check(tempHome(t, { ".env": PC_ENV, "channels.yml": channels }), world);
+  assert.equal(line(r, "Claude Code のログインの種類")?.status, "通った", r.stdout);
+  assert.equal(r.code, 0, r.stdout);
+});
+
+test("C4-16: 実行の方法が cloud のチャンネルがあり、authMethod が oauth_token なら、ログインの種類が誤りになり 0 以外で終わる", async (t) => {
+  const world = newWorld();
+  world.claude = { loggedIn: true, authMethod: "oauth_token" };
+  const channels = PC_CHANNELS.replace("mode: cloud", "mode: Cloud");
+  const r = await check(tempHome(t, { ".env": PC_ENV, "channels.yml": channels }), world);
+  assert.notEqual(r.code, 0);
+  assert.equal(line(r, "Claude Code のログインの種類")?.status, "誤り");
+});

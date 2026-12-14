@@ -1,0 +1,140 @@
+# Issue #37 の計画: C4 slackbot check
+
+## 周の在り処
+
+- ブランチ: `issue/37-slackbot-check`
+- worktree: `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-37`
+- 切った元の参照: `origin/main`（`refs/remotes/origin/HEAD`。#40 の PR #50 のマージ後）
+- 起点コミット: `c050bf0`
+- 周の base: `c050bf06891aaf90d28cbfae31bb0b73f0146d60`（`prepare-worktree.sh` の出力のまま）
+
+## 使った線と出所
+
+- 不在の周（出所: `/dev-loop:cruise 39 --absent` の起動・2026-12-14T07:29Z）。cruise #39 の子として回す（台帳は親だけが書く・マージは親がする）。
+- 台帳の確かめた線（出所: 利用者の確認——起動時 2026-12-14T07:28:01Z ＋ 再開時 07:30:42Z ＋ 再開時 08:00:20Z。マージ前の判断は 2026-12-14T08:17Z の利用者の指示で新しい値へ）:
+  直す線 = 既定, 仕様の穴 = 推奨で決めて起票, 実機確認 = 止まる, マージ = 関門を通ればマージ, 周の途中の課題 = 台帳に足して直す, マージ前の判断 = 推奨で決めて起票（後退・未達を含む）
+- 直す線: 既定（cruise の台帳の確かめた線）
+- 割り目: 割らない（cruise の周）——手順 4・手順 6 の割り目で利用者に訊かない。
+- 親の判断（2026-12-14T09:06:17Z の親の依頼。親は利用者の指示「判断が必要な物は推奨値で進めて、要確認課題をつくってください」で推奨を採った）:
+  YAML を読む部品を dependencies に 1 つ足す（下の「依存」）。C4-7 の確かめ方は仕様の穴として推奨で決めて起票する（下の「仕様の穴」）。
+  `src/deps.ts`・`test/fakes.ts` は並行の周 #31 が触るので触らず、check が使う口は `src/check.ts` に閉じ、本物は `src/real.ts` の末尾に別の塊で足す。
+
+## 変更範囲
+
+触る:
+- `src/check.ts` — C4 の本体（設定を読む・項目ごとに確かめる・1 行ずつ出す）。`.env`・`channels.yml` の読み方と、check が使う口（HTTP・git・realpath）の型もここに閉じる（#31 と同じものを作りうるので共有のモジュールを新しく作らない。後で寄せる）
+- `src/cli.ts` — `check`・`check --cloud` の入口と使い方。check は非同期なので `main` は `number | Promise<number>` を返す
+- `src/bin.ts` — `main` の Promise を待って終了コードにする
+- `src/real.ts` — 末尾に本物の HTTP の口（`fetch`）を別の塊で足す
+- `test/check.test.ts` — C4-1〜C4-19 のテスト
+- `package.json`・`package-lock.json` — dependencies に `yaml`（下の「依存」）
+- `docs/v1/shared/qa.csv` — 仕様の穴の行 Q-D-002 を足す（起票元 開発）
+- `.claude/plans/issue-37.md` — この計画
+
+触らない:
+- `src/deps.ts`・`test/fakes.ts`（並行の周 #31 が触る）・`src/config.ts`（読む口 `createConfigStore` はそのまま使う）・`src/init.ts`
+- `docs/` の仕様の本文（qa.csv に 1 行足すほかは触らない）
+- C2（`start`）の起動の検査——同じ項目を使うが、C2 の周が `check.ts` の関数を使うか寄せるかを決める
+- README（D1 の範囲。check の説明は D1 の周）
+
+仕様の振る舞い: 変えない
+依存の追加・更新: あり
+プロパティテスト: なし（境界のある入力は時間の上限の 1 つだけで、仕様が値を名指し（C2-9）しているので例で全部選べる。ほかの項目は有る無し・形の組で例で選べる）
+差分テスト: なし（新しく作る機能で、旧い実装が無い。「振る舞いを変えない」を含む受入基準も無い）
+
+### 依存（包ごとの表。入れる前にレジストリの情報だけで作った。`npm view yaml@2.9.1 --json`・`npm view yaml@2.9.0 --json`）
+
+| 名前 | 版 | 公開日 | 公開者 | 1 つ前の版の公開者 | インストールスクリプト | 名前の近い有名な包 |
+| --- | --- | --- | --- | --- | --- | --- |
+| yaml | 2.9.1（固定） | 2026-09-11T20:30:10Z（7 日より前） | eemeli | eemeli（2.9.0・2026-05-11） | 無い（preinstall・install・postinstall・gypfile なし。dependencies も無い） | `yaml` 自体がその名前の有名な包（`js-yaml`・`yamljs`・`yml` は別の包で、名前を取り違えて入れたものではない） |
+
+- 止まる条件（`absent-lines.md` の「依存の追加・更新 = 表で確かめて進める」の 2）のどれにも当たらない。入れ方は `npm install --ignore-scripts --save-exact yaml@2.9.1`。
+- 確認の Issue を 1 件立てる（足したままにする【推奨】／戻す）。
+
+### 実装で決めたこと（仕様が実装に任せたもの）
+
+- 知らせる文の文言（Q-S-028）。1 行の形は `[通った] 項目` ／ `[誤り] 項目: 何が誤りか。直し方: …（説明: 用語の説明。Slack の画面: どこで値を取るか）` ／ `[届かなかった] 項目: …`。止まったときの終了コードは 1（`EXIT_FAILURE`。Q-S-059）。
+- 確かめなかった項目（無いファイル・読めないファイルに依る項目）は 1 行も出さない（名指さない）。
+- `.env` の読み方: 空行と `#` で始まる行を飛ばし、最初の `=` の前を名前・後を値とし、前後の空白を除く。同じ名前は後の行が勝つ（C2-24）。値の前後を同じ引用符（`"` か `'`）が囲めば外す。`=` の無い行は行の番号だけを名指す（値を出さない。P-1）。
+- 空白は Unicode の White_Space（request.md の「空白」。U+200B・U+FEFF を含まない）。
+- `channels.yml` の一番上が対応表でない（並び・文字列など）ときは「読めない」と同じに扱い、`channels.yml` に依る項目を確かめない。数値の値は文字列にして読む。
+- Slack への接続: PC の形は `auth.test`（bot のトークン）と `apps.connections.open`（アプリのトークン。接続の URL を受け取るだけでつながない）、クラウドの形は `auth.test`。`ok:false` で `invalid_auth`・`not_authed`・`token_revoked`・`token_expired`・`account_inactive`・`not_allowed_token_type` は「拒んだ」（誤り）、通信の失敗・5xx・429・そのほかの `ok:false` は「届かなかった」。
+- チャンネルへの参加: `conversations.info` の `channel.is_member`。`channel_not_found` は誤り（加わっていないか ID の誤り）。bot のトークンが無い・空・拒まれたときは確かめない（トークンの項目が名指す）。`auth.test` が届かなければ、チャンネルごとに届かなかったと出す。
+- GitHub のログイン（PC）: `gh auth status --hostname github.com` が 0 なら通る。続けてチャンネルの作業のリポジトリ（形の正しいものだけ）ごとに `gh repo view <owner/name> --json name`。ログインしていなければリポジトリは確かめない。標準エラーが通信の失敗の形なら届かなかった。
+- Claude Code のログイン: `claude auth status --json` の `loggedIn`。ログインの種類は、実行の方法が `cloud` のチャンネルがあって `loggedIn` のときだけ `authMethod === "claude.ai"` を見る（cloud のチャンネルが無ければ通る）。
+- 作業フォルダ（PC）: 絶対パスであること・`git -C <フォルダ> rev-parse --show-toplevel` の値（realpath）がフォルダの realpath と同じ・`git -C <フォルダ> remote get-url origin` のホストが `github.com` で `owner/name` が作業のリポジトリと大文字小文字を区別せずに同じ（末尾の `.git`・`/` を除く）。remote の URL は出さない（資格が入りうる）。
+- 同じ作業フォルダ: realpath（解けなければ絶対パスにして末尾の `/` を除いたもの）で比べる。
+- クラウドの形の「実行の方法と作業フォルダ」: `mode` か `workdir` に値があれば誤り（欄だけで値が空なら書いていないとみなす）。
+
+### 仕様の穴
+
+- 穴: C4-7（クラウドの形・GitHub のトークンが課題を書けない）を確かめるには書けるかを見る必要があるが、Q-R-024 の fine-grained のトークンが課題を書けるかは、読むだけの API では分からない。仕様は「確かめは読むだけで行い…GitHub に課題・コメントを作らず…（確かめ方は実装で決める）」。
+- 選択肢: A: 課題を作る API に中身の無い本文（題が無い）を送り、422（権限があり中身が足りない）なら書ける、401・403・404・410 なら書けないと判定する（課題は作られない。読むだけではない） / B: 読むだけで確かめ、読めるかだけを見る（書けないトークンを見逃し、C4-7 を満たさない） / C: 本当に課題を作って閉じる（課題が増え、C4-13 を破る）
+- 決めた値: A（推奨）。理由: 課題もコメントも増えず（C4-13）、書けないトークンを依頼の前に見つけられる（C4-7）。B は依頼のときまで気づけず、C は仕様が禁じる。
+- 線と出所: 仕様の穴 = 推奨で決めて起票（cruise の台帳の確かめた線）・親の判断（2026-12-14T09:06:17Z）。qa.csv に Q-D-002 で起票し、確認の Issue を立てる。
+- 実機の GitHub が本当に 422 を返すかはこの環境では確かめられない（未証明。下の節）。
+
+## 乗るデプロイ経路
+
+- デプロイは無い（`.claude/dev-loop.md`）。main へのマージは、タグ無しの `npx github:spin-dd/slackbot` が取る中身を変える（配布にあたる）。マージは親がする。
+- マージの反映の宣言は `.claude/dev-loop.md` に無い（記録は `なし`）。
+
+## verify の受入基準
+
+Issue #37 の受入基準（仕様 `docs/v1/spec/cli.md` の C4 のテストケース 19 件。基準コミット `ee01786` と今の main（c050bf0）で C4 と「共通」の原文は同じ——差分は C3 の節だけ）。
+**全部の行をテストで確かめること**が受入基準。入口は `slackbot` のコマンド（`dist/bin.js` → `main`）だけで、経路は「直に `node dist/bin.js`」「`npm install -g` で入れた `slackbot`」「`npx`」の 3 つ（どれも同じ `main` に入る）。
+`runCheck` を呼ぶのは `main` の `check` だけ。外へ出る経路は Slack の HTTP（auth.test・apps.connections.open・conversations.info）・GitHub の HTTP（クラウドの形のトークン）・`gh`・`claude`・`git`・設定のファイルを読むこと。
+
+| # | 不変条件（ケース） | 破りうる経路 | 守り方と確かめ方 |
+| --- | --- | --- | --- |
+| 1 | C4-1: 設定が正しければ全項目が通り、0 で終わる | 項目のどれかの誤判定 | テスト C4-1（偽の口で全部通る設定） |
+| 2 | C4-2: bot が加わっていないチャンネルを名指し、招く手順を添えて 0 以外 | conversations.info の is_member false・channel_not_found | テスト C4-2 |
+| 3 | C4-3: 実行の方法を書いていないチャンネルを名指す（C2-2 と同じ） | mode が無い・空 | テスト C4-3 |
+| 4 | C4-4: Slack に届かなければ Slack の項目は届かなかったと出し、ほかは確かめ、0 以外 | fetch が投げる・5xx | テスト C4-4 |
+| 5 | C4-5: 設定のファイルが無ければ `slackbot init` を案内 | 2 つとも無い・片方 | テスト C4-5 |
+| 6 | C4-19: `check --cloud` で cloud/ のファイルが無ければ `slackbot init --cloud` を案内し、`slackbot init` と案内しない | クラウドの形 | テスト C4-19 |
+| 7 | C4-17: `.env` 無し・repo の形が誤り・gh 未ログインで、3 つを名指し、Slack のトークン・チャンネルへの参加は名指さず 0 以外 | ファイルに依る項目の飛ばし | テスト C4-17 |
+| 8 | C4-18: `channels.yml` 無し・`.env` 正・claude 未ログインで、2 つを名指し、チャンネルへの参加・ログインの種類は名指さず 0 以外 | 同上 | テスト C4-18 |
+| 9 | C4-6: gh 未ログインで GitHub のログインが誤り・`gh auth login` を添える | gh auth status が 0 以外 | テスト C4-6 |
+| 10 | C4-7: クラウドの形・トークンが課題を書けなければ GitHub のトークンが誤り | POST が 403/404 | テスト C4-7（仕様の穴の決めた値 A） |
+| 11 | C4-8: check の前後で設定のファイルが変わらない | どこかで書く | テスト C4-8（本物のファイルで前後を比べる） |
+| 12 | C4-9: チャンネルが 1 つも無ければチャンネルの数が誤り・0 以外 | `channels:` が空・`[]` | テスト C4-9 |
+| 13 | C4-10: クラウドの形・署名の鍵が空なら誤り・0 以外 | 欄が無い・空 | テスト C4-10 |
+| 14 | C4-11: claude 未ログインで Claude Code のログインが誤り・0 以外 | loggedIn false・claude が無い | テスト C4-11 |
+| 15 | C4-12: 作業のリポジトリを gh で読めなければ、そのチャンネルの作業のリポジトリを名指して GitHub のログインが誤り | gh repo view が 0 以外 | テスト C4-12 |
+| 16 | C4-13: 設定が正しい（PC・クラウド）とき、Slack に発言が無く、課題もコメントも増えない | Slack の書く API・GitHub の書く API | テスト C4-13（偽の Slack・GitHub が書く呼び出しを数える。課題を作る API は題が無ければ 422 で作らない偽物） |
+| 17 | C4-14: cloud のチャンネルがあり API キーのログインなら、ログインの種類が誤り・`claude auth login` を添え・0 以外 | authMethod が claude.ai でない | テスト C4-14 |
+| 18 | C4-15: local だけなら API キーでもログインの種類は通る | cloud の判定（大文字小文字） | テスト C4-15 |
+| 19 | C4-16: cloud のチャンネルがあり authMethod が oauth_token なら誤り・0 以外 | claude.ai 以外の値 | テスト C4-16 |
+| 20 | どの出力にもトークン・鍵の値が出ない（原則 P-1。C4 エラー） | 誤りの文・`.env` の `=` の無い行・remote の URL | 各テストで出力に偽のトークンの値が無いことを見る |
+| 21 | Verifier が追加した包（`yaml` と lockfile に新しく現れた推移的な包）ごとの表を返す | 依存の追加 | Verifier の 1・2 パス目に差し込みを入れる（`references/dependencies.md`） |
+| 22 | テストの名前はケースの番号で始まり、1 つのテストに 1 つの番号（CLAUDE.md） | テストの名前 | テストの一覧を読む |
+
+- 必須要件の掛け算: 受入基準を 2 つの関門（Verifier・/code-review）× 2 パス（1 パス目・2 パス目）に渡す＝4 つの受け渡し（2 パス目が該当なしなら 2 つ）。依存の表は Verifier の 1・2 パス目の両方に求める。
+
+### この環境で証明できないもの（未証明）
+
+- 本物の Slack（auth.test・apps.connections.open・conversations.info）が、この実装が読む形で応えるか——テストは偽の HTTP の口で確かめる。Slack の資料（refs）も手元に無い。
+- 本物の GitHub が、題の無い課題の作成に 422 を返し、書けないトークンに 403/404 を返すか（仕様の穴 Q-D-002 の決めた値 A の前提）。
+- 本物の `gh auth status`・`gh repo view`・`claude auth status --json` の出力の形（`claude auth status --json` の `loggedIn`・`authMethod` は手元で 1 度見た。ログインしていない形と API キーの形は見ていない）。
+- 通信の失敗を `gh` の標準エラーの文から見分ける形（文言は gh の版で変わりうる）。
+
+### 生成物
+
+- コミットする生成物は無い（`dist/`・`.build/` はコミットしない）。`package-lock.json` は `npm install` が書く（lockfile と package.json の食い違いは `npm ci` が CI で落とす）。
+
+## 未解決の判断・確認待ち
+
+- 仕様の穴 Q-D-002（上）と依存 `yaml`——どちらも推奨で決めて確認の Issue に渡す。
+
+## 実機確認（手順 5。著者が回したもの）
+
+（実装の後に書く）
+
+## 関門の進捗（再開点）
+
+- 割り目（手順 4）: 割らない（cruise の周）。
+
+## 既知の限界・決着済みの論点
+
+（関門の前に書く）
