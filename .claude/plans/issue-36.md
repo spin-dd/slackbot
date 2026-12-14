@@ -6,7 +6,8 @@
 - worktree: `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-36`
 - 切った元の参照: `origin/main`（`refs/remotes/origin/HEAD`）
 - 起点コミット: `48f1964`（`prepare-worktree.sh` の出力）
-- 周の base: `48f1964580a00b70b612fd1a0f90ce9239e7b00d`（`prepare-worktree.sh` の出力。関門にはこれを渡す）
+- 周の base: `5488d01ad71a6ff79d52ed57c3aa89157bc3d9d9`（main（#65・#34 のマージ）を取り込んだ後に `git merge-base origin/main HEAD` を当て直した値。関門にはこれを渡す。切ったときの base は `48f1964580a00b70b612fd1a0f90ce9239e7b00d`）
+- 取り込み: `26ccd7a`（main `5488d01` を merge。`docs/v1/shared/qa.csv` の衝突を両方残して解いた。同じ名前のぶつかり: 無し——qa.csv の番号 Q-D-050・051・060 と Q-D-070、設定のフォルダのファイル `threads.json` と `runs.json`・`start.lock`、`src/`・`test/` の新しいファイルと export の名前は重ならない）
 
 ## 使った線と出所
 
@@ -169,6 +170,8 @@ C2 の表（31 件）と #62 の 12 行。全部の行をテストで確かめ�
 ## 関門の進捗（再開点）
 
 - 割り目（手順 4 の完了時）: 割らない（cruise の周）。
+- 実装: `cad4f85`（実装役・別の体）＋ main の取り込み `26ccd7a` ＋ F4 の結線 `1e7e69a`。`npm run verify` 緑（325 件）。陽性対照: 受付に `threads` を渡す行を外すと F4-4・F7-11（続きの依頼）の 2 本が赤。
+- 1 パス目の起点（関門に渡した HEAD）: 下のコミット（この行を書いたコミット）。報告 Verifier `/private/tmp/claude-503/s/700913095005/scratchpad/gate-36-verifier-1.md`・/code-review `/private/tmp/claude-503/s/700913095005/scratchpad/gate-36-code-review-1.md`
 
 ## 既知の限界・決着済みの論点
 
@@ -182,7 +185,7 @@ C2 の表（31 件）と #62 の 12 行。全部の行をテストで確かめ�
 ## 関門の記録
 
 ```dev-loop-gates
-周の base: 48f1964580a00b70b612fd1a0f90ce9239e7b00d
+周の base: 5488d01ad71a6ff79d52ed57c3aa89157bc3d9d9
 ```
 
 ## 手順 8（経験の還元）
