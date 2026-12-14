@@ -135,6 +135,8 @@ function setup(
 }
 
 const body = (...lines: string[]) => lines.join("\n");
+/** `<`・`&` のうち、直前に続く `\\` が偶数個（逃がされていない）ものがあるか（CommonMark の逃がしの読み方）。 */
+const unescapedAngle = (text: string) => [...text.matchAll(/(\\*)[<&]/g)].some((m) => m[1]!.length % 2 === 0);
 const withMark = (...summary: string[]) => body(`結果です ${MARKER}`, SUMMARY_MARK, ...summary);
 const network = () => new Error("つながらない");
 
@@ -295,14 +297,13 @@ test("F3-27: Slack が見つけてからちょうど 60 秒の時点で応えれ
   assert.ok(last.at >= 60_000 && last.at < 61_000);
 });
 
-test("F3-27: 経過は秒未満を切り捨てて数えるので、見つけてから 60.5 秒の時点で Slack が応えても送り直しが届く", async () => {
+test("F3-27: 経過は秒未満を切り捨てて数えるので、見つけてから 60.999 秒の時点で Slack が応えても送り直しが届く", async () => {
   const { slack, returner } = setup(
     () => commentsOut([{ body: withMark("一"), url: URL1 }]),
-    (_attempt, elapsed) => (elapsed < 60_500 ? network() : undefined),
+    (_attempt, elapsed) => (elapsed < 60_999 ? network() : undefined),
   );
   assert.equal(await returner.poll(makeItem()), "返した");
-  const last = slack.attempts.at(-1)!;
-  assert.ok(last.at >= 60_500 && last.at < 61_000);
+  assert.equal(slack.attempts.at(-1)!.at, 60_999);
 });
 
 test("F3-28: Slack が応えないまま PC が 2 分スリープしたら、戻ったときに送り直しを諦め、ログに残し、依頼は `結果を返した` のまま", async () => {
@@ -400,7 +401,15 @@ test("F3-23: 要約が 3 行で 2 行目が `<!channel> に知らせる` なら�
   await returner.poll(makeItem());
   const text = slack.posted[0]!.text;
   assert.deepEqual(text.split("\n\n").slice(1), ["一", "\\<!channel> に知らせる", "三"]);
-  assert.ok(!/(^|[^\\])<!channel>/.test(text), "逃がしていない `<!channel>` が無い");
+  assert.ok(!unescapedAngle(text), "逃がしていない `<` が無い");
+});
+
+test("F3-23: 要約の `<!channel>` の前に `\\` があっても、逃がしが打ち消されない（`\\` を倍にしてから逃がす）", async () => {
+  const { slack, returner } = setup(() => commentsOut([{ body: withMark("一", "\\<!channel> に知らせる", "C:\\\\<dir> & \\&x"), url: URL1 }]));
+  await returner.poll(makeItem());
+  const lines = slack.posted[0]!.text.split("\n\n").slice(1);
+  assert.deepEqual(lines, ["一", "\\\\\\<!channel> に知らせる", "C:\\\\\\\\\\<dir> \\& \\\\\\&x"]);
+  assert.ok(!unescapedAngle(slack.posted[0]!.text));
 });
 
 test("F3-24: 要約の 1 行が 13000 字なら、要約つきの返信を送らず、リンクだけを返し、依頼は `結果を返した`", async () => {
@@ -476,4 +485,41 @@ test("F3-26: 長さは Slack に渡す全文（`<`・`&` を逃がした後）�
   const { slack, returner } = setup(() => commentsOut([{ body: withMark(...summary), url: URL1 }]));
   await returner.poll(makeItem());
   assert.equal(slack.posted[0]!.text, headline);
+});
+
+test("F3-26: 長さはコードポイントで数える（結合文字は書記素では 1 字でもコードポイントでは 2 字）", async () => {
+  const headline = resultHeadline(URL1);
+  const fixed = codePoints(resultReplyText(headline, ["", "", ""]));
+  // 「é」（e と結合用のアクセント）は 2 コードポイント。全文がコードポイントでちょうど 12,001 字になるようにする。
+  const n = RESULT_REPLY_LIMIT + 1 - fixed - 2;
+  const third = n % 2 === 0 ? "e\u0301".repeat(n / 2) : "x" + "e\u0301".repeat((n - 1) / 2);
+  const summary = ["あ", "い", third];
+  assert.equal(codePoints(resultReplyText(headline, summary)), RESULT_REPLY_LIMIT + 1);
+  const { slack, returner } = setup(() => commentsOut([{ body: withMark(...summary), url: URL1 }]));
+  await returner.poll(makeItem());
+  assert.equal(slack.posted[0]!.text, headline);
+});
+
+test("F3-26: 長さは伏せた後の文字で数える（伏せる前は上限を超え、伏せた後はちょうど 12,000 字なら要約つきで送る）", async () => {
+  const headline = resultHeadline(URL1);
+  const fixed = codePoints(resultReplyText(headline, ["", "", ""]));
+  const path = "/opt/work/repo/a/b/c/d/e/f/g/h/i/j"; // 伏せると「（伏せました）/a/b/…」になり、短くなる
+  const redacted = `${REDACTED}/a/b/c/d/e/f/g/h/i/j`;
+  const third = path + "う".repeat(RESULT_REPLY_LIMIT - fixed - 2 - codePoints(redacted));
+  const summary = ["あ", "い", third];
+  assert.ok(codePoints(resultReplyText(headline, summary)) > RESULT_REPLY_LIMIT);
+  const sent = resultReplyText(headline, ["あ", "い", third.replace("/opt/work/repo", REDACTED)]);
+  assert.equal(codePoints(sent), RESULT_REPLY_LIMIT);
+  const { slack, returner } = setup(() => commentsOut([{ body: withMark(...summary), url: URL1 }]));
+  await returner.poll(makeItem());
+  assert.equal(slack.posted[0]!.text, sent);
+});
+
+test("F3-1: 1 行目のリンク（GitHub の URL）には伏せを掛けない（ホームが /root で持ち主が rootly-hq でもリンクが壊れない）", async () => {
+  const url = "https://github.com/rootly-hq/r/issues/7#issuecomment-1";
+  const { slack, returner } = setup(() => commentsOut([{ body: withMark("/root/x を見た"), url }]), undefined, { homeDir: "/root" });
+  await returner.poll(makeItem());
+  const text = slack.posted[0]!.text;
+  assert.ok(text.startsWith(`結果: [${url}](${url})`));
+  assert.ok(text.includes(`${REDACTED}/x を見た`));
 });

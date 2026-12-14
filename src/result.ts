@@ -75,10 +75,11 @@ export function summaryLines(body: string): string[] {
 
 /**
  * Markdown として渡す要約の 1 行の書き方: `<` と `&` を `\` で逃がす（Slack の書式の記号・`<!channel>` にさせず、書いたとおりの文字に見せる）。
+ * `<`・`&` の直前に続く `\` は倍にしてから逃がす（`\<` の `\` が逃がしの `\` を打ち消さないように。CommonMark では `\\` が 1 つの `\` になる）。
  * Markdown の記号（`**`・`#` など）はそのまま渡して Slack に整形させる（Q-S-048）。
  */
 export function escapeSummaryLine(line: string): string {
-  return line.replace(/[<&]/g, (c) => `\\${c}`);
+  return line.replace(/(\\*)([<&])/g, (_, bs: string, c: string) => `${bs}${bs}\\${c}`);
 }
 
 function mdLink(url: string): string {
@@ -214,7 +215,8 @@ export class ResultReturner {
     // 伏せる値（P-1・Q-S-026）: トークン・作業フォルダのパス・ホームのパス。根（`/`）だけのパスは伏せない（全部の `/` が消える）。
     const paths = [item.channel.workdir, this.settings.homeDir ?? ""].map(trimSlash).filter((p) => p.length > 1);
     const values = [...this.settings.secrets, ...paths];
-    const headline = redact(resultHeadline(comment.url, item.noticeDelivered === false ? item.issue : undefined), values);
+    // 1 行目は GitHub が返した URL だけで、PC のパスもトークンも書かないので伏せない（伏せると URL の途中が「（伏せました）」に変わりうる）。
+    const headline = resultHeadline(comment.url, item.noticeDelivered === false ? item.issue : undefined);
     const summary = summaryLines(comment.body).map((line) => redact(line, values));
     const linkOnly = resultReplyText(headline, []);
     let text = linkOnly;
