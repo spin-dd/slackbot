@@ -131,6 +131,10 @@ Issue の受入基準は「仕様のテストケースの表を全部テスト�
 ## 関門の進捗（再開点）
 
 - 割り目（手順 4）: 割らない（cruise の周）。
+- 実装のコミット: `7956f67`（verify 緑: 212 件のテスト・ビルド・smoke:pack・smoke:git）。
+- 1 パス目の指摘対応の起点: `7956f6726b0677dd3998b1994460cecefd0e0462`（1 パス目の 2 つの関門に渡した時点の HEAD）。
+- 1 パス目の Verifier（dev-loop:dev-loop-verifier・sonnet）の報告: `/private/tmp/claude-503/s/700913095005/scratchpad/gate-34-verifier-1-20261214T115351Z.md`
+- 1 パス目の /code-review の報告: `/private/tmp/claude-503/s/700913095005/scratchpad/gate-34-code-review-1-20261214T115351Z.md`
 
 ## 既知の限界・決着済みの論点
 
