@@ -58,3 +58,12 @@
 11,2026-12-14,2回目,formal-checker,本番,-,claude-sonnet-5-5,15603926,62271,1767
 11,2026-12-14,狭いパス,red-team,本番,-,claude-sonnet-5-5,517345,8971,68
 11,2026-12-14,狭いパス,domain-checker,本番,-,claude-fable-5-2,445041,10315,99
+12,2026-12-14,1回目,red-team,本番,-,claude-sonnet-5-5,3175688,47833,364
+12,2026-12-14,1回目,domain-checker,本番,-,claude-fable-5-2,2881506,19214,185
+12,2026-12-14,1回目,formal-checker,本番,-,claude-sonnet-5-5,2852454,20630,1328
+12,2026-12-14,2回目,red-team,本番,-,claude-sonnet-5-5,1591472,21435,168
+12,2026-12-14,2回目,domain-checker,本番,-,claude-fable-5-2,1332674,15407,154
+12,2026-12-14,2回目,formal-checker,本番,-,claude-opus-5-5,18399329,65582,2545
+12,2026-12-14,狭いパス,red-team,本番,-,claude-sonnet-5-5,812571,15526,117
+12,2026-12-14,狭いパス,domain-checker,本番,-,claude-fable-5-2,884611,16944,169
+12,2026-12-14,狭いパス,formal-checker,本番,-,claude-sonnet-5-5,2038878,10588,664
