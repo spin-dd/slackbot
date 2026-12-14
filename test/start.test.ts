@@ -16,6 +16,7 @@ import {
   ENV_OK,
   SECRETS,
   T0,
+  USER,
   World,
   channelsYml,
   envWith,
@@ -366,7 +367,7 @@ test("C2-27: 実行の方法 Cloud で起動し、依頼を claude --cloud に�
 test("C2-28: 許可リストが 1 つの文字列なら channels.yml と許可リスト（allowed_users）を名指して 1、WebSocket を開かない", async (t) => {
   const r = await startFails(t, ENV_OK, channelsYml([CH_A, CH_B], "U0123456789"));
   assert.equal(r.code, EXIT_FAILURE);
-  assert.match(lineOf(r.text, "設定のファイルの読み方"), /channels\.yml の allowed_users が並びでない/);
+  assert.match(lineOf(r.text, "設定のファイルの読み方"), /channels\.yml の allowed_users（許可リスト）が並びでない/);
   assert.equal(r.w.sockets.length, 0);
 });
 
@@ -619,4 +620,48 @@ test("F7-18: チャンネル A を設定から消して起動し、残った実�
   assert.equal(w.issues[1]!.repo, "octo/two");
   assert.equal(w.postsTo(B, ts(2), NOT_STOPPED_REPLY).length, 0);
   assert.equal(await again.stop(1_000), 0);
+});
+
+// ---- F4（#34）への結線: 受付に課題を立てたスレッドの記録を渡し、続きの依頼を F2・F3 の写し（src/followup.ts）で渡す ----
+
+test("F4-4: （slackbot start から）bot を止めて起動し直した後、課題 #1 のスレッドで続きを頼むと、課題 #1 に続きの依頼のコメントが付き、対応を頼む", async (t) => {
+  const { w, bot } = await startRunning(t);
+  await request(w, bot, A, 1, 1);
+  assert.equal(await bot.stop(), 0);
+  const again = w.bot();
+  void again.start();
+  await again.untilReady();
+  w.mention({ channel: A, ts: ts(2), thread_ts: ts(1), text: "<@UBOT> テストも足して" });
+  await again.waitFor(() => w.postsTo(A, ts(1), "課題 #1 に続きの依頼を書きました").length === 1, "続きの依頼を書いた");
+  const followUps = w.comments.filter((c) => c.repo === "octo/one" && c.number === "1" && c.body.includes("テストも足して"));
+  assert.equal(followUps.length, 1, "課題 #1 に続きの依頼のコメントが 1 件");
+  assert.equal(w.issues.length, 1, "新しい課題は立てない");
+  const prompt = (c: World["procCalls"][number]) => c.options?.input ?? c.args.join(" ");
+  await again.waitFor(() => w.procCalls.some((c) => c.bot === again && c.command === "claude" && prompt(c).includes(ts(2))), "続きの依頼の対応を頼む");
+  assert.equal(await again.stop(), 0);
+});
+
+test("F4-2: （slackbot start から）課題 #1 のスレッドにメンションせずに書いた発言（message）には何もしない", async (t) => {
+  const { w, bot } = await startRunning(t);
+  await request(w, bot, A, 1, 1);
+  const before = { posts: w.posts.length, comments: w.comments.length, issues: w.issues.length };
+  const socket = w.openSockets().at(-1)!;
+  socket.push({
+    type: "events_api",
+    envelope_id: "env-message",
+    payload: { event: { type: "message", user: USER, text: "テストも足して", channel: A, ts: ts(2), thread_ts: ts(1) } },
+  });
+  await bot.waitFor(() => socket.sent.includes(JSON.stringify({ envelope_id: "env-message" })), "受け取りを知らせる");
+  assert.deepEqual({ posts: w.posts.length, comments: w.comments.length, issues: w.issues.length }, before, "スレッドにも課題にも書かない");
+  assert.equal(await bot.stop(), 0);
+});
+
+test("F7-11: （続きの依頼の部分）残った実行を起動した bot が止められないと、課題 #1 のスレッドの続きの依頼 3 は課題にコメントされず「前の実行が止まっていない」で断られる", async (t) => {
+  const { w, bot } = await unstoppableLeftover(t);
+  const before = w.comments.filter((c) => c.number === "1" && c.body.includes("続きを")).length;
+  w.mention({ channel: A, ts: ts(3), thread_ts: ts(1), text: "<@UBOT> 続きをお願い" });
+  await bot.waitFor(() => w.posts.some((p) => p.text === NOT_STOPPED_REPLY), "断る");
+  assert.equal(w.comments.filter((c) => c.number === "1" && c.body.includes("続きを")).length, before, "課題にコメントしない");
+  assert.equal(w.posts.filter((p) => p.text.startsWith("課題 #1 に続きの依頼を書きました")).length, 0);
+  assert.equal(await bot.stop(1_000), 0);
 });

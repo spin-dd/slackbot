@@ -282,7 +282,8 @@ export class World {
       if (args[1] === "comment") {
         if (this.ghComment === "fail") return ng("HTTP 502: Bad Gateway");
         this.comments.push({ repo, number: String(args[2]), body: options?.input ?? "" });
-        return ok();
+        // gh issue comment は付けたコメントの URL を出す（F4 が続きの依頼のコメントのリンクに使う）。
+        return ok(`https://github.com/${repo}/issues/${String(args[2])}#issuecomment-${this.comments.length}\n`);
       }
       if (args[1] === "view") return this.ghView(repo, String(args[2]));
     }

@@ -14,8 +14,10 @@ import { Leftovers, runsPath } from "./leftover.js";
 import { Limiter } from "./limit.js";
 import { acquireLock, type ProcessTable } from "./lock.js";
 import { redact, redactingLogger, secretValues } from "./redact.js";
-import { ResultReturner, resultItemFromAccepted } from "./result.js";
+import { resultItemFromRequest } from "./followup.js";
+import { ResultReturner, type ResultItem } from "./result.js";
 import { SLACK_TOKEN_REJECTED, SocketMode, createSlackWebClient, type WebSocketFactory } from "./slack-real.js";
+import { ThreadIndex, threadsPath } from "./threads.js";
 import { Worker } from "./work.js";
 
 
@@ -184,21 +186,29 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
         journal.finished(request, state).catch((error: unknown) => logger.log(`依頼の記録から外せなかった: channel=${request.channel.id} ts=${request.ts}（${errorText(error)}）`));
       }
     };
+    /** F3 に渡した依頼（印 → 依頼）。F5 が上限で見つけた結果を、受け付けたことの返信が届いたかを持つ写しで返すため。 */
+    const resultItems = new Map<string, ResultItem>();
+    const itemKey = (channel: string, ts: string): string => `${channel.toLowerCase()}:${ts}`;
     const returner = new ResultReturner(botDeps, { limitSeconds: settings.limitMinutes * 60, secrets, homeDir: deps.home }, logger, journal);
     const limiter = new Limiter(botDeps, logger, {
       limitMinutes: settings.limitMinutes,
       // 同期の部分で依頼を `結果を返した` にする（await してから進めると、F2 が `失敗した` を書く後退がある）。
       onResult: (item, comment) => {
-        returner.returnResult(item, comment).catch((error: unknown) => logger.log(`結果を返せなかった: channel=${item.channel.id} ts=${item.ts}（${errorText(error)}）`));
+        returner.returnResult(resultItems.get(itemKey(item.channel.id, item.ts)) ?? item, comment).catch((error: unknown) => logger.log(`結果を返せなかった: channel=${item.channel.id} ts=${item.ts}（${errorText(error)}）`));
       },
       journal,
     });
     const worker = new Worker(limiter.workerDeps(), logger);
+    // F4: 課題を立てたスレッドの記録（再起動の後も、スレッドの続きの依頼を同じ課題に結ぶ）。
+    const threads = await ThreadIndex.open(openFile(threadsPath(deps.store.dir)), logger);
     const rx = new Receiver(botDeps, { botUserId, allowedUsers: settings.allowedUsers, channels: settings.channels }, deps.clock.now(), logger, {
+      threads,
       issueWritten: (request) => journal.working(request),
       startWork: (request) => {
-        // F1 の返信の後なので、課題へのリンクは返信が届かなかったときだけ結果の返信に付く。
-        const item = resultItemFromAccepted(request, finish);
+        // F1・F4 の返信の後なので、課題へのリンクは返信が届かなかったときだけ結果の返信に付く。
+        // 続きの依頼もスレッドの親に返すよう、F4 の写し（src/followup.ts）を使う。
+        const item = resultItemFromRequest(request, finish);
+        resultItems.set(itemKey(item.channel.id, item.ts), item);
         void journal.working(request);
         limiter.start(worker, item);
         returner.watch(item).catch((error: unknown) => logger.log(`結果を見張れなかった: channel=${item.channel.id} ts=${item.ts}（${errorText(error)}）`));

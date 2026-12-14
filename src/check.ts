@@ -358,7 +358,7 @@ export async function runCheck(form: CheckForm, deps: CheckDeps, options: CheckO
       if (!parsed.ok) readErrors.push(`${where(names.channels)} が ${parsed.reason}`);
       else {
         channels = parsed.file;
-        if (isWrong(channels.allowedUsers)) readErrors.push(`${where(names.channels)} の allowed_users が並びでない`);
+        if (isWrong(channels.allowedUsers)) readErrors.push(`${where(names.channels)} の allowed_users（許可リスト）が並びでない`);
         if (isWrong(channels.channels)) readErrors.push(`${where(names.channels)} の channels が並びでない`);
         else {
           for (const c of channels.channels) {
