@@ -177,8 +177,7 @@ F1 の入口は `Receiver.handleMention(event)` の 1 つだけ（Slack の `app
 周の base: 37f268367d9828de9ee6b2976a8f9e9bb8a1b7c1
 関門: Verifier 1 f0fe0cb76e09091073f42560409f7350a107b465 反証=4
 関門: /code-review 1 f0fe0cb76e09091073f42560409f7350a107b465 指摘=9
-関門: Verifier 2 該当なし
-関門: /code-review 2 該当なし
+関門: 2 パス目 該当なし f0fe0cb76e09091073f42560409f7350a107b465
 関門: 狭いパス 該当なし
 受入基準: 1 満たす
 受入基準: 2 満たす
