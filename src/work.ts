@@ -39,6 +39,8 @@ export interface WorkItem {
   state(): RequestState;
   /** 依頼を終わりの状態に進める（終わりの状態からは戻さない）。 */
   finish(state: RequestState): void;
+  /** local の claude -p を止める指定（F5 の時間の上限。src/limit.ts が渡す）。 */
+  readonly signal?: AbortSignal | undefined;
 }
 
 /** F1 が受け付けた依頼（課題を立てて `対応中` にしたもの）を、F2 の依頼に写す。 */
@@ -134,7 +136,7 @@ export class Worker {
       result =
         item.channel.mode === "cloud"
           ? await this.deps.claude.cloud(prompt, { cwd: item.channel.workdir })
-          : await this.deps.claude.print(prompt, { cwd: item.channel.workdir });
+          : await this.deps.claude.print(prompt, item.signal === undefined ? { cwd: item.channel.workdir } : { cwd: item.channel.workdir, signal: item.signal });
     } catch (error) {
       return this.fail(item, `Claude Code を起動できない（${errorText(error)}）: ${where}`);
     }
