@@ -1,0 +1,150 @@
+# Issue #40 の計画: `npm install -g github:…` が prepare で落ちる（tsc: command not found）
+
+## 周の在り処
+
+- ブランチ: `issue/40-release-dist`
+- worktree: `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-40`
+- 切った元の参照: `origin/main`（`refs/remotes/origin/HEAD`。取り直した）
+- 起点コミット・周の base: `e26f353fd807971e59f0897f72ae30046d7a7559`
+- cruise の周（親 #39）。不在の周（出所: `/dev-loop:cruise 39 --absent` の起動・2026-12-14T07:29Z）。台帳は親だけが書く。
+- 並行の周: #30（C1 slackbot init。`src/` に init と config を足す）。この周は `src/` を触らない。
+- 版: PR ごとに上げない（タグで固定する。`.claude/dev-loop.md`）。この周ではタグを打たない（委譲文の指示）。
+
+## 使った線と出所
+
+出所: cruise の確かめた線（台帳 `issue-39`。利用者の確認（起動時・2026-12-14T07:28:01Z ＋ 再開時・07:30:42Z ＋ 再開時・08:00:20Z）。`マージ前の判断` は利用者の指示で 2026-12-14T08:17Z に新しい値へ）
+
+- 直す線: 既定
+- 仕様の穴: 推奨で決めて起票
+- 実機確認: 止まる
+- マージ: 関門を通ればマージ（マージは親がする。子はしない）
+- 周の途中の課題: 台帳に足して直す（台帳に足すのは親。子は起票して報告する）
+- マージ前の判断: 推奨で決めて起票（後退・未達を含む）
+- 割り目（手順 4・手順 6）: 割らない（cruise の周）
+
+## 決めた値（仕様の穴。#45 で利用者の確認待ち）
+
+- 穴: 要求「入れ方とコマンド」の `npm install -g github:spin-dd/slackbot#<タグ>` が、Q-F-004 の「npm の prepare でビルドする」のままでは今の npm で落ちる。
+- 選択肢: A（タグの commit にビルドした `dist/` を含める）／B（GitHub のリリースの tarball の URL から入れる。要求を変える）／C（global の git の入れ方を案内から外す。要求を変える）。
+- 決めた値: **A**（cruise の親が推奨で決めた。確認の Issue #45——閉じない・`Fixes` で指さない。`Refs #45`）。理由: 利用者が打つコマンドが要求のまま変わらず、npm の版の挙動に依らない。
+- **A の 2 つ目の句「`prepare` は `dist/` があればビルドを飛ばす」は、実機で効かなかった**（下の「実機確認」の rel1・M5）:
+  npm（pacote 21 の `git.js` `#prepareDir`）は、`package.json` の `scripts` に `postinstall`・`build`・`preinstall`・`install`・`prepack`・`prepare` のどれかがあると、
+  包む前に clone の中で `npm install --force` を走らせる。`-g` ではそれが global の形で走り、**clone そのものを global の置き場所に繋ぐ**（`lib/node_modules/slackbot` → 消えた clone への symlink）。
+  `prepare` がビルドを飛ばしても、入れた先は壊れる（`npm install` は 0 で終わり、`slackbot` が動かない）。
+- だから実装は A を次の形にした（実現の手段の違いで、利用者が打つコマンドも、タグの commit が `dist/` を含むことも、A のまま）:
+  **タグを打つ commit は `scripts/release-commit.mjs` で作り、ビルドした `dist/` を含め、`package.json` の `scripts` から上の 6 項目（`scripts/git-prepare-scripts.mjs`）を外す**。
+  main の `prepare`（`npm run build`）はそのまま（`npx github:spin-dd/slackbot` が main からビルドする）。`prepare` に「`dist/` があれば飛ばす」は入れない（どの経路でも効かず、手元の古い `dist/` を配る危険だけが増える）。
+  **このずれは #45 に印つきのコメントで知らせる**（閉じない）。
+- **main に `dist/` をコミットしない**（`.gitignore` のまま）。理由: (1) タグ無しの `npx github:spin-dd/slackbot`（main）は global でないので `prepare` のビルドが通る（実機確認 (b)）。
+  (2) main に生成物を置くと、PR ごとに `dist/` の差分が載り、`src/` と食い違った `dist/` が main に入りうる（鮮度を見る口が要る）。タグの commit はスクリプトで作り、`smoke:git` が鮮度を見る。
+  (3) main に `dist/` があっても、main の `package.json` は `prepare` を持つので `-g` は直らない（タグの commit で scripts を外すことは要る）。
+- Q-F-004 の扱い（`references/spec-gap.md` の「差し戻す」の 2 に従う。委譲文の指示）: 作業中の版の共有の表 `docs/v1/shared/qa.csv` に `Q-D-001`（起票元 `開発（#40）`・回答 `未回答`・状態 `確認中`）を 1 行足す。
+  Q-F-004 の行・`shared/infra.csv`「ソースの言語」・要求の文は直さない（直すのは req-loop）。
+
+## 変更範囲
+
+触る:
+
+- `package.json` — `scripts` に `smoke:git`・`release:commit` を足し、`verify` の最後に `npm run smoke:git` を足す（`prepare`・`build`・依存は変えない）
+- `scripts/release-commit.mjs` — リリースの commit を作る（新しく置く）
+- `scripts/git-install-smoke.mjs` — リリースの commit を git から `-g --prefix` で入れて確かめる（新しく置く）
+- `scripts/git-prepare-scripts.mjs` — npm に下ごしらえをさせる scripts の項目の一覧（上の 2 つが読む。新しく置く）
+- `CLAUDE.md` — 「実装」の `dist/` の扱い・入れ方の注意・「リリースの手順」を足し、「既知の課題（#40）」を消し、verify の手順に 5 を足す
+- `.claude/dev-loop.md` — #40 の行を今の形に直す
+- `docs/v1/shared/qa.csv` — `Q-D-001` を 1 行足す（spec-gap.md の「差し戻す」の 2）
+- `.claude/plans/issue-40.md` — この計画
+
+触らない:
+
+- `src/`・`test/`——並行の周 #30 が触る。この周の直しは配り方だけ
+- `.gitignore`（`dist/` は無視のまま）・`tsconfig*.json`・`package-lock.json`・`.github/workflows/ci.yml`（CI は `npm run verify` を回すだけなので、verify に足した `smoke:git` は CI でも回る）
+- `docs/v1/` の仕様と要求の文・`shared/infra.csv`・Q-F-004 の行
+- README（D1-7 の入れ方の手順は別の Issue）
+- タグを打つこと・GitHub への push のうちタグ（この周ではしない）
+
+仕様の振る舞い: 変える
+依存の追加・更新: あり
+プロパティテスト: なし（入力の空間が広い不変条件が無い。確かめるのは 1 つの commit の形と、それを入れた結果）
+差分テスト: なし（受入基準は「落ちる」を「入る」に変えるもの。今まで動いていた形（npm pack・npx・global でない入れ方）が動き続けることは、受入基準 3 の経路の実機確認で見る。旧い実装を正解にした比べ方の対象が無い）
+
+正本に起票する行: ,開発（#40）,`npm install -g github:spin-dd/slackbot#<タグ>`（要求「入れ方とコマンド」の第一の入れ方）が、今の npm では prepare のビルドで落ちます（Q-F-004 の「npm の prepare でビルドする」のままでは入れられません）。どう直しますか？,A: リリースのタグを打つ commit にビルドした dist/ を含め、その commit では npm にビルドをさせない（利用者が打つコマンドは変わらない。Q-F-004 の「prepare でビルド」は main と npx の形だけになる） / B: 入れ方を GitHub のリリースに置いた tarball の URL からにする（要求を変える） / C: global の git の入れ方を案内から外し、npx と global でない入れ方だけにする（要求を変える）,A,利用者が打つコマンドが要求のまま変わらず、npm の版の挙動に依らない。変わるのはリリースの手順（タグを打つ commit を scripts/release-commit.mjs で作る）だけ。推奨で決めて実装した（確認の Issue #45）,未回答,—,確認中,A はリリースのたびに手順が 1 つ増える（スクリプトで作る）。運用費は A・B・C で変わらない
+
+（同じ中身を `docs/v1/shared/qa.csv` に `Q-D-001` で足した——委譲文が spec-gap.md の「差し戻す」の 2 に従えと名指したため。spec-writeback.md は「表に書かない」とするので、食い違いを PR に書く）
+
+周の大きさ（同じことを述べている箇所の数）: 「タグの commit に dist/ を含め、scripts を外す」を述べる箇所は 5——`CLAUDE.md` の「リリースの手順」・`scripts/release-commit.mjs` の冒頭・`scripts/git-install-smoke.mjs` の冒頭・`scripts/git-prepare-scripts.mjs` の冒頭・`.claude/dev-loop.md` の 1 行。
+scripts の項目の一覧そのものは `scripts/git-prepare-scripts.mjs` の 1 箇所に寄せた。分けない理由: 作る側と確かめる側が同じ一覧を見ないと、片方だけ古くなる。
+
+## 乗るデプロイ経路
+
+- デプロイは無い（`.claude/dev-loop.md`）。CI は PR と main への push で `npm run verify`（この周で `smoke:git` が足される）。
+- main へのマージは配布にあたる（タグ無しの `npx github:spin-dd/slackbot`）。この周は main の `prepare`・`build`・`dist/` の扱いを変えないので、タグ無しの `npx` の中身は `scripts/` と `package.json` の `scripts` の 2 項目のほか変わらない。
+- タグで入れる形には、次のタグを `npm run release:commit` で作って打つまで届かない（タグはこの周では打たない）。
+
+## verify の受入基準
+
+| # | 不変条件（受入基準） | 破りうる経路 | どう守るか・どう確かめるか |
+| --- | --- | --- | --- |
+| 1 | （Issue のチェックリスト）リリースの手順で作ったタグの commit を `npm install -g --prefix <tmp> git+file://…#<タグ>` で入れると、0 で終わり、入れた先が実体のフォルダで、`slackbot --help` が 0 で終わる | (a) `-g` の git の形（npm の下ごしらえ = clone の中の global の `npm install`）(b) タグの commit の `package.json` に下ごしらえを起こす scripts が残る（`prepare` を「飛ばす」形を含む）(c) タグの commit に `dist/` が無い (d) commit がどの参照からも辿れない（npm が clone で取れない）(e) 既定の prefix・GitHub（codeload の tarball）から取る形 | `scripts/release-commit.mjs` が `dist/` を含め、6 項目を外す。`scripts/git-install-smoke.mjs` が (a)〜(d) を確かめる（`npm run smoke:git` は作業ツリーから作った commit で、`npm run smoke:git -- <タグ>` はそのタグで）。著者の陽性対照: base の形（dist 無し・prepare = build）は 127・`tsc: command not found`、A の字句どおり（prepare は飛ばす）は 0 で終わって入れた先が壊れた symlink。(e) は未証明（下） |
+| 2 | タグの commit の `dist/` は、同じ commit の `src/` をビルドした物と同じ（古い `dist/` を配らない） | (a) ビルドの後に `dist/` が書き換わる (b) 作業ツリーが HEAD と違う（commit していない変更・`src/` の新しいファイル）のまま release-commit を走らせる (c) HEAD が既にリリースの commit | `release-commit.mjs` は (b)・(c) で止まる。`git-install-smoke.mjs` が commit の `src/` を今の `node_modules` の tsc でビルドして `dist/` とバイトで比べる |
+| 3 | 今まで動いていた入れ方が動き続ける | (a) `npx github:spin-dd/slackbot`（main。dist 無し・prepare でビルド）(b) `npx github:…#<タグ>` (c) global でない `npm install github:…#<タグ>` (d) `npm pack` した物（`smoke:pack`）(e) main の `npm ci --ignore-scripts` → `npm run verify`（CI） | main の `prepare`・`build`・`files`・`bin` を変えない。(a)〜(c) は git+file の手元の代わりで実機確認、(d)・(e) は `npm run verify` |
+| 4 | `release-commit.mjs` は、ブランチ・作業ツリーの追跡しているファイル・git の index・タグを動かさない（commit の object を 1 つ足すだけ。`dist/` は作り直す） | (a) main の上で走らせる (b) 走らせた後の `git status`・`git rev-parse HEAD`・`git tag` | 一時の index（`GIT_INDEX_FILE`）と `commit-tree` で作る。走らせる前と後の `git rev-parse HEAD`・`git status --porcelain`・`git tag` を比べる |
+| 5 | リリースの手順（タグの commit に `dist/` を含める手順と、その検査）が `CLAUDE.md` にあり、書いたコマンドがそのとおりに動く | (a) 手順の順（release:commit → tag → smoke:git → push）(b) `npm run smoke:git -- <タグ>` の引数の渡り方 (c) 手順の文の事実（npm の下ごしらえの説明・タグ無しの `-g` は落ちる） | 著者が手順のとおりに一時の clone で走らせる（実機確認 (e)）。文の事実は pacote の `git.js` と実機確認 |
+| 6 | verify（CI）が、リリースの commit の形が `-g` で入ることを毎回確かめる | (a) `npm run verify` に `smoke:git` が入る (b) CI（ubuntu・Node 22 と LTS。git の名前の設定が無い・shallow の checkout）で走る (c) レジストリに繋がずに走る | `verify` の最後に `smoke:git`。一時のリポジトリの commit には名前を環境変数で渡す。作業ツリーの写しから作るので checkout の深さに依らない。PR の CI 2 本の緑で見る |
+| 7 | Q-F-004 を変えることを、spec-gap.md の「差し戻す」の 2 のとおり共有の Q&A 表に起票する（仕様の文は直さない） | (a) `docs/v1/shared/qa.csv` の形（spec-loop の `check-qa-csv.py`）(b) 番号が版をまたいで重ならない（`Q-D-` は今 0 件）(c) Q-F-004・infra.csv・要求の文を変えない | `Q-D-001` を 1 行足す。`check-qa-csv.py` が OK。差分が qa.csv の 1 行の追加だけ |
+| 8 | （依存の追加・更新: あり）Verifier が、追加・更新した包ごとの表を返す（この周は包を足さない・上げないので、0 行であることを `package.json` の依存と lockfile の差分で示す） | (a) `dependencies`・`devDependencies` (b) `package-lock.json` | 依存の欄と lockfile を触らない |
+
+必須要件の掛け算: 受入基準を Verifier と `/code-review` の両方に渡す × 1 パス目・2 パス目 = 4 つの受け渡し（2 パス目が「該当なし」なら 2 つ）。
+
+### この環境で証明できないもの（未証明）
+
+- 1 の (e): 既定の prefix の `npm install -g github:spin-dd/slackbot#<タグ>` そのもの（利用者の機械の global に入る・タグはこの周で打たない）。
+  pacote は github の形を codeload の tarball（`git archive` と同じ中身）で取って同じ `#prepareDir` に渡す（`pacote/lib/git.js` の `#clone`）ので、git+file と同じ判定を通ると読む。`.gitattributes` の `export-ignore` は無い。
+- npm の版: 確かめたのは npm 11.19.1（手元）と CI の Node 22・LTS に付く npm。利用者の npm がほかの版で、下ごしらえの条件（6 項目）が違えば外れる。
+
+### 生成物
+
+- 生成物あり: リリースの commit の `dist/`（`tsc` の出力）。鮮度は受入基準 2（`smoke:git` が同じ commit の `src/` のビルドと比べる）。main には置かない。
+- `docs/v1/shared/qa.csv` は手で書く表（生成物でない）。`package-lock.json` は触らない。
+
+## 未解決の判断・確認待ち
+
+- #45（A で決めた。利用者の確認待ち）。A の 2 つ目の句（prepare で飛ばす）を実装しなかったずれは #45 にコメントで知らせる。
+- `Q-D-001` が状態 `確認中` のまま共有の表にある間、spec-loop の `scaffold.py --check`（仕様レビューを抜ける条件 1）が 1 になる（spec-writeback.md の「同じリポジトリの表に足さない理由」）。この周の CI は scaffold を回さないので赤くならない。
+
+## 実機確認（手順 5。著者が回したもの）
+
+一時のフォルダは scratchpad の `i40exp/`。npm 11.19.1・Node.js 26.8.2・macOS。
+
+- base の赤（陽性対照）: base（e26f353）をそのまま clone して `npm install -g --prefix <tmp> git+file://…#e26f353` → 127・`sh: tsc: command not found`・bin 無し。
+- A の字句どおり（rel1）: prepare を `scripts/prepare.mjs`（`dist/bin.js` があれば飛ばす）にし、`dist/` を含めた commit → install は 0、`allowScripts` の警告、`lib/node_modules/slackbot` が `~/.npm/_cacache/tmp/git-clone…`（消えた clone）への symlink、`bin/slackbot` は壊れた symlink。
+- 直した形（`npm run smoke:git`、作業ツリーから）: 緑（dist 5 件が src のビルドと同じ・`--help` 0）。
+- 変異（作業ツリーの写しに当てて `node scripts/git-install-smoke.mjs`。worktree は変えない）:
+  - M1 release-commit が scripts を外さない → 1・「build・prepare が残っている」
+  - M2 M1 ＋ 検査 2 を外す → 1・install が 127（tsc が無い）
+  - M3 ビルドの後に `dist/cli.js` を書き換える → 1・「dist/ が src/ のビルドと違う: cli.js」
+  - M4 M2 ＋ 入れた先の検査を外す → 1・install が 127
+  - M5 A の字句どおり（prepare は飛ばす）＋ 検査 2 を外す → 1・「入れた先が実体のフォルダでない」
+- 経路（作業ツリーの写しを main の形の commit にし、release-commit で作った commit にタグ `v0.0.0-smoke` を打った一時のリポジトリ。`routes.sh`）:
+  (e) `-g --prefix` で git+file のタグ → install 0・`--help` 0（smoke のコードを通さない別の手順 `try.sh`）／
+  (a) 同じく main の形の commit → 127・`tsc: command not found`（タグ無しの `-g` は落ちるまま）／
+  (b) `npx git+file://…#<main の形>` --help → 0／(c) `npx git+file://…#<タグ>` --help → 0／(d) global でない `npm install git+file://…#<タグ>` → 0・`--help` 0
+
+## 関門の進捗（再開点）
+
+- 割り目（手順 4・手順 6）: 割らない（cruise の周）
+
+```dev-loop-gates
+周の base: e26f353fd807971e59f0897f72ae30046d7a7559
+```
+
+## 既知の限界・決着済みの論点
+
+| 論点 | 決着 | 理由 |
+| --- | --- | --- |
+| A の「prepare は dist/ があればビルドを飛ばす」 | 採らなかった（タグの commit の scripts から 6 項目を外す形にした） | 実機で、飛ばしても npm の下ごしらえが global の `npm install` で clone を繋いで壊す（rel1・M5）。利用者が打つコマンドとタグの commit が dist を含むことは A のまま。#45 に知らせる |
+| main に dist/ をコミットするか | しない | 上の「決めた値」の (1)〜(3) |
+| タグの commit を main に入れるか | 入れない（main の commit を親にした commit をタグだけが指す） | main の `package.json` は `prepare` を持つ必要がある（タグ無しの npx）。両立しない |
+| タグをこの周で打つか | 打たない | 委譲文の指示。手順と検査を用意し、手元の一時のリポジトリで示す |
+| `smoke:git` を verify に入れる | 入れた | 受入基準 1 の形を CI で毎回確かめる。レジストリに繋がない（依存が無く、下ごしらえも走らない） |
+| `smoke:git` の鮮度の比べ方は、今の `node_modules` の tsc でビルドする | 採った | 古いタグを新しい tsc で比べると違いうる。リリースの手順では直前に `npm ci` する |
+| Windows | 見ない | CI は ubuntu。`git+file://` のパスと bin の形は POSIX だけを書いた |
