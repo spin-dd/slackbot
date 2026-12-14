@@ -129,7 +129,11 @@ Issue #37 の受入基準（仕様 `docs/v1/spec/cli.md` の C4 のテストケ�
 
 ## 実機確認（手順 5。著者が回したもの）
 
-（実装の後に書く）
+- `npm ci --ignore-scripts`・`npm install --ignore-scripts --save-exact yaml@2.9.1`（run-serial 越し）: 入った。lockfile に増えた包は `yaml` だけ。
+- `npm run verify`（run-serial 越し）: 緑。テスト 57 件（C4-1〜C4-19 の 18 本と cli の 1 本を含む）・pack-smoke・git-install-smoke も緑（0943e45）。
+- 手で: 一時の HOME に設定を置き、`dist/cli.js` の `main` を本物の口で `check`・`check --cloud` を走らせた。偽のトークンは本物の Slack が `invalid_auth` で拒み（Slack への接続が誤り）、偽の GitHub のトークンは本物の GitHub が 401 で拒んだ（GitHub のトークンが誤り）。本物の gh（ログイン済み・spin-dd/slackbot を読める）・claude（claude.ai）・git（この worktree を作業フォルダにし、origin が github.com の spin-dd/slackbot）では通った。どちらも 1 で終わった。
+- 形式検査のモデル: 3 つとも `実装の対応` が無い（`formal-sync.py touched` は下で当てる）。
+- 実験なし（交絡を潰す実験はしていない）。
 
 ## 関門の進捗（再開点）
 
@@ -137,4 +141,11 @@ Issue #37 の受入基準（仕様 `docs/v1/spec/cli.md` の C4 のテストケ�
 
 ## 既知の限界・決着済みの論点
 
-（関門の前に書く）
+- 確かめなかった項目（無いファイル・読めないファイル・並びでない channels に依る項目、bot のトークンが無いか拒まれたときのチャンネルへの参加、gh にログインしていないときのリポジトリの読み、claude にログインしていないときのログインの種類）は 1 行も出さない。決着: 採った。理由: 仕様は「確かめず、重ねて名指さない」で、C4-17・C4-18 は名指さないことを求める。
+- クラウドの形の「GitHub のトークン」の書けるかは、題の無い本文の POST で見る（422 なら書ける）。決着: 仕様の穴 Q-D-002 として推奨 A で決めた（確認の Issue で利用者が確かめる）。課題は作られない。本物の GitHub の応えは未証明。
+- `apps.connections.open` はアプリのトークンを確かめるために呼ぶ。接続の URL を受け取るだけで WebSocket にはつながず、Slack に発言しない。決着: 採った（Slack への接続の項目は「トークンを Slack が拒む」で、アプリのトークンも拒まれうる）。
+- `.env` の値を囲む同じ引用符は外す。決着: 採った（仕様は引用符を決めていない。雛形は引用符を使わない。外さないとトークンを Slack が拒み、利用者に原因が見えない）。
+- `main` は check のときだけ Promise を返し、`check.ts`（と `yaml`）は check のときだけ読み込む。決着: 採った（入れた物に依存が無くても `init`・`--help` が動く。test/init.test.ts の C1-4 は `dist/` だけを置いて走らせる）。
+- `src/deps.ts` の `Deps` に Slack の読む口・HTTP の口を足さず、`check.ts` の `CheckDeps` に閉じた。決着: 採った（並行の周 #31 が `deps.ts`・`fakes.ts` を触る。後で寄せる。CLAUDE.md の「外の世界は deps.ts の口を通す」からの外れは PR に書く）。
+- C2（`start`）の起動の検査は、この周では作らない（Issue #37 の範囲の外）。
+- 本物の Slack・GitHub・gh・claude の応えの形は、テストでは偽物で確かめる（未証明の節）。実機確認で、偽のトークンで本物の Slack（invalid_auth）・GitHub（401）・本物の gh・claude・git に当てた結果は「実機確認」の節。
