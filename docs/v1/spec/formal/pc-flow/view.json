@@ -1,37 +1,33 @@
 {
- "states": [
-  { "when": { "nextStamp": "1", "stops": "0" }, "label": "bot に届いた依頼が 0 件（bot は止まっていない）" },
-  { "when": { "nextStamp": "1", "stops": "1" }, "label": "bot に届いた依頼が 0 件（bot が止まって起動し直した後）" },
-  { "when": { "nextStamp": "2", "stops": "0" }, "label": "bot に届いた依頼が 1 件（bot は止まっていない）" },
-  { "when": { "nextStamp": "2", "stops": "1" }, "label": "bot に届いた依頼が 1 件（bot が止まって起動し直した後）" },
-  { "when": { "nextStamp": "3", "stops": "0" }, "label": "bot に届いた依頼が 2 件（bot は止まっていない）" },
-  { "when": { "nextStamp": "3", "stops": "1" }, "label": "bot に届いた依頼が 2 件（bot が止まって起動し直した後）" },
-  { "when": { "nextStamp": "4", "stops": "0" }, "label": "bot に届いた依頼が 3 件（bot は止まっていない）" },
-  { "when": { "nextStamp": "4", "stops": "1" }, "label": "bot に届いた依頼が 3 件（bot が止まって起動し直した後）" },
-  { "when": { "nextStamp": "5", "stops": "0" }, "label": "bot に届いた依頼が 4 件（受け付け直しを含む。bot は止まっていない）" },
-  { "when": { "nextStamp": "5", "stops": "1" }, "label": "bot に届いた依頼が 4 件（受け付け直しを含む。bot が止まって起動し直した後）" },
-  { "when": { "nextStamp": "6", "stops": "0" }, "label": "bot に届いた依頼が 5 件（受け付け直しを含む。bot は止まっていない）" },
-  { "when": { "nextStamp": "6", "stops": "1" }, "label": "bot に届いた依頼が 5 件（受け付け直しを含む。bot が止まって起動し直した後）" },
-  { "when": { "nextStamp": "7", "stops": "0" }, "label": "bot に届いた依頼が 6 件（受け付け直しを含む。bot は止まっていない）" },
-  { "when": { "nextStamp": "7", "stops": "1" }, "label": "bot に届いた依頼が 6 件（受け付け直しを含む。bot が止まって起動し直した後）" }
- ],
- "actions": {
-  "Deliver": "メンションを受け取る",
-  "Redeliver": "同じ発言が届き直す",
-  "Write": "課題を立てるか続きの依頼のコメントを付ける",
-  "Enter": "順番に入る",
-  "Promote": "順番待ちの先頭が対応中に進む",
-  "LaunchFail": "Claude Code を起動できず失敗する",
-  "Post": "Claude Code が結果のコメントを付ける",
-  "NoResult": "結果のコメントを付けずに実行が終わる",
-  "Expire": "時間の上限が過ぎる",
-  "Result": "結果をスレッドに返す",
-  "Cut": "打ち切る",
-  "Die": "止められなかった実行が止まる",
-  "Reap": "上限を過ぎても止まらない実行を bot が止める",
-  "Stop": "bot が止まって起動し直す"
- },
- "skip": [
-  "Quiet"
- ]
+  "states": [
+    {"when": {"st": "[m1 |-> \"none\"]"}, "label": "依頼が届いていない"},
+    {"when": {"st": "[m1 |-> \"acc\"]"}, "label": "受け付けた"},
+    {"when": {"st": "[m1 |-> \"wrote\"]"}, "label": "課題に書いた"},
+    {"when": {"st": "[m1 |-> \"run\"]"}, "label": "対応中"},
+    {"when": {"st": "[m1 |-> \"done\"]", "live": "[m1 |-> TRUE]"}, "label": "結果を返した（実行はまだ動いている）"},
+    {"when": {"st": "[m1 |-> \"done\"]"}, "label": "結果を返した"},
+    {"when": {"st": "[m1 |-> \"cut\"]", "live": "[m1 |-> TRUE]"}, "label": "打ち切った（実行が止まっていない）"},
+    {"when": {"st": "[m1 |-> \"cut\"]"}, "label": "打ち切った"},
+    {"when": {"st": "[m1 |-> \"fail\"]"}, "label": "失敗した"},
+    {"when": {"st": "[m1 |-> \"lost\"]"}, "label": "課題を立てる前に bot が止まり、拾われなかった"},
+    {"when": {"st": "[m1 |-> \"ref\"]"}, "label": "断った"},
+    {"when": {"stops": "0"}, "label": "依頼が 2 件以上ある構成（bot は止まったことがない）"},
+    {"when": {"stops": "1"}, "label": "依頼が 2 件以上ある構成（bot が 1 度止まった）"}
+  ],
+  "actions": {
+    "Deliver": "依頼が届く",
+    "Redeliver": "同じ発言が Slack から送り直される",
+    "Write": "課題に書く（書けなければ失敗）",
+    "Start": "Claude Code に対応を頼む（頼めなければ失敗）",
+    "Post": "実行が結果のコメントを付ける",
+    "NoResult": "実行が結果のコメントを付けずに終わる",
+    "Expire": "時間の上限を過ぎる",
+    "Result": "結果を返す",
+    "Cut": "打ち切る",
+    "Reap": "結果を返した後の実行を止める",
+    "Die": "実行が止まる",
+    "Stop": "bot が止まる",
+    "Boot": "bot を起動し直す"
+  },
+  "skip": ["Quiet"]
 }

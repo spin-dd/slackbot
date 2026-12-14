@@ -1,36 +1,32 @@
 {
- "states": [
-  { "when": { "nextStamp": "1" }, "label": "受付に届いた依頼が 0 件" },
-  { "when": { "nextStamp": "2" }, "label": "受付に届いた依頼が 1 件" },
-  { "when": { "nextStamp": "3" }, "label": "受付に届いた依頼が 2 件" },
-  { "when": { "nextStamp": "4" }, "label": "受付に届いた依頼が 3 件" },
-  { "when": { "nextStamp": "5" }, "label": "受付に届いた依頼が 4 件（受け付け直しを含む）" }
- ],
- "actions": {
-  "Deliver": "メンションを受け取る",
-  "Redeliver": "同じ発言が届き直す",
-  "Write": "課題を立てるか続きの依頼のコメントを付ける",
-  "Enter": "順番に入る",
-  "Promote": "順番待ちの先頭に作業を頼む",
-  "BeginRun": "workflow が起動する",
-  "PostC": "作業が課題にコメントを付ける",
-  "EditC": "コメントに印が後から付く",
-  "Notice": "受付が印のコメントの知らせを受ける（前の版の判断だけ）",
-  "EndOk": "workflow が成功で終わる",
-  "EndTout": "workflow が取り消し（cancelled）で終わる",
-  "EndBad": "workflow が失敗で終わる",
-  "EndTmo": "workflow が時間切れ（timed_out）で終わる",
-  "EndRun": "workflow が終わる（成功・取り消し・時間切れ・失敗のどれか）",
-  "Rerun": "利用者が workflow をやり直す",
-  "HandleR": "受付が workflow の終わりの知らせを受ける",
-  "DupR": "GitHub が同じ終わりの知らせを送り直す",
-  "Drop": "終わりの知らせが失われる",
-  "Timeout": "待つ時間を過ぎた作業中の依頼を失敗にする",
-  "Halt": "受付の処理が応答の後に途中で止まる",
-  "Patrol": "見回りが止まった依頼を失敗にする",
-  "Stray": "作業を頼むコメントで起動した実行でない実行の終わりの知らせが届く"
- },
- "skip": [
-  "Quiet"
- ]
+  "states": [
+    {"when": {"st": "[m1 |-> \"none\"]"}, "label": "依頼が届いていない"},
+    {"when": {"st": "[m1 |-> \"acc\"]", "halted": "[m1 |-> TRUE]"}, "label": "受け付けた（受付の処理が止まっている）"},
+    {"when": {"st": "[m1 |-> \"acc\"]"}, "label": "受け付けた"},
+    {"when": {"st": "[m1 |-> \"wrote\"]", "halted": "[m1 |-> TRUE]"}, "label": "課題に書いた（受付の処理が止まっている）"},
+    {"when": {"st": "[m1 |-> \"wrote\"]"}, "label": "課題に書いた"},
+    {"when": {"st": "[m1 |-> \"work\"]"}, "label": "作業中"},
+    {"when": {"st": "[m1 |-> \"done\"]"}, "label": "結果を返した"},
+    {"when": {"st": "[m1 |-> \"cut\"]"}, "label": "打ち切った"},
+    {"when": {"st": "[m1 |-> \"fail\"]"}, "label": "失敗した"},
+    {"when": {"st": "[m1 |-> \"ref\"]"}, "label": "断った"},
+    {"when": {"lost": "0"}, "label": "依頼が 2 件以上ある構成（知らせは失われていない）"},
+    {"when": {"lost": "1"}, "label": "依頼が 2 件以上ある構成（知らせが 1 つ失われた）"}
+  ],
+  "actions": {
+    "Deliver": "依頼が届く",
+    "Redeliver": "同じ発言が Slack から送り直される",
+    "Write": "課題に書く（書けなければ失敗、処理が止まることもある）",
+    "Start": "作業を頼むコメントを付けて作業中に進める（処理が止まることもある）",
+    "BeginRun": "workflow が起動する（起動しないこともある）",
+    "PostC": "作業が結果のコメントを付ける",
+    "EndRun": "作業が終わり、終わりの知らせが出る",
+    "Renotice": "同じ知らせの送り直しか workflow のやり直しが起きる",
+    "Lose": "知らせが失われる",
+    "HandleEnd": "受付が終わりの知らせを受ける",
+    "Stray": "無関係な実行の終わりの知らせが届く",
+    "Expire": "待つ時間を過ぎる",
+    "Patrol": "見回りが失敗にする"
+  },
+  "skip": ["Quiet"]
 }
