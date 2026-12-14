@@ -6,6 +6,7 @@ import { createConfigStore } from "./config.js";
 import { createTemplates, nodeInitFs, type InitForm, type InitFs } from "./init.js";
 import { createRealClock, createRealExit, createRealHttp, createRealProcessRunner, createRealProcessTable, createRealStopSignals } from "./real.js";
 import { createRealWebSocket } from "./slack-real.js";
+import type { ServiceDeps, SupervisorDeps } from "./service.js";
 import type { StartDeps } from "./start.js";
 
 export interface CliIo {
@@ -21,6 +22,16 @@ export interface CliEnv {
   check?: Partial<Omit<CheckDeps, "store">>;
   /** start が使う口（設定のフォルダを読む口とホームのフォルダは home から作る）。省けば本物。 */
   start?: Partial<Omit<StartDeps, "store" | "home">>;
+  /** service（C3）が使う口。省けば本物。 */
+  service?: CliServiceEnv;
+}
+
+/** service（C3）の install・uninstall・見張り役（run）・常駐の bot（bot）が使う口。省けば本物。 */
+export interface CliServiceEnv extends Partial<Omit<ServiceDeps, "store" | "home">> {
+  /** 見張り役（service run）の口。 */
+  supervisor?: Partial<SupervisorDeps>;
+  /** 常駐の bot（service bot）で、捕まえていない例外を異常終了の値で終わらせる受け手を置く。 */
+  installCrashExit?: () => void;
 }
 
 /** 使い方の誤り（引数なし・知らないサブコマンド・知らない指定）の終了コード。値は実装で決める（cli.md「共通」）。 */
@@ -39,6 +50,8 @@ Slack の依頼を、チャンネルごとの GitHub リポジトリの課題に
   check           PC の形の設定を 1 項目ずつ確かめる（読むだけで、設定・Slack・GitHub を書き換えない）
   check --cloud   クラウドの形の設定（~/.config/slackbot/cloud/）を確かめる
   start           PC の形の bot を動かす（設定を確かめ、Slack につないで依頼を待つ。止めるときは Ctrl-C）
+  service install    ログインしたら bot が起動する常駐の設定を作り、bot を起動する（macOS）
+  service uninstall  常駐を止めて、常駐の設定を消す（.env・channels.yml は残す）
 
 指定:
   -h, --help    この使い方を表示する
@@ -61,6 +74,7 @@ export function main(argv: readonly string[], io: CliIo, env: CliEnv = {}): numb
   if (first === "init") return init(rest, io, env);
   if (first === "check") return check(rest, io, env);
   if (first === "start") return start(rest, io, env);
+  if (first === "service") return service(rest, io, env);
   io.stderr(`知らないコマンドか指定: ${first}\n\n${USAGE}`);
   return EXIT_USAGE;
 }
@@ -189,4 +203,87 @@ async function runStartCommand(deps: StartDeps, io: CliIo): Promise<number> {
     io.stderr(`bot が途中で止まった: ${error instanceof Error ? error.message : String(error)}\n`);
     return EXIT_FAILURE;
   }
+}
+
+// ---- C3 slackbot service（#38）。上の塊を書き換えずに、末尾に別の塊で置く。----
+
+function service(args: readonly string[], io: CliIo, env: CliEnv): number | Promise<number> {
+  const [sub, ...rest] = args;
+  if (rest.length > 0 || (sub !== "install" && sub !== "uninstall" && sub !== "run" && sub !== "bot")) {
+    io.stderr(`知らないコマンドか指定: service${args.length > 0 ? ` ${args.join(" ")}` : ""}\n\n${USAGE}`);
+    return EXIT_USAGE;
+  }
+  if (sub === "bot") return serviceBot(io, env);
+  if (sub === "run") return serviceRun(io, env);
+  return serviceInstallOrUninstall(sub, io, env);
+}
+
+/** 入れた slackbot の場所（このプロセスの入口のファイルの realpath）。 */
+async function scriptLocation(): Promise<string> {
+  const entry = process.argv[1];
+  if (entry === undefined || entry === "") throw new Error("slackbot の場所が分からない");
+  return realpath(entry);
+}
+
+async function serviceInstallOrUninstall(sub: "install" | "uninstall", io: CliIo, env: CliEnv): Promise<number> {
+  try {
+    const s = env.service ?? {};
+    const home = env.home ?? homedir();
+    const { createNodeServiceFs } = await import("./service-real.js");
+    const deps: ServiceDeps = {
+      platform: s.platform ?? process.platform,
+      home,
+      uid: s.uid ?? process.getuid?.() ?? -1,
+      store: createConfigStore({ home }),
+      proc: s.proc ?? createRealProcessRunner(),
+      realpath: s.realpath ?? ((p: string) => realpath(p)),
+      fs: s.fs ?? createNodeServiceFs(),
+      table: s.table ?? createRealProcessTable(),
+      clock: s.clock ?? createRealClock(),
+      nodePath: s.nodePath ?? process.execPath,
+      scriptPath: s.scriptPath ?? (await scriptLocation()),
+      pathEnv: "pathEnv" in s ? s.pathEnv : process.env.PATH,
+    };
+    const { runInstall, runUninstall } = await import("./service.js");
+    return await (sub === "install" ? runInstall(io, deps) : runUninstall(io, deps));
+  } catch (error) {
+    io.stderr(`slackbot service ${sub} が途中で止まった: ${error instanceof Error ? error.message : String(error)}\n`);
+    return EXIT_FAILURE;
+  }
+}
+
+/** 見張り役（launchd が起こす。使い方の文には出さない）。 */
+async function serviceRun(io: CliIo, env: CliEnv): Promise<number> {
+  try {
+    const s = env.service?.supervisor ?? {};
+    let spawner: Pick<SupervisorDeps, "spawnBot" | "terminate"> | undefined;
+    if (s.spawnBot === undefined || s.terminate === undefined) {
+      const { createRealBotSpawner } = await import("./service-real.js");
+      spawner = createRealBotSpawner(env.service?.nodePath ?? process.execPath, env.service?.scriptPath ?? (await scriptLocation()));
+    }
+    const deps: SupervisorDeps = {
+      spawnBot: s.spawnBot ?? spawner!.spawnBot,
+      terminate: s.terminate ?? spawner!.terminate,
+      signals: s.signals ?? createRealStopSignals(),
+      clock: s.clock ?? createRealClock(),
+      log: s.log ?? ((line: string) => io.stderr(`${line}\n`)),
+    };
+    const { runSupervisor } = await import("./service.js");
+    return await runSupervisor(deps);
+  } catch (error) {
+    io.stderr(`slackbot service: 見張り役が途中で止まった: ${error instanceof Error ? error.message : String(error)}\n`);
+    return EXIT_FAILURE;
+  }
+}
+
+/** 常駐の bot（見張り役が起こす。使い方の文には出さない）: 捕まえていない例外を異常終了の値にしてから start と同じに動く。 */
+async function serviceBot(io: CliIo, env: CliEnv): Promise<number> {
+  try {
+    if (env.service?.installCrashExit !== undefined) env.service.installCrashExit();
+    else (await import("./service-real.js")).installRealCrashExit();
+  } catch (error) {
+    io.stderr(`bot を動かす準備ができない: ${error instanceof Error ? error.message : String(error)}\n`);
+    return EXIT_FAILURE;
+  }
+  return start([], io, env);
 }
