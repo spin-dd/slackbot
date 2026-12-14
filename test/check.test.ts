@@ -28,6 +28,8 @@ interface World {
   git: Map<string, string>;
   /** クラウドの形の GitHub のトークンで、課題を読めるか・書けるか。 */
   token: { read: boolean; write: boolean };
+  /** GitHub の口が、本物の fetch のようにトークンの値を含む文を投げる。 */
+  githubThrowsWithToken: boolean;
   /** 作られた課題とコメントの数（増えてはならない）。 */
   created: number;
 }
@@ -45,6 +47,7 @@ function newWorld(): World {
       ["/work/two", "https://github.com/Octo/Two"],
     ]),
     token: { read: true, write: true },
+    githubThrowsWithToken: false,
     created: 0,
   };
 }
@@ -72,6 +75,9 @@ class FakeHttp implements HttpClient {
       }
       if (method.startsWith("chat.")) w.created++;
       return json(200, { ok: false, error: "unknown_method" });
+    }
+    if (w.githubThrowsWithToken && req.url.startsWith("https://api.github.com/")) {
+      throw new TypeError(`Headers.append: "${req.headers.Authorization}" is an invalid header value.`);
     }
     const m = /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)\/issues(?:\?.*)?$/.exec(req.url);
     if (m) {
@@ -400,6 +406,16 @@ test("C4-10: クラウドの形で署名の鍵が空なら署名の鍵の項目�
   assert.equal(l?.status, "誤り");
   assert.match(l!.text, /SLACK_SIGNING_SECRET/);
   assert.doesNotMatch(l!.text, /SLACK_BOT_TOKEN/);
+});
+
+test("C4-4: クラウドの形で GitHub に届かなかったときの文にも、GitHub のトークンの値を出さない", async (t) => {
+  const world = newWorld();
+  world.githubThrowsWithToken = true;
+  const r = await check(tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS }), world, ["check", "--cloud"]); // check() がトークンの値が出ないことを見る
+  assert.notEqual(r.code, 0);
+  assert.equal(line(r, "GitHub のトークン")?.status, "届かなかった");
+  // 陽性対照: 偽の GitHub は実際にトークンを含む文を投げている
+  await assert.rejects(new FakeHttp(world).request({ method: "GET", url: "https://api.github.com/repos/octo/one/issues", headers: { Authorization: "Bearer ghp-secret-token" } }), /ghp-secret-token/);
 });
 
 test("C4-10: クラウドの形で署名の鍵の欄が無いときも、署名の鍵の項目が誤りになり、0 以外で終わる", async (t) => {
