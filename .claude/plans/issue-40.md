@@ -21,6 +21,10 @@
 - 周の途中の課題: 台帳に足して直す（台帳に足すのは親。子は起票して報告する）
 - マージ前の判断: 推奨で決めて起票（後退・未達を含む）
 - 割り目（手順 4・手順 6）: 割らない（cruise の周）
+- 1 パス目の起点（先に渡した関門の時点の HEAD）: `a394a2d59bc41efeb5f055ac75e72c292d839725`
+- 1 パス目: Verifier（dev-loop:dev-loop-verifier・sonnet）反証 3 件（V1-A〜C。C は 2 つに分けて採否の表では 4 行）・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-40-verifier-1-20261214T083610Z.md`／/code-review（medium）指摘 4 件・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-40-code-review-1-20261214T083610Z.md`。差し戻し: あり（直すの行 3 件: CR1-1・V1-B/CR1-3・V1-C1）
+- /code-review には文面を貼らず、指示のファイル（`i40-review-1-prompt.md`・177 行）を読ませた。報告の 2 行目で 177 行を全部読んだと返った（SKILL.md の「`/code-review` は貼る」から外れた。読んだ行数で照合した）
+- 1 パス目の指摘対応: 下の採否の表の直すの 3 行。直す前に赤・直した後に緑（V1-B: 無視している `src/build/q.ts` を置いて a394a2d の release-commit は 0 で commit を作り、直した版は 1 で止まる——`i40exp/ign.sh`）。`npm run verify` 緑（21 件・pack-smoke・git-install-smoke）
 
 ## 決めた値（仕様の穴。#45 で利用者の確認待ち）
 
@@ -148,3 +152,19 @@ scripts の項目の一覧そのものは `scripts/git-prepare-scripts.mjs` の 
 | `smoke:git` を verify に入れる | 入れた | 受入基準 1 の形を CI で毎回確かめる。レジストリに繋がない（依存が無く、下ごしらえも走らない） |
 | `smoke:git` の鮮度の比べ方は、今の `node_modules` の tsc でビルドする | 採った | 古いタグを新しい tsc で比べると違いうる。リリースの手順では直前に `npm ci` する |
 | Windows | 見ない | CI は ubuntu。`git+file://` のパスと bin の形は POSIX だけを書いた |
+
+### 1 パス目の採否の表
+
+関門 1 パス目の起点（先に渡した関門の時点の HEAD）: `a394a2d59bc41efeb5f055ac75e72c292d839725`。直す線: 既定。
+
+| # | 指摘 | 出所 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- | --- | --- |
+| CR1-1 | release-commit の最後の案内「smoke で確かめてからタグを打つ」の順では、smoke が参照の無い commit を拒むので必ず落ちる。CLAUDE.md の手順の順とも食い違う | /code-review 1 | 示せる（案内どおり `git-install-smoke.mjs <sha>` → 1・「どの参照からも辿れない」） | 5（書いたコマンドがそのとおりに動く） | 直す（案内を「タグを打ってから `npm run smoke:git -- <タグ>`。赤なら `git tag -d`」に） |
+| CR1-2 | `.claude/dev-loop.md` の「タグの commit が dist/ を含むときだけ動く」は必要条件だけで、scripts を外すことを書いていない | /code-review 1 | 示せない（文は偽でない。読み違えの形） | 無し | 残課題 |
+| V1-B・CR1-3 | release-commit の未追跡の検査が、無視している `src/` のファイル（`src/build/x.ts`）を見ず、HEAD に無い物を dist/ に入れる | Verifier 1・/code-review 1 | 示せる（a394a2d の版で 0・commit に `dist/build/q.js`） | 2（経路 (b)。release-commit が止まるはず） | 直す（`--ignored` も見る） |
+| V1-C1 | CLAUDE.md の `git switch --detach` の行の注記「commit していない変更があると止まる」は switch の挙動として偽（止めるのは release:commit） | Verifier 1 | 示せる（switch は衝突しない変更を持ったまま通る） | 5（手順の文の事実） | 直す（注記を release:commit の行へ移す） |
+| V1-A | 手元の git が `commit.gpgsign=true` で署名に失敗する設定だと、smoke:git（verify）の一時のリポジトリの commit が落ちる | Verifier 1 | 示せる（`GIT_CONFIG_*` で gpgsign と `/usr/bin/false`） | 無し（6 は CI。CI には無い設定） | 残課題 |
+| V1-C2 | node_modules が symlink の作業ツリーでは、引数なしの smoke:git が `ERR_FS_EISDIR` の生のスタックで落ちる | Verifier 1 | 示せる（Verifier の clone） | 無し（worktree の node_modules は実体。CI も実体） | 残課題 |
+| CR1-4 | `git archive \| tar -x` の終了コードは tar だけで、archive の失敗が SmokeError でない ENOENT で落ちる（赤にはなる） | /code-review 1 | 示せない（object の欠けたリポジトリが要る） | 無し | 残課題 |
+| V1-12 | 受入基準 3 は「振る舞いを変えない」に近いが差分テストが `なし`（Verifier は反証としない参考） | Verifier 1 | 示せない | 無し | 残課題（main の prepare・build・files・bin は不変で、経路 (a)〜(c) は実機確認） |
+

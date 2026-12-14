@@ -53,9 +53,9 @@ devDependencies（typescript）が入らずに `prepare` のビルドが落ち�
 だから、タグを打つ commit は main の commit を親にして、**ビルドした `dist/` を含め、`package.json` の `scripts` から一覧の項目を外す**。この commit は main に入れない（タグだけが指す）。
 
 ```bash
-git switch --detach <main のタグにしたい commit>   # 作業ツリーを HEAD と同じにする（commit していない変更があると止まる）
+git switch --detach <main のタグにしたい commit>   # タグにしたい main の commit に移る
 npm ci --ignore-scripts
-npm run release:commit                # HEAD をビルドし、dist/ を含めた commit を作って SHA を出す（ブランチ・index は動かさない）
+npm run release:commit                # HEAD をビルドし、dist/ を含めた commit を作って SHA を出す（ブランチ・index は動かさない。commit していない変更か src/ の追跡していないファイル（無視している物も）があると止まる）
 git tag -a <タグ> <出た SHA> -m "slackbot <タグ>"
 npm run smoke:git -- <タグ>            # そのタグを git+file から -g --prefix で入れて slackbot --help を見る・dist/ が src/ のビルドと同じかを見る
 git push origin <タグ>                 # smoke:git が緑のときだけ。赤なら git tag -d <タグ>

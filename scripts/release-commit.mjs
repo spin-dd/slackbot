@@ -46,7 +46,8 @@ const head = git(["rev-parse", "--verify", "HEAD^{commit}"]).trim();
 
 // ビルドは作業ツリーの src/ から作るので、HEAD と作業ツリーが違えば、HEAD と違う中身の dist/ を含めてしまう。
 const dirty = git(["status", "--porcelain", "--untracked-files=no"]).trim();
-const untrackedSrc = git(["status", "--porcelain", "--untracked-files=all", "--", "src"]).trim();
+// src/ の追跡していないファイルは、無視している物（.gitignore の build/ など）も tsc が拾って dist/ に入れるので、--ignored でも見る。
+const untrackedSrc = git(["status", "--porcelain", "--untracked-files=all", "--ignored", "--", "src"]).trim();
 if (dirty !== "" || untrackedSrc !== "") {
   fail(`commit していない変更がある（HEAD の中身でビルドするため、作業ツリーを HEAD と同じにしてから走らせる）:\n${dirty}\n${untrackedSrc}`.trim());
 }
@@ -86,7 +87,7 @@ try {
   const commit = git(["commit-tree", tree, "-p", head], { input: `${message}\n` }).trim();
   console.log(`release-commit: ${commit}`);
   console.log(`（${head.slice(0, 7)} を親にして dist/ を含めた。外した scripts: ${removed.join("・") || "なし"}。ブランチは動かしていない）`);
-  console.log(`次に: node scripts/git-install-smoke.mjs ${commit.slice(0, 12)} で確かめてから、git tag -a <タグ> ${commit.slice(0, 12)} を打つ`);
+  console.log(`次に: git tag -a <タグ> ${commit.slice(0, 12)} -m "slackbot <タグ>" を打ち、npm run smoke:git -- <タグ> で確かめる（赤なら git tag -d <タグ>。push は緑のときだけ）`);
 } finally {
   rmSync(work, { recursive: true, force: true });
 }
