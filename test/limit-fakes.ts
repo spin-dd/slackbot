@@ -8,11 +8,13 @@ export async function settle(): Promise<void> {
 }
 
 /**
- * 手で進める時計。sleep は、時計がその時刻まで進んだときに起きる。
- * advance は途中で起きる待ちをその時刻に順に起こし、sleepPC は PC のスリープ（時計だけが飛び、待ちは戻った時刻にまとめて起きる）を演じる。
+ * 手で進める時計。now は壁の時計、sleep は単調時計で数える（node のタイマーと同じく、PC のスリープの間は進まない）。
+ * advance は両方を進め、途中で起きる待ちをその時刻に順に起こす。sleepPC は PC のスリープ（壁の時計だけが飛び、待ちは起きない）を演じる。
  */
 export class ManualClock implements Clock {
   private t: number;
+  /** 単調時計（スリープの間は進まない）。 */
+  private mono = 0;
   private waiters: { at: number; resolve: () => void }[] = [];
 
   constructor(start: Date) {
@@ -24,36 +26,36 @@ export class ManualClock implements Clock {
   }
 
   sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => this.waiters.push({ at: this.t + ms, resolve }));
+    return new Promise((resolve) => this.waiters.push({ at: this.mono + ms, resolve }));
   }
 
-  /** 始まりからの経過（ミリ秒）がちょうど ms になるまで進める。 */
+  /** 始まりからの壁の時計の経過（ミリ秒）がちょうど ms になるまで進める。 */
   async advanceTo(start: Date, ms: number): Promise<void> {
     await this.advance(start.getTime() + ms - this.t);
   }
 
-  /** 時計を ms 進める。途中で起きる待ちは、その時刻に順に起こす。 */
+  /** 時計を ms 進める（壁の時計と単調時計の両方）。途中で起きる待ちは、その時刻に順に起こす。 */
   async advance(ms: number): Promise<void> {
-    const end = this.t + ms;
+    const end = this.mono + ms;
     for (;;) {
       await settle();
       let next: { at: number; resolve: () => void } | undefined;
       for (const w of this.waiters) if (w.at <= end && (next === undefined || w.at < next.at)) next = w;
       if (next === undefined) break;
       this.waiters.splice(this.waiters.indexOf(next), 1);
-      this.t = Math.max(this.t, next.at);
+      const step = Math.max(0, next.at - this.mono);
+      this.mono += step;
+      this.t += step;
       next.resolve();
     }
-    this.t = end;
+    this.t += end - this.mono;
+    this.mono = end;
     await settle();
   }
 
-  /** PC のスリープ: 時計が ms 飛び、その間に起きるはずだった待ちは戻った時刻にまとめて起きる。 */
+  /** PC のスリープ: 壁の時計だけが ms 飛ぶ。単調時計は進まないので、待ちは起きない（戻った後に advance で進めると起きる）。 */
   async sleepPC(ms: number): Promise<void> {
     this.t += ms;
-    const due = this.waiters.filter((w) => w.at <= this.t);
-    this.waiters = this.waiters.filter((w) => w.at > this.t);
-    for (const w of due) w.resolve();
     await settle();
   }
 }

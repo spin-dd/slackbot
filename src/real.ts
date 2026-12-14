@@ -58,7 +58,7 @@ export function createRealProcessRunner(env: Env = process.env): ProcessRunner {
           if (error.code !== "EPIPE") reject(error);
         });
         child.stdin.end(options.input ?? "");
-        if (options.signal !== undefined) stopOnAbort(child, options.signal);
+        if (options.signal !== undefined) stopOnAbort(child, options.signal, (code) => resolve({ code: code ?? 1, stdout, stderr }));
       });
     },
   };
@@ -120,9 +120,10 @@ export const STOP_KILL_AFTER_MS = 5_000;
 
 /**
  * 止める指定が出たら子を止める: SIGTERM を送り、STOP_KILL_AFTER_MS たっても終わらなければ SIGKILL を送る。
- * 止まったかは呼び出しの Promise（close で返る）で分かる。子が終わったら待ちを外す。
+ * 止まったかは呼び出しの Promise で分かる: 止める指定の後は、子が終わった（exit）時点で返す——孫が標準出力を握っていて close が来なくても、
+ * 子が止まったことを「止められなかった」と読まない。子が終わったら待ちを外す。
  */
-function stopOnAbort(child: ChildProcess, signal: AbortSignal): void {
+function stopOnAbort(child: ChildProcess, signal: AbortSignal, onStoppedExit: (code: number | null) => void): void {
   let timer: NodeJS.Timeout | undefined;
   const stop = () => {
     if (child.exitCode !== null || child.signalCode !== null) return;
@@ -132,9 +133,10 @@ function stopOnAbort(child: ChildProcess, signal: AbortSignal): void {
     }, STOP_KILL_AFTER_MS);
     timer.unref();
   };
-  child.on("close", () => {
+  child.on("exit", (code) => {
     signal.removeEventListener("abort", stop);
     if (timer !== undefined) clearTimeout(timer);
+    if (signal.aborted) onStoppedExit(code);
   });
   if (signal.aborted) stop();
   else signal.addEventListener("abort", stop, { once: true });

@@ -214,8 +214,12 @@ export class Limiter {
       } catch (error) {
         this.log(`結果を返す口が投げた: ${where}（${errorText(error)}）`);
       }
-      if (run !== undefined && !run.ended) await this.stop(run, `結果を返した後・${where}`);
-      return;
+      if (TERMINAL_STATES.has(item.state())) {
+        if (run !== undefined && !run.ended) await this.stop(run, `結果を返した後・${where}`);
+        return;
+      }
+      // 結果を返す口が依頼を終わりの状態にしなかった（投げた、など）: 対応中のまま残すとチャンネルが断られ続けるので打ち切る。
+      this.log(`結果を返す口の後も依頼が ${item.state()} のままなので打ち切る: ${where}`);
     }
 
     item.finish("打ち切った");
@@ -240,24 +244,30 @@ export class Limiter {
 
   /** スレッドと課題に「打ち切った」を 1 回ずつ書く。書けなくても送り直さず、ログに残す（Q-S-066・F5 エラー）。 */
   private async writeAborted(item: WorkItem): Promise<void> {
-    try {
-      await this.deps.slack.postMessage({
-        channel: item.channel.id,
-        threadTs: item.threadTs,
-        text: abortedReply(item.issue.number, item.issue.url),
-      });
-    } catch (error) {
-      this.log(`打ち切りをスレッドに返せなかった（送り直さない）: channel=${item.channel.id} thread=${item.threadTs}（${errorText(error)}）`);
-    }
+    // 2 つの書き先は並べて書く——片方が応えなくても、もう片方に書く（L4）。
+    const thread = (async () => {
+      try {
+        await this.deps.slack.postMessage({
+          channel: item.channel.id,
+          threadTs: item.threadTs,
+          text: abortedReply(item.issue.number, item.issue.url),
+        });
+      } catch (error) {
+        this.log(`打ち切りをスレッドに返せなかった（送り直さない）: channel=${item.channel.id} thread=${item.threadTs}（${errorText(error)}）`);
+      }
+    })();
     const where = `repo=${item.channel.repo} issue=#${item.issue.number}`;
-    try {
-      const r = await this.deps.github.gh(["issue", "comment", String(item.issue.number), "--repo", item.channel.repo, "--body-file", "-"], {
-        input: abortedIssueText(item.issue.number),
-      });
-      if (r.code !== 0) this.log(`打ち切りを課題に書けなかった（gh が ${r.code} で終わった）: ${where}（${oneLine(r.stderr)}）`);
-    } catch (error) {
-      this.log(`打ち切りを課題に書けなかった（gh を走らせられない）: ${where}（${errorText(error)}）`);
-    }
+    const issue = (async () => {
+      try {
+        const r = await this.deps.github.gh(["issue", "comment", String(item.issue.number), "--repo", item.channel.repo, "--body-file", "-"], {
+          input: abortedIssueText(item.issue.number),
+        });
+        if (r.code !== 0) this.log(`打ち切りを課題に書けなかった（gh が ${r.code} で終わった）: ${where}（${oneLine(r.stderr)}）`);
+      } catch (error) {
+        this.log(`打ち切りを課題に書けなかった（gh を走らせられない）: ${where}（${errorText(error)}）`);
+      }
+    })();
+    await Promise.all([thread, issue]);
   }
 
   /** 止める指定を出し、STOP_WAIT_MS のうちに claude -p の呼び出しが終わらなければ、止められなかったとしてログに残す。 */

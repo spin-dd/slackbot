@@ -188,8 +188,9 @@ test("F5-11: 対応を頼んでから 59 秒の時刻に結果のコメントが
   await s.mention(CLOUD_A, 1);
   const body = `${resultMarker("C0A", ts(1))}\n[slackbot-summary]\nなおした`;
   s.proc.ghView = () => commentsJson([{ body, createdAt: at(59) }]);
-  await s.clock.advanceTo(START, 58_000);
-  await s.clock.sleepPC(4_000); // 見張りが 62 秒の時点で起きる
+  await s.clock.advanceTo(START, 60_000);
+  await s.clock.sleepPC(1_000); // 1 秒スリープし、見張りの待ち（残り 1 秒）は戻った後に起きる——壁の時計で 62 秒の時点
+  await s.clock.advance(1_000);
   await s.limiter.settled();
   assert.equal(s.results.length, 1);
   assert.equal(s.results[0]!.comment.createdAt, at(59));
@@ -203,8 +204,11 @@ test("F5-12: 対応中に PC が 2 分スリープし、その間に結果のコ
   await s.mention(CLOUD_A, 1);
   await s.clock.advanceTo(START, 10_000);
   await s.clock.sleepPC(120_000);
+  assert.equal(s.request(1).state, "対応中"); // タイマーはスリープの間は進まない
+  // 戻ってから見張りの刻み（CHECK_INTERVAL_MS）のうちに気づいて打ち切る。
+  await s.clock.advance(CHECK_INTERVAL_MS);
+  assert.equal(s.request(1).state, "打ち切った"); // settled より前に見る（刻みが無いと見張りが残って settled が返らない）
   await s.limiter.settled();
-  assert.equal(s.request(1).state, "打ち切った");
   assert.equal(count(s.thread(1), ABORT_A1), 1);
   assert.deepEqual(s.issueComments(), [ABORT_A1_ISSUE]);
 });
@@ -215,8 +219,9 @@ test("F5-13: 対応中に PC が 2 分スリープし、対応を頼んでから
   s.proc.ghView = () => commentsJson([{ body: `${resultMarker("C0A", ts(1))}\n結果`, createdAt: at(50) }]);
   await s.clock.advanceTo(START, 10_000);
   await s.clock.sleepPC(120_000);
+  await s.clock.advance(CHECK_INTERVAL_MS);
+  assert.equal(s.results.length, 1); // settled より前に見る
   await s.limiter.settled();
-  assert.equal(s.results.length, 1);
   assert.equal(s.request(1).state, "結果を返した");
   assert.equal(count(s.thread(1), ABORT_A1), 0);
   assert.deepEqual(s.issueComments(), []);
@@ -542,10 +547,107 @@ test("時間の上限は 0 より大きい分の数でなければ作れない",
   }
 });
 
-test("見張りは CHECK_INTERVAL_MS より長くは待たない（PC のスリープから戻った後も数秒で気づく）", async () => {
+test("見張りは CHECK_INTERVAL_MS より長くは待たない: 上限のずっと前に PC がスリープしても、戻ってから CHECK_INTERVAL_MS のうちに打ち切る", async () => {
   const s = await setup([CLOUD_A]);
   await s.mention(CLOUD_A, 1);
-  // スリープで飛ばさず、上限の前に時計を少しずつ進めても、上限を過ぎてから CHECK_INTERVAL_MS のうちに打ち切る。
-  await s.clock.advanceTo(START, 61_000 + CHECK_INTERVAL_MS);
+  await s.clock.advanceTo(START, 1_000);
+  await s.clock.sleepPC(120_000);
+  await s.clock.advance(CHECK_INTERVAL_MS);
   assert.equal(s.request(1).state, "打ち切った");
+});
+
+test("測る値: 結果のコメントの時刻が 60.5 秒（秒未満を切り捨てて 60 秒）なら、上限までに付いた結果として返す", async () => {
+  const s = await setup([CLOUD_A]);
+  await s.mention(CLOUD_A, 1);
+  s.proc.ghView = () => commentsJson([{ body: `${resultMarker("C0A", ts(1))}\n結果`, createdAt: new Date(START.getTime() + 60_500).toISOString() }]);
+  await s.clock.advanceTo(START, 61_000);
+  await s.limiter.settled();
+  assert.equal(s.results.length, 1);
+  assert.equal(s.request(1).state, "結果を返した");
+});
+
+test("測る値: bot が課題に付けた続きの依頼のコメントは、依頼の印を含んでいても結果にせず、上限で打ち切る（別の URL の印のコメントなら結果にする）", async () => {
+  for (const [url, expected] of [
+    ["https://github.com/o/a/issues/1#issuecomment-follow", "打ち切った"],
+    ["https://github.com/o/a/issues/1#issuecomment-other", "結果を返した"],
+  ] as const) {
+    const s = await setup([CLOUD_A]);
+    await s.mention(CLOUD_A, 1);
+    // 続きの依頼（F4）として見張る: 最初の依頼を終わらせてから、続きの依頼のコメントの URL を持つ依頼を渡す。
+    s.receiver.finish(s.request(1), "結果を返した");
+    let state: "対応中" | "結果を返した" | "打ち切った" = "対応中";
+    const item: WorkItem = {
+      channel: CLOUD_A,
+      issue: ISSUE_A1,
+      ts: ts(2),
+      threadTs: ts(1),
+      followUpCommentUrl: "https://github.com/o/a/issues/1#issuecomment-follow",
+      state: () => state,
+      finish: (st) => {
+        if (state === "対応中") state = st as typeof state;
+      },
+    };
+    s.proc.ghView = () => commentsJson([{ body: `続きの依頼 ${resultMarker("C0A", ts(2))}`, createdAt: at(1), url }]);
+    s.limiter.start(new Worker(s.limiter.workerDeps(), { log: () => undefined }), item);
+    await s.clock.advanceTo(START, 61_000);
+    await s.limiter.settled();
+    assert.equal(state, expected, url);
+  }
+});
+
+test("測る値: 上限を過ぎてコメントを読んでいる間に依頼が終わりの状態に入ったら（F3 が返した）、結果の口に渡さず、打ち切りも書かない", async () => {
+  const s = await setup([CLOUD_A]);
+  await s.mention(CLOUD_A, 1);
+  let release!: () => void;
+  s.proc.ghView = () =>
+    new Promise((resolve) => {
+      release = () => resolve(commentsJson([{ body: `${resultMarker("C0A", ts(1))}\n結果`, createdAt: at(30) }]));
+    });
+  await s.clock.advanceTo(START, 61_000);
+  s.receiver.finish(s.request(1), "結果を返した"); // 読んでいる間に F3 が返した
+  release();
+  await settle();
+  await s.limiter.settled();
+  assert.equal(s.results.length, 0);
+  assert.equal(count(s.thread(1), ABORT_A1), 0);
+  assert.deepEqual(s.issueComments(), []);
+});
+
+test("測る値: 結果を返す口（F3）が投げて依頼が `対応中` のまま残ったら、打ち切ってチャンネルを空ける", async () => {
+  const s = await setup([CLOUD_A]);
+  await s.mention(CLOUD_A, 1);
+  s.proc.ghView = () => commentsJson([{ body: `${resultMarker("C0A", ts(1))}\n結果`, createdAt: at(30) }]);
+  // 口を投げるものに差し替えた Limiter を同じ口で作る。
+  const limiter = new Limiter(s.deps, { log: (l) => s.logs.push(l) }, {
+    limitMinutes: 1,
+    onResult() {
+      throw new Error("返せない");
+    },
+  });
+  let state: "対応中" | "打ち切った" = "対応中";
+  const item: WorkItem = {
+    channel: CLOUD_A,
+    issue: ISSUE_A1,
+    ts: ts(5),
+    threadTs: ts(5),
+    state: () => state,
+    finish: (st) => {
+      if (state === "対応中") state = st as typeof state;
+    },
+  };
+  s.proc.ghView = () => commentsJson([{ body: `${resultMarker("C0A", ts(5))}\n結果`, createdAt: at(30) }]);
+  limiter.start(new Worker(limiter.workerDeps(), { log: () => undefined }), item);
+  await s.clock.advanceTo(START, 61_000);
+  await limiter.settled();
+  assert.equal(state, "打ち切った");
+  assert.ok(s.logs.some((l) => l.includes("結果を返す口が投げた")));
+});
+
+test("F5 エラー: Slack が返信に応えなくても（失敗でなく返らない）、課題には「打ち切った」を書く", async () => {
+  const s = await setup([CLOUD_A]);
+  await s.mention(CLOUD_A, 1);
+  s.slack.postMessage = () => never();
+  await s.clock.advanceTo(START, 61_000);
+  assert.equal(s.request(1).state, "打ち切った");
+  assert.deepEqual(s.issueComments(), [ABORT_A1_ISSUE]);
 });
