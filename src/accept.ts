@@ -1,8 +1,10 @@
 // F1 依頼を受け付ける（docs/v1/spec/request.md の「F1 依頼を受け付ける」と「共通」）。
 // Slack の app_mention を 1 件ずつ受け取り、決定表 1〜4・6・12 行目で振り分け、課題を立ててスレッドに返す。
-// 課題を立てた依頼は F2 の口（対応を頼む）に、課題のあるスレッドへのメンションは F4 の口に渡す。
+// 課題を立てた依頼は F2 の口（対応を頼む）に渡す。
+// 課題のあるスレッドへのメンションは F4（docs/v1/spec/request.md の「F4 続きの依頼を受け付ける」）として、同じ課題に続きの依頼のコメントを付けて F2 の口に渡す。
 // Slack との接続（Socket Mode）は C2 の周が入れ、ここの handleMention を呼ぶ。
 import type { Deps } from "./deps.js";
+import type { ThreadIndex } from "./threads.js";
 
 /** 依頼の状態（共通「依頼の状態」）。 */
 export type RequestState = "受け付けた" | "課題に書いた" | "対応中" | "結果を返した" | "打ち切った" | "失敗した" | "断った";
@@ -53,15 +55,28 @@ export interface AcceptedRequest {
   readonly state: RequestState;
   /** 課題（立てた後）。 */
   readonly issue: { readonly number: number; readonly url: string } | undefined;
-  /** 「課題 #N を作りました」がスレッドに届いたか。届いていなければ F3 が結果の返信に課題へのリンクを添える。 */
+  /**
+   * 「課題 #N を作りました」（続きの依頼なら「課題 #N に続きの依頼を書きました」）がスレッドに届いたか。
+   * 届いていなければ F3 が結果の返信に課題へのリンクを添える。
+   */
   readonly createdNoticeDelivered: boolean;
+  /** 続きの依頼（F4）なら、スレッドの親の時刻（返信はここに返す）。スレッドの外の依頼なら undefined。 */
+  readonly threadTs?: string | undefined;
+  /** 続きの依頼なら、bot が課題に付けた続きの依頼のコメントへのリンク（付けた後）。 */
+  readonly followUpCommentUrl?: string | undefined;
 }
 
 export interface AcceptHooks {
-  /** F2: 課題に書いた依頼の対応を頼む。呼ぶ前に依頼は `対応中` になっている。 */
+  /**
+   * F4: 課題を立てたスレッドの記録（src/threads.ts）。課題を立てたら足し、bot を再起動した後もスレッドから課題を引く。
+   * 無ければ、同じ起動で課題を立てたスレッドだけを引く。
+   */
+  threads?: Pick<ThreadIndex, "find" | "remember">;
+  /**
+   * F2: 課題に書いた依頼（続きの依頼を含む）の対応を頼む。呼ぶ前に依頼は `対応中` になっている。
+   * F2・F3 に渡すときは src/followup.ts の workItemFromRequest・resultItemFromRequest で写す（続きの依頼はスレッドの親に返す）。
+   */
   startWork(request: AcceptedRequest): void | Promise<void>;
-  /** F4: 課題のあるスレッドの中のメンション。無ければログにだけ残す。 */
-  followUp?(event: MentionEvent, parent: AcceptedRequest): void | Promise<void>;
   /** 課題を立てて `課題に書いた` になった直後（「課題 #N を作りました」を返す前）。依頼の記録（F7・src/journal.ts）が使う。 */
   issueWritten?(request: AcceptedRequest): void | Promise<void>;
   /**
@@ -79,7 +94,8 @@ export type MentionOutcome =
   | "チャンネルが設定に無い"
   | "許可リストに無い"
   | "課題の無いスレッド"
-  | "続きの依頼"
+  | "続きの依頼を書いた"
+  | "続きの依頼を書けなかった"
   | "依頼文が空"
   | "断った"
   | "課題を作れなかった"
@@ -93,6 +109,11 @@ export const REPLIES = {
   noIssueThread: "スレッドの外で依頼してください",
   /** 課題を作れなかったとき（P-2）。パス・トークンを含めない。課題が無いのでリンクは無い。 */
   createFailed: "依頼を課題にできませんでした。`slackbot check` で設定を確かめてから、もう一度依頼してください",
+  /** 続きの依頼を受け付けた（F4）。 */
+  followUpWritten: (n: number, commentUrl: string) => `課題 #${n} に続きの依頼を書きました <${commentUrl}>`,
+  /** 続きの依頼を課題に書けなかったとき（P-2・Q-S-059）。パス・トークンを含めない。課題へのリンクを添える。 */
+  followUpFailed: (n: number, issueUrl: string) =>
+    `続きの依頼を課題 #${n} に書けませんでした。\`slackbot check\` で設定を確かめ、課題を確かめてから、もう一度依頼してください <${issueUrl}>`,
 } as const;
 
 export const TITLE_PREFIX = "Slack からの依頼: ";
@@ -145,6 +166,11 @@ export function issueBody(text: string, threadLink: string): string {
   return `${text}\n\nSlack のスレッド: ${threadLink}\n`;
 }
 
+/** 続きの依頼のコメントの本文: 依頼文と、その発言へのリンク（F4 の入出力）。 */
+export function followUpBody(text: string, messageLink: string): string {
+  return `${text}\n\nSlack の発言: ${messageLink}\n`;
+}
+
 /** Slack の発言の時刻（"1700000000.122999"）をマイクロ秒の整数にする。形が違えば undefined。 */
 export function slackTsMicros(ts: string): bigint | undefined {
   const m = /^(\d+)(?:\.(\d{1,6}))?$/.exec(ts);
@@ -160,8 +186,10 @@ interface MutableRequest {
   state: RequestState;
   issue: { number: number; url: string } | undefined;
   createdNoticeDelivered: boolean;
-  /** 課題を作れずに `失敗した` で終わった（同じ発言が届いたら受け付け直す）。 */
+  /** 課題を作れずに（続きの依頼なら、課題にコメントを付けられずに）`失敗した` で終わった（同じ発言が届いたら受け付け直す）。 */
   createFailed: boolean;
+  threadTs?: string | undefined;
+  followUpCommentUrl?: string | undefined;
 }
 
 /**
@@ -253,14 +281,9 @@ export class Receiver {
 
     const raw = event.text ?? "";
     if (event.threadTs !== undefined && event.threadTs !== event.ts) {
-      const parent = this.seen.get(`${channelId}:${event.threadTs}`);
-      if (parent !== undefined && parent !== null && parent.issue !== undefined) {
-        if (this.hooks.followUp === undefined) {
-          this.log(`続きの依頼（F4 がまだ無いので何もしない）: channel=${event.channel} thread=${event.threadTs} ts=${event.ts}`);
-        } else {
-          await this.hooks.followUp(event, parent);
-        }
-        return "続きの依頼";
+      const parent = this.threadIssue(channel, event.threadTs);
+      if (parent !== undefined) {
+        return this.acceptFollowUp(event, event.channel, event.user, key, channel, event.threadTs, parent);
       }
       this.log(`課題の無いスレッド: channel=${event.channel} thread=${event.threadTs} ts=${event.ts}`);
       await this.reply(event.channel, event.threadTs, REPLIES.noIssueThread);
@@ -315,6 +338,7 @@ export class Receiver {
     request.issue = issue;
     request.state = "課題に書いた";
     this.log(`課題を立てた: channel=${event.channel} ts=${event.ts} repo=${channel.repo} issue=#${issue.number}`);
+    await this.rememberThread(request, issue);
     if (this.hooks.issueWritten !== undefined) {
       try {
         await this.hooks.issueWritten(request);
@@ -335,6 +359,159 @@ export class Receiver {
       this.log(`対応を頼む口が投げた: channel=${event.channel} ts=${event.ts}（${errorText(error)}）`);
     }
     return "課題を立てた";
+  }
+
+  /**
+   * スレッドに対応する課題（この bot が立てた課題だけ。F1 の「境界値」・Q-S-041）。await を挟まずに決める。
+   * 同じ起動で届いたスレッドの親は、メモリの中の依頼で決める——課題を作り終えていない（`受け付けた`）・作れなかった・断った親のスレッドは、
+   * 課題の無いスレッドである（F1-28）。同じ起動で届いていない親（bot を再起動した後）は、スレッドの記録から引く（F4 の「再起動」・F4-4）。
+   */
+  private threadIssue(channel: ChannelSetting, threadTs: string): { repo: string; issue: { number: number; url: string } } | undefined {
+    const parent = this.seen.get(`${channel.id.toLowerCase()}:${threadTs}`);
+    if (parent !== undefined) {
+      if (parent === null || parent.issue === undefined || parent.threadTs !== undefined) return undefined;
+      return { repo: parent.channel.repo, issue: parent.issue };
+    }
+    const recorded = this.hooks.threads?.find(channel.id, threadTs);
+    if (recorded === undefined) return undefined;
+    if (recorded.repo.toLowerCase() !== channel.repo.toLowerCase()) {
+      // 課題を立てた後に channels.yml の作業のリポジトリを書き換えた（Q-D-051 の推奨 A）。
+      this.log(`課題の無いスレッドとして扱う（記録の作業のリポジトリ ${recorded.repo} が今の設定 ${channel.repo} と違う）: channel=${channel.id} thread=${threadTs}`);
+      return undefined;
+    }
+    return { repo: recorded.repo, issue: { number: recorded.issue.number, url: recorded.issue.url } };
+  }
+
+  /** 課題を立てたスレッドを記録に足す（再起動の後に F4 が引く）。書けなくても続ける。 */
+  private async rememberThread(request: MutableRequest, issue: { number: number; url: string }): Promise<void> {
+    if (this.hooks.threads === undefined) return;
+    try {
+      await this.hooks.threads.remember({ channel: request.channel.id, ts: request.ts, repo: request.channel.repo, issue });
+    } catch (error) {
+      this.log(`スレッドの記録に書けなかった: channel=${request.channel.id} ts=${request.ts}（${errorText(error)}）`);
+    }
+  }
+
+  /**
+   * F4: 課題のあるスレッドの中のメンションを、続きの依頼として受け付ける。
+   * 依頼文が空なら「依頼文が空」、同じチャンネルに動いている依頼があれば断り、無ければ課題にコメントを付けてスレッドに返し、対応を頼む。
+   * 判定と登録（同じ発言の印・動いている依頼）は await を挟まずに済ませ、同時に届いた発言でも先に呼ばれたほうから順に決まる（F4-12）。
+   * スレッドへの返信は、スレッドの親に返す。
+   */
+  private async acceptFollowUp(
+    event: MentionEvent,
+    slackChannel: string,
+    user: string,
+    key: string,
+    channel: ChannelSetting,
+    threadTs: string,
+    parent: { repo: string; issue: { number: number; url: string } },
+  ): Promise<MentionOutcome> {
+    const where = `channel=${slackChannel} thread=${threadTs} ts=${event.ts}`;
+    const text = requestText(event.text ?? "", this.settings.botUserId);
+    if (isBlank(text)) {
+      this.log(`依頼文が空（続きの依頼）: ${where}`);
+      await this.reply(slackChannel, threadTs, REPLIES.empty);
+      return "依頼文が空";
+    }
+
+    const request: MutableRequest = {
+      channel,
+      ts: event.ts,
+      user,
+      text,
+      state: "受け付けた",
+      issue: { number: parent.issue.number, url: parent.issue.url },
+      createdNoticeDelivered: false,
+      createFailed: false,
+      threadTs,
+      followUpCommentUrl: undefined,
+    };
+    if (this.busy(channel.id)) {
+      request.state = "断った";
+      this.all.push(request);
+      this.seen.set(key, request);
+      this.log(`断った（同じチャンネルに動いている依頼がある。続きの依頼）: ${where}`);
+      await this.reply(slackChannel, threadTs, REPLIES.refused);
+      return "断った";
+    }
+    // F5（#35）の口: 止まっていない local の claude -p の実行があれば、課題にコメントせずに断る（Q-S-047・Q-S-049・F7-11）。
+    const refusal = this.hooks.refusal?.(channel);
+    if (refusal !== undefined) {
+      request.state = "断った";
+      this.all.push(request);
+      this.seen.set(key, request);
+      this.log(`断った（同じチャンネルに止まっていない実行がある。続きの依頼）: ${where}`);
+      await this.reply(slackChannel, threadTs, refusal);
+      return "断った";
+    }
+    this.all.push(request);
+    this.seen.set(key, request);
+    this.log(`続きの依頼を受け付けた: ${where} user=${user} repo=${parent.repo} issue=#${parent.issue.number}`);
+
+    const commentUrl = await this.commentFollowUp(request, parent.repo);
+    if (commentUrl === undefined) {
+      request.state = "失敗した";
+      request.createFailed = true;
+      // 課題には失敗の文を書かない（F4-13「課題にコメントが付かず」。Q-D-050 の推奨 A）。
+      await this.reply(slackChannel, threadTs, REPLIES.followUpFailed(parent.issue.number, parent.issue.url));
+      return "続きの依頼を書けなかった";
+    }
+    request.followUpCommentUrl = commentUrl;
+    request.state = "課題に書いた";
+    this.log(`続きの依頼を課題に書いた: ${where} repo=${parent.repo} issue=#${parent.issue.number} comment=${commentUrl}`);
+    if (this.hooks.issueWritten !== undefined) {
+      try {
+        await this.hooks.issueWritten(request);
+      } catch (error) {
+        this.log(`課題に書いた口が投げた: ${where}（${errorText(error)}）`);
+      }
+    }
+    request.createdNoticeDelivered = await this.reply(slackChannel, threadTs, REPLIES.followUpWritten(parent.issue.number, commentUrl));
+    if ((request.state as RequestState) !== "課題に書いた") {
+      // 返信を待つ間に終わりの状態に入った（bot が止まりはじめて打ち切った、など）。対応を頼まない。
+      this.log(`対応を頼まない（続きの依頼は既に ${request.state}）: ${where}`);
+      return "続きの依頼を書いた";
+    }
+    request.state = "対応中";
+    try {
+      await this.hooks.startWork(request);
+    } catch (error) {
+      this.log(`対応を頼む口が投げた: ${where}（${errorText(error)}）`);
+    }
+    return "続きの依頼を書いた";
+  }
+
+  /** 課題に続きの依頼のコメントを付ける。付けられなければ理由をログに残して undefined。本文の長さは bot で比べない（F1 の「境界の細部」と同じ）。 */
+  private async commentFollowUp(request: MutableRequest, repo: string): Promise<string | undefined> {
+    const n = request.issue?.number ?? 0;
+    const where = `channel=${request.channel.id} ts=${request.ts} repo=${repo} issue=#${n}`;
+    let link: string;
+    try {
+      link = await this.deps.slack.permalink(request.channel.id, request.ts);
+    } catch (error) {
+      this.log(`続きの依頼を課題に書けなかった（発言へのリンクを取れない）: ${where}（${errorText(error)}）`);
+      return undefined;
+    }
+    let result;
+    try {
+      result = await this.deps.github.gh(["issue", "comment", String(n), "--repo", repo, "--body-file", "-"], {
+        input: followUpBody(request.text, link),
+      });
+    } catch (error) {
+      this.log(`続きの依頼を課題に書けなかった（gh を走らせられない）: ${where}（${errorText(error)}）`);
+      return undefined;
+    }
+    if (result.code !== 0) {
+      this.log(`続きの依頼を課題に書けなかった（gh が ${result.code} で終わった）: ${where}（${oneLine(result.stderr)}）`);
+      return undefined;
+    }
+    const url = result.stdout.trim().split(/\r?\n/).pop() ?? "";
+    if (!/^https:\/\/\S+\/issues\/\d+#issuecomment-\d+$/.test(url)) {
+      this.log(`続きの依頼を課題に書けなかった（gh がコメントの URL を返さない）: ${where}（${oneLine(result.stdout)}）`);
+      return undefined;
+    }
+    return url;
   }
 
   /** 課題を立てる。立てられなければ理由をログに残して undefined。 */
