@@ -27,6 +27,9 @@
 - 2 パス目: Verifier（sonnet）報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-40-verifier-2-20261214T084056Z.md`／/code-review（medium）報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-40-code-review-2-20261214T084056Z.md`。結果: Verifier 2 反証 0 件／/code-review 2 指摘 4 件（どれも nit。直すの行 0 件——下の 2 パス目の採否の表）。/code-review 2 の呼び出しの結果は `[]` で、報告のファイルは 4 件——ファイルの 4 件を採否の表に載せた（体数で打ち消さない）
 - 1 パス目の /code-review の報告のファイルは、1 パス目の指摘対応の後に 7 件へ書き直されていた（遅れて届いた票。通知の結果は `[]`）。増えた 3 件（CR1-5〜7）も 1 パス目の採否の表に載せた。どれも直すの行ではない
 - 狭いパス: 該当なし（2 パス目で直した行 0 件）
+- PR #50（https://github.com/spin-dd/slackbot/pull/50）。作った後に main（#30 の 37f2683）が入って衝突（`CLAUDE.md` の verify の手順の 4）——`origin/main` を取り込み（merge commit `fe8d3a2`）、4 は main の文、5 はこの周の文を残した。取り込んだ後の base（`git merge-base origin/main HEAD`）: `37f268367d9828de9ee6b2976a8f9e9bb8a1b7c1`。名前のぶつかり（Q&A の `Q-D-` の番号・package.json の scripts の名前・scripts/ のファイル名）は無し。取り込んだ後の `npm run verify` は緑（36 件・pack-smoke・git-install-smoke の dist 6 件）
+- PR #50 の CI（ubuntu・Node 22 と LTS）: 2 本とも緑（`fe8d3a2`）。ログに `git-install-smoke: 緑` が 2 本とも出た——受入基準 6 を満たす
+- 外部レビュー: 該当なし（`external-reviews.py 50` が終了コード 3——`.claude/dev-loop.md` に `外部レビュー:` の宣言が無い）
 - 実験: 上の「実機確認」。交絡の候補「A の字句どおりが壊れたのは prepare の中身のせい（下ごしらえでない）」は、M2（prepare = build のまま）は 127、M5・rel1（prepare は飛ばす）は 0 で入れた先が symlink、scripts を外した形は緑——の 3 つで分けた。「`-g` の緑が手元の global の設定に依る」は、`--prefix` を一時のフォルダにし、Verifier・/code-review も別の clone で同じ結果を出した。観測窓: macOS・npm 11.19.1・各 1〜数回。CI の npm（Node 22・LTS）は PR の CI で見る
 
 - /code-review には文面を貼らず、指示のファイル（`i40-review-1-prompt.md`・177 行）を読ませた。報告の 2 行目で 177 行を全部読んだと返った（SKILL.md の「`/code-review` は貼る」から外れた。読んだ行数で照合した）
@@ -155,7 +158,7 @@ scripts の項目の一覧そのものは `scripts/git-prepare-scripts.mjs` の 
 受入基準: 3 満たす
 受入基準: 4 満たす
 受入基準: 5 満たす
-受入基準: 6 未証明
+受入基準: 6 満たす
 受入基準: 7 満たす
 受入基準: 8 満たす
 マージの反映: なし
@@ -199,4 +202,31 @@ scripts の項目の一覧そのものは `scripts/git-prepare-scripts.mjs` の 
 | CR2-2 | `workspaces` でも下ごしらえが走る（CR1-6 と同じ） | /code-review 2 | 示せない | 無し | 残課題 |
 | CR2-3 | 一時のリポジトリの `git commit` が手元の global の `core.hooksPath` の pre-commit を走らせ、落ちれば verify が赤（V1-A と同じ型） | /code-review 2 | 示せない（この手元・CI に hooksPath は無い） | 無し | 残課題 |
 | CR2-4 | release-commit の SHA を取る正規表現が 40 桁だけで、sha256 のリポジトリでは赤 | /code-review 2 | 示せない（sha256 のリポジトリを使っていない） | 無し | 残課題 |
+
+## 手順 8 の記録
+
+- 振り分け（`references/found-lines.md`。3 つのどれにも当たらなければ記録だけ。迷ったら記録だけ）:
+
+| 行 | 出所 | 実物で失敗を示せるか | 振り分け |
+| --- | --- | --- | --- |
+| CR1-2 dev-loop.md の文が必要条件だけ | #40 /code-review 1 パス目 | 示せない | 記録だけ（文言） |
+| V1-A 署名に失敗する gpgsign の手元で smoke:git が赤 | #40 Verifier 1 パス目 | 示せる（設定を作れば） | 記録だけ（署名の道具が壊れた手元はまれ。CI に無い） |
+| V1-C2 node_modules が symlink だと smoke:git が生のスタック | #40 Verifier 1 パス目 | 示せる（symlink にすれば） | 記録だけ（ふつうの `npm ci` は実体） |
+| CR1-4 git archive の失敗が隠れる | #40 /code-review 1 パス目 | 示せない | 記録だけ（赤にはなる。文言） |
+| CR1-5 Q-D-001 の理由「npm の版に依らない」 | #40 /code-review 1 パス目 | 示せない | 記録だけ（文言。PR と #45 のコメントで補った。表の文は req-loop） |
+| CR1-6・CR2-2 workspaces でも下ごしらえが走る | #40 /code-review 1・2 パス目 | 示せない | 記録だけ |
+| CR1-7 タグの commit の上で verify が回らない | #40 /code-review 1 パス目 | 示せる | 記録だけ（タグの上で開発しない） |
+| CR2-1 無視している `src/.DS_Store` でも release-commit が止まる | #40 /code-review 2 パス目 | 示せる | 記録だけ（止まる側。出力に `!! src/.DS_Store` と名指すので消せば通る） |
+| CR2-3 global の hooksPath で smoke:git が赤 | #40 /code-review 2 パス目 | 示せない | 記録だけ |
+| CR2-4 sha256 のリポジトリで smoke:git が赤 | #40 /code-review 2 パス目 | 示せない | 記録だけ |
+| V1-12 差分テストが `なし` | #40 Verifier 1 パス目 | 示せない | 捨てる（Verifier 自身が反証としない。経路 (a)〜(c) を実機で見た） |
+
+- 切り分けの層: 学びあり——#40 は #28 の周で見つかった課題で、#45 の決めた値（prepare で飛ばす）が実機で効かなかった。戻し先: 親 Issue の書き方（推奨で決めた値に、実現の手段まで書くと、実機で外れたときに確認の Issue とずれる）——cruise の親に報告で返す（この周では親 Issue を直さない）
+- 焼き戻し: `CLAUDE.md` の「リリースの手順」（この PR の中）
+- この周の起票: 0 件（確認の Issue は親が立てた #45。周の途中の課題で直すに当たる行は無い）
+- 効いた行: R-04
+- 効いた行: R-02
+- 効いた行: V-05
+- 効いた行: V-03
+- 効いた行: V-12
 
