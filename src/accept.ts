@@ -309,6 +309,11 @@ export class Receiver {
       }
     }
     request.createdNoticeDelivered = await this.reply(event.channel, event.ts, REPLIES.created(issue.number, issue.url));
+    if ((request.state as RequestState) !== "課題に書いた") {
+      // 返信を待つ間に終わりの状態に入った（bot が止まりはじめて打ち切った、など）。対応を頼まない。
+      this.log(`対応を頼まない（依頼は既に ${request.state}）: channel=${event.channel} ts=${event.ts}`);
+      return "課題を立てた";
+    }
     request.state = "対応中";
     try {
       await this.hooks.startWork(request);

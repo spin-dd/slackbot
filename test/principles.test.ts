@@ -473,6 +473,109 @@ test("依頼の記録: 同時に受け付けた依頼の保存が重なっても
   }
 });
 
+/** 受付（F1）・記録・Worker（F2）をつなぎ、claude -p は止めたままにする bot。 */
+async function wiredBot(file: MemoryFile) {
+  const bot = newBot();
+  let claudeStarted = 0;
+  const proc: ProcessRunner = {
+    run(command, args, options) {
+      if (command === "claude") {
+        claudeStarted += 1;
+        return new Promise<RunResult>(() => {}); // 終わらない
+      }
+      return bot.gh.run(command, args, options);
+    },
+  };
+  const deps: Deps = { ...bot.deps, proc, github: createGitHub(proc), claude: createClaude(proc) };
+  const journal = await RequestJournal.open(deps, file, bot.logger);
+  const worker = new Worker(deps, bot.logger);
+  const receiver: Receiver = new Receiver(deps, SETTINGS, START, bot.logger, {
+    issueWritten: (r) => journal.working(r),
+    startWork: async (r) => {
+      await journal.working(r);
+      void worker.start(workItemFromAccepted(r, (req, state) => receiver.finish(req, state)));
+    },
+  });
+  return { ...bot, journal, receiver, claudeStarted: () => claudeStarted };
+}
+
+const tick = () => new Promise((r) => setImmediate(r));
+
+test("依頼の状態: 「課題 #N を作りました」の返信を待つ間に止まると、受付の依頼は `打ち切った` のままで、Claude Code に対応を頼まない", async () => {
+  const file = new MemoryFile();
+  const t = await wiredBot(file);
+  let releaseReply!: () => void;
+  const slow = new Promise<void>((r) => (releaseReply = r));
+  const post = t.slack.postMessage.bind(t.slack);
+  t.slack.postMessage = async (m) => {
+    if (m.text.startsWith("課題 #")) await slow;
+    return post(m);
+  };
+  const handled = t.receiver.handleMention(mention("C0A", TS_A));
+  while (t.journal.entries().length === 0) await tick();
+  await t.journal.stop((r) => t.receiver.finish(r, "打ち切った"));
+  releaseReply();
+  assert.equal(await handled, "課題を立てた");
+  assert.equal(t.receiver.requests()[0]!.state, "打ち切った");
+  assert.equal(t.claudeStarted(), 0, "止まった後に claude -p を起こさない");
+  assert.equal(abortedPosts(t.slack, "C0A", TS_A).length, 1);
+  assert.equal(t.gh.okComments, 1);
+});
+
+test("依頼の状態: 課題を作っている途中で止まり、止まりはじめた後に課題が立った依頼も `打ち切った` になり、次の起動で 1 回ずつ書かれる", async () => {
+  const file = new MemoryFile();
+  const t = await wiredBot(file);
+  let releaseCreate!: () => void;
+  const slowCreate = new Promise<void>((r) => (releaseCreate = r));
+  const orig = t.gh.run.bind(t.gh);
+  t.gh.run = async (command, args, options) => {
+    if (args[0] === "issue" && args[1] === "create") await slowCreate;
+    return orig(command, args, options);
+  };
+  const handled = t.receiver.handleMention(mention("C0A", TS_A));
+  await tick();
+  await t.journal.stop((r) => t.receiver.finish(r, "打ち切った")); // 課題を作っている途中で Ctrl-C
+  releaseCreate();
+  await handled;
+  assert.equal(t.receiver.requests()[0]!.state, "打ち切った");
+  assert.equal(t.claudeStarted(), 0);
+  assert.equal(t.journal.entries()[0]!.state, "打ち切った");
+  const run2 = await nextRun(file);
+  assert.equal(abortedPosts(t.slack, "C0A", TS_A).length + abortedPosts(run2.slack, "C0A", TS_A).length, 1);
+  assert.equal(t.gh.okComments + run2.gh.okComments, 1);
+  const run3 = await nextRun(file);
+  assert.equal(run3.slack.posted.length + run3.gh.comments().length, 0);
+});
+
+test("依頼の状態: 起動の書き込みの途中に止めても（recover の途中の stop）、書き先ごとに 1 回だけ書く", async () => {
+  const file = new MemoryFile();
+  await firstRun(file, [mention("C0A", TS_A)]); // 電源断
+  const bot = newBot();
+  const post = bot.slack.postMessage.bind(bot.slack);
+  bot.slack.postMessage = async (m) => {
+    await new Promise((r) => setTimeout(r, 20));
+    return post(m);
+  };
+  const journal = await RequestJournal.open(bot.deps, file, bot.logger);
+  const recovering = journal.recover();
+  await new Promise((r) => setTimeout(r, 5));
+  await journal.stop();
+  await recovering;
+  assert.equal(abortedPosts(bot.slack, "C0A", TS_A).length, 1);
+  assert.equal(bot.gh.okComments, 1);
+});
+
+test("依頼の状態: 止まるときに課題へ書けなかった依頼に、後から終わりの知らせ（finished）が来ても、次の起動で課題に 1 回書く", async () => {
+  const file = new MemoryFile();
+  const run1 = await firstRun(file, [mention("C0A", TS_A)]);
+  run1.gh.commentOk = false;
+  await run1.journal.stop();
+  await run1.journal.finished(run1.receiver.requests()[0]!, "失敗した");
+  const run2 = await nextRun(file);
+  assert.equal(run2.gh.okComments, 1);
+  assert.equal(abortedPosts(run2.slack, "C0A", TS_A).length, 0);
+});
+
 // ---- 記録のファイル ----
 
 test("依頼の記録: 記録のファイルは設定のフォルダの中に置き、開き直すと同じ中身が読める", async () => {

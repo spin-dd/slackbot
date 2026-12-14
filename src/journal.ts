@@ -122,6 +122,19 @@ export class RequestJournal {
   /** stop が呼ばれた（その後の working は記録しない）。 */
   private stopped = false;
   private stopRun: Promise<void> | undefined;
+  private onAbort: ((request: AcceptedRequest) => void) | undefined;
+
+  /** 打ち切った依頼を受付に知らせる（stop に渡された口）。口が投げてもログに残して続ける。 */
+  private notifyAbort(requests: readonly AcceptedRequest[]): void {
+    if (this.onAbort === undefined) return;
+    for (const request of requests) {
+      try {
+        this.onAbort(request);
+      } catch (error) {
+        this.log(`打ち切りを受付に知らせる口が投げた: channel=${request.channel.id} ts=${request.ts}（${errorText(error)}）`);
+      }
+    }
+  }
   private recoverRun: Promise<void> | undefined;
 
   private constructor(
@@ -182,9 +195,26 @@ export class RequestJournal {
     if (request.issue === undefined) return;
     if (request.state !== "課題に書いた" && request.state !== "対応中") return;
     const key = keyOf(request.channel.id, request.ts);
-    if (this.stopped || this.closed.has(key)) return; // 止まりはじめた後・終わった依頼は足し直さない
+    if (this.closed.has(key)) return; // 終わった依頼は足し直さない
     this.requests.set(key, request);
     const found = this.find(request.channel.id, request.ts);
+    if (this.stopped) {
+      // 止まりはじめた後に課題が立った依頼（課題を作っている途中で止まった）: `打ち切った` で残し、受付にも知らせる。
+      // 書き先は「まだ」のまま——止まるときの書き込みが済んでいれば、次の起動で書く。
+      if (found !== undefined) return;
+      this.list.push({
+        channel: request.channel.id,
+        ts: request.ts,
+        repo: request.channel.repo,
+        issue: { number: request.issue.number, url: request.issue.url },
+        state: "打ち切った",
+        thread: "まだ",
+        issueComment: "まだ",
+      });
+      this.notifyAbort([request]);
+      await this.save();
+      return;
+    }
     if (found !== undefined) {
       if (found.state === "打ち切った") return; // 終わりの状態から戻さない
       found.state = request.state;
@@ -296,19 +326,11 @@ export class RequestJournal {
   stop(onAbort?: (request: AcceptedRequest) => void): Promise<void> {
     this.stopRun ??= (async () => {
       this.stopped = true;
+      this.onAbort = onAbort;
       const aborted = this.markAborted();
-      if (onAbort !== undefined) {
-        for (const e of aborted) {
-          const request = this.requests.get(keyOf(e.channel, e.ts));
-          if (request === undefined) continue;
-          try {
-            onAbort(request);
-          } catch (error) {
-            this.log(`打ち切りを受付に知らせる口が投げた: channel=${e.channel} ts=${e.ts}（${errorText(error)}）`);
-          }
-        }
-      }
+      this.notifyAbort(aborted.flatMap((e) => this.requests.get(keyOf(e.channel, e.ts)) ?? []));
       await this.save();
+      await this.recoverRun; // 起動の書き込みの途中なら、その終わりを待つ（同じ先に 2 回書かない）
       await this.deliver(false);
     })();
     return this.stopRun;
