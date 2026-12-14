@@ -6,6 +6,7 @@ import { REPLIES, Receiver, type AcceptSettings, type AcceptedRequest, type Ment
 import { createClaude, createGitHub, type Deps, type ProcessRunner, type RunOptions, type RunResult } from "../src/deps.js";
 import { resultItemFromRequest, workItemFromRequest } from "../src/followup.js";
 import type { JournalFile } from "../src/journal.js";
+import { NOT_STOPPED_REPLY } from "../src/limit.js";
 import { ResultReturner } from "../src/result.js";
 import { ThreadIndex, threadsPath } from "../src/threads.js";
 import { SUMMARY_MARK, Worker, resultMarker } from "../src/work.js";
@@ -92,6 +93,8 @@ interface SetupOptions {
   /** スレッドの記録のファイル。渡さなければ新しい空のもの。null ならスレッドの記録を渡さない。 */
   file?: MemoryFile | null;
   startedAt?: Date;
+  /** F5 の断る理由の口（src/limit.ts の Limiter.refusal の代わり）。 */
+  refusal?: (channel: { id: string }) => string | undefined;
 }
 
 async function setup(options: SetupOptions = {}) {
@@ -107,6 +110,7 @@ async function setup(options: SetupOptions = {}) {
   const threads = file === null ? undefined : await ThreadIndex.open(file, logger);
   const receiver = new Receiver(deps, SETTINGS, startedAt, logger, {
     ...(threads === undefined ? {} : { threads }),
+    ...(options.refusal === undefined ? {} : { refusal: options.refusal }),
     startWork: (r) => {
       started.push(r);
     },
@@ -405,9 +409,9 @@ test("F4-16: 断った続きの依頼 2 を Slack が送り直しても（対応
   assert.equal(t.started.length, 1);
 });
 
-test("スレッドの記録: 設定のフォルダの threads.json に置き、読めない・形が違う記録は空で始めてログに残す", async () => {
+test("スレッドの記録: 設定のフォルダの threads.json に置き、JSON の配列でない記録は空で始めてログに残す", async () => {
   assert.equal(threadsPath("/home/u/.config/slackbot"), "/home/u/.config/slackbot/threads.json");
-  for (const text of ["{", JSON.stringify([{ channel: "C0A" }])]) {
+  for (const text of ["{", JSON.stringify({ channel: "C0A" })]) {
     const file = new MemoryFile();
     file.text = text;
     const logs: string[] = [];
@@ -416,6 +420,55 @@ test("スレッドの記録: 設定のフォルダの threads.json に置き、�
     assert.equal(logs.length, 1);
     assert.match(logs[0]!, /空の記録で始める/);
   }
+});
+
+test("スレッドの記録: 形の違う記録が混ざっていても、正しい記録は残り、新しく足しても消えない", async () => {
+  const good = { channel: "C0A", ts: PARENT, repo: "o/a", issue: { number: N, url: `https://github.com/o/a/issues/${N}` } };
+  const file = new MemoryFile();
+  file.text = JSON.stringify([{ channel: "C0A" }, good]);
+  const logs: string[] = [];
+  const index = await ThreadIndex.open(file, { log: (l) => logs.push(l) });
+  assert.deepEqual(index.find("C0A", PARENT), good);
+  assert.ok(logs.some((l) => l.includes("形の違う 1 件")), logs.join("\n"));
+  await index.remember({ channel: "C0B", ts: "1700000500.000001", repo: "o/b", issue: { number: 8, url: "https://github.com/o/b/issues/8" } });
+  const saved = JSON.parse(file.text ?? "[]") as unknown[];
+  assert.equal(saved.length, 2);
+  assert.deepEqual(saved[0], good, "前に立てた課題のスレッドを消さない");
+});
+
+test("スレッドの記録: 記録のファイルを読めなかった起動では、新しい記録で上書きしない（前の記録を消さない）", async () => {
+  const file = new MemoryFile();
+  file.text = "前の記録";
+  file.read = async () => {
+    throw new Error("EMFILE: too many open files");
+  };
+  const logs: string[] = [];
+  const index = await ThreadIndex.open(file, { log: (l) => logs.push(l) });
+  assert.ok(logs.some((l) => l.includes("この起動のあいだは書かない")), logs.join("\n"));
+  await index.remember({ channel: "C0A", ts: PARENT, repo: "o/a", issue: { number: N, url: `https://github.com/o/a/issues/${N}` } });
+  assert.equal(file.text, "前の記録", "ファイルに書かない");
+  assert.equal(index.find("C0A", PARENT)?.issue.number, N, "同じ起動ではメモリから引ける");
+});
+
+test("F7-11: 止まっていない claude -p の実行があるチャンネルでは、別の課題のスレッドの続きの依頼も課題にコメントされず、「前の実行が止まっていない」の文で断られる", async () => {
+  // 断る理由の口は src/limit.ts の Limiter.refusal が答える。ここでは「止められなかった」ときの答えを返す口で差し替える。
+  const notStopped = NOT_STOPPED_REPLY;
+  let stuck = false;
+  const t = await setup({ refusal: (channel) => (stuck && channel.id === "C0A" ? notStopped : undefined) });
+  await parent(t, true);
+  stuck = true;
+  const three = followUp("<@UBOT> 続き", "1700000103.000001");
+  assert.equal(await t.receiver.handleMention(three), "断った");
+  assert.equal(t.proc.comments().length, 0, "課題にコメントしない");
+  assert.deepEqual(t.slack.posted.at(-1), { channel: "C0A", threadTs: PARENT, text: notStopped });
+  assert.equal(t.started.length, 1);
+  assert.equal(requestAt(t, three.ts).state, "断った");
+  // 送り直しには何も書かない。実行が止まった後でも、断った続きの依頼は動かない。
+  stuck = false;
+  assert.equal(await t.receiver.handleMention({ ...three }), "同じ発言");
+  assert.equal(t.proc.comments().length, 0);
+  // 実行が止まった後の新しい続きの依頼は受け付ける（陽性対照）。
+  assert.equal(await t.receiver.handleMention(followUp("<@UBOT> 続き", "1700000104.000001")), "続きの依頼を書いた");
 });
 
 test("スレッドの記録: 書けなくても受付は続け、ログに残す", async () => {

@@ -61,25 +61,42 @@ export class ThreadIndex {
     private readonly file: JournalFile,
     private readonly logger: Logger,
     private readonly list: ThreadIssue[],
+    /** ファイルに書くか（読めなかった記録を上書きしないため、読めなかった起動では書かない）。 */
+    private readonly writable: boolean,
   ) {}
 
-  /** 記録のファイルを読んで開く。読めない・形が違うときは、理由をログに残して空の記録で始める。 */
+  /**
+   * 記録のファイルを読んで開く。
+   * - 中身が JSON の配列でなければ、理由をログに残して空の記録で始める（読める記録が無いので、次に書くときに置き換える）。
+   * - 配列の中に形の違うものがあれば、それだけを外して残りで始め、外した数をログに残す（書くときに正しいものを消さない）。
+   * - ファイルを読めなければ（権限・開けるファイルの数など）、空の記録で始め、この起動のあいだはファイルに書かない
+   *   （読めなかった記録を、新しい 1 件だけの記録で上書きして消さない）。
+   */
   static async open(file: JournalFile, logger: Logger): Promise<ThreadIndex> {
-    let list: ThreadIssue[] = [];
+    let text: string | undefined;
     try {
-      const text = await file.read();
-      if (text !== undefined) {
-        const parsed: unknown = JSON.parse(text);
-        if (Array.isArray(parsed) && parsed.every(isThreadIssue)) {
-          list = parsed;
-        } else {
-          logger.log("スレッドの記録: 記録のファイルの形が違うので、空の記録で始める");
-        }
-      }
+      text = await file.read();
     } catch (error) {
-      logger.log(`スレッドの記録: 記録のファイルを読めないので、空の記録で始める（${errorText(error)}）`);
+      logger.log(`スレッドの記録: 記録のファイルを読めないので、空の記録で始め、この起動のあいだは書かない（${errorText(error)}）`);
+      return new ThreadIndex(file, logger, [], false);
     }
-    return new ThreadIndex(file, logger, list);
+    if (text === undefined) return new ThreadIndex(file, logger, [], true);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch (error) {
+      logger.log(`スレッドの記録: 記録のファイルの中身が JSON でないので、空の記録で始める（${errorText(error)}）`);
+      return new ThreadIndex(file, logger, [], true);
+    }
+    if (!Array.isArray(parsed)) {
+      logger.log("スレッドの記録: 記録のファイルの形が違うので、空の記録で始める");
+      return new ThreadIndex(file, logger, [], true);
+    }
+    const list = parsed.filter(isThreadIssue);
+    if (list.length !== parsed.length) {
+      logger.log(`スレッドの記録: 形の違う ${parsed.length - list.length} 件を外して、残りの ${list.length} 件で始める`);
+    }
+    return new ThreadIndex(file, logger, list, true);
   }
 
   /** そのスレッド（チャンネルの ID・スレッドの親の時刻）に立てた課題。無ければ undefined。 */
@@ -89,10 +106,14 @@ export class ThreadIndex {
     return found === undefined ? undefined : { ...found, issue: { ...found.issue } };
   }
 
-  /** 課題を立てたスレッドを足して保存する。同じスレッドが既にあれば足さない。書けなければログに残す（投げない）。 */
+  /**
+   * 課題を立てたスレッドを足して保存する。同じスレッドが既にあれば足さない。書けなければログに残す（投げない）。
+   * 読めなかった起動では、メモリにだけ足してファイルには書かない。
+   */
   remember(entry: ThreadIssue): Promise<void> {
     if (this.find(entry.channel, entry.ts) !== undefined) return this.saving;
     this.list.push({ channel: entry.channel, ts: entry.ts, repo: entry.repo, issue: { number: entry.issue.number, url: entry.issue.url } });
+    if (!this.writable) return this.saving;
     const text = `${JSON.stringify(this.list, null, 2)}\n`;
     this.saving = this.saving.then(async () => {
       try {

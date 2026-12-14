@@ -435,6 +435,16 @@ export class Receiver {
       await this.reply(slackChannel, threadTs, REPLIES.refused);
       return "断った";
     }
+    // F5（#35）の口: 止まっていない local の claude -p の実行があれば、課題にコメントせずに断る（Q-S-047・Q-S-049・F7-11）。
+    const refusal = this.hooks.refusal?.(channel);
+    if (refusal !== undefined) {
+      request.state = "断った";
+      this.all.push(request);
+      this.seen.set(key, request);
+      this.log(`断った（同じチャンネルに止まっていない実行がある。続きの依頼）: ${where}`);
+      await this.reply(slackChannel, threadTs, refusal);
+      return "断った";
+    }
     this.all.push(request);
     this.seen.set(key, request);
     this.log(`続きの依頼を受け付けた: ${where} user=${user} repo=${parent.repo} issue=#${parent.issue.number}`);
