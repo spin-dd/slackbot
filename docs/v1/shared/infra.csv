@@ -1,0 +1,2 @@
+項目,決定,理由,費用への影響,水準,根拠,状態
+言語,Node.js,要求で入れ方を npm（npm install -g github:… と npx）とし、前提を Node.js と git にしているため,開発費は Python と変わらない見込み,,Q-F-001,決定
