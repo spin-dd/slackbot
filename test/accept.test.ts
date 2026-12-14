@@ -445,6 +445,40 @@ test("F1-35: 課題の無いスレッドで、メンションだけで本文が�
   assert.deepEqual(t.slack.posted.map((m) => m.text), [REPLIES.noIssueThread]);
 });
 
+test("F1-37: 返信が失敗しても、本文が空の発言には課題を立てず、「依頼文が空」は送り直さず、ログに残る", async () => {
+  const t = setup();
+  t.slack.failPost = () => true;
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT>  ")), "依頼文が空");
+  assert.equal(t.proc.calls.length, 0);
+  assert.deepEqual(t.slack.failed.map((m) => m.text), [REPLIES.empty]);
+  assert.deepEqual(t.slack.posted, []);
+  assert.ok(t.logs.some((l) => l.includes("スレッドに返せなかった")), t.logs.join("\n"));
+});
+
+test("F1-38: 「依頼文が空」を返した発言を Slack が送り直しても、2 回目は返さず、課題も立てず、ログに 1 行残る", async () => {
+  const t = setup();
+  const empty = mention("<@UBOT>");
+  assert.equal(await t.receiver.handleMention(empty), "依頼文が空");
+  const before = t.logs.length;
+  assert.equal(await t.receiver.handleMention({ ...empty }), "同じ発言");
+  assert.equal(t.logs.length, before + 1);
+  assert.ok(t.logs[before]!.includes("同じ発言"));
+  assert.equal(t.slack.posted.filter((m) => m.text === REPLIES.empty).length, 1);
+  assert.equal(t.proc.calls.length, 0);
+});
+
+test("F1-39: 「課題の無いスレッド」を返した発言を Slack が送り直しても、2 回目は返さず、課題も立てず、ログに 1 行残る", async () => {
+  const t = setup();
+  const inThread = mention("<@UBOT> README を直して", { ts: "1700000200.000001", threadTs: "1700000150.000001" });
+  assert.equal(await t.receiver.handleMention(inThread), "課題の無いスレッド");
+  const before = t.logs.length;
+  assert.equal(await t.receiver.handleMention({ ...inThread }), "同じ発言");
+  assert.equal(t.logs.length, before + 1);
+  assert.ok(t.logs[before]!.includes("同じ発言"));
+  assert.equal(t.slack.posted.filter((m) => m.text === REPLIES.noIssueThread).length, 1);
+  assert.equal(t.proc.calls.length, 0);
+});
+
 test("F1-31: 依頼文の `@claude` は、課題の本文で作業を起動しない形（`@ claude`）で書かれる", async () => {
   const t = setup();
   await t.receiver.handleMention(mention("<@UBOT> README を直して @claude にも見せて"));
