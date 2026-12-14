@@ -58,9 +58,9 @@
 - `.env` の読み方: 空行と `#` で始まる行を飛ばし、最初の `=` の前を名前・後を値とし、前後の空白を除く。同じ名前は後の行が勝つ（C2-24）。値の前後を同じ引用符（`"` か `'`）が囲めば外す。`=` の無い行は行の番号だけを名指す（値を出さない。P-1）。
 - 空白は Unicode の White_Space（request.md の「空白」。U+200B・U+FEFF を含まない）。
 - `channels.yml` の一番上が対応表でない（並び・文字列など）ときは「読めない」と同じに扱い、`channels.yml` に依る項目を確かめない。数値の値は文字列にして読む。
-- Slack への接続: PC の形は `auth.test`（bot のトークン）と `apps.connections.open`（アプリのトークン。接続の URL を受け取るだけでつながない）、クラウドの形は `auth.test`。`ok:false` で `invalid_auth`・`not_authed`・`token_revoked`・`token_expired`・`account_inactive`・`not_allowed_token_type` は「拒んだ」（誤り）、通信の失敗・5xx・429・そのほかの `ok:false` は「届かなかった」。
+- Slack への接続: PC の形は `auth.test`（bot のトークン）と `apps.connections.open`（アプリのトークン。接続の URL を受け取るだけでつながない）、クラウドの形は `auth.test`。`ok:false` で `invalid_auth`・`not_authed`・`token_revoked`・`token_expired`・`account_inactive`・`not_allowed_token_type` は「拒んだ」（誤り）。そのほかの `ok:false`（`missing_scope` など）も「誤り」（設定の誤りで、走らせ直しても直らない。P2-C6 で計画をコードに合わせた）。通信の失敗・5xx・429 は「届かなかった」。
 - チャンネルへの参加: `conversations.info` の `channel.is_member`。`channel_not_found` は誤り（加わっていないか ID の誤り）。bot のトークンが無い・空・拒まれたときは確かめない（トークンの項目が名指す）。`auth.test` が届かなければ、チャンネルごとに届かなかったと出す。
-- GitHub のログイン（PC）: `gh auth status --hostname github.com` が 0 なら通る。続けてチャンネルの作業のリポジトリ（形の正しいものだけ）ごとに `gh repo view <owner/name> --json name`。ログインしていなければリポジトリは確かめない。標準エラーが通信の失敗の形なら届かなかった。
+- GitHub のログイン（PC）: `gh auth status --active --hostname github.com`（使っているアカウントだけ。別のアカウントのトークンが切れていても誤らない。P2-C8）が 0 なら通る。続けてチャンネルの作業のリポジトリ（形の正しいものだけ）ごとに `gh repo view <owner/name> --json name`。ログインしていなければリポジトリは確かめない。標準エラーが通信の失敗の形なら届かなかった。
 - Claude Code のログイン: `claude auth status --json` の `loggedIn`。ログインの種類は、実行の方法が `cloud` のチャンネルがあって `loggedIn` のときだけ `authMethod === "claude.ai"` を見る（cloud のチャンネルが無ければ通る）。
 - 作業フォルダ（PC）: 絶対パスであること・`git -C <フォルダ> rev-parse --show-toplevel` の値（realpath）がフォルダの realpath と同じ・`git -C <フォルダ> remote get-url origin` のホストが `github.com` で `owner/name` が作業のリポジトリと大文字小文字を区別せずに同じ（末尾の `.git`・`/` を除く）。remote の URL は出さない（資格が入りうる）。
 - 同じ作業フォルダ: realpath（解けなければ絶対パスにして末尾の `/` を除いたもの）で比べる。
@@ -118,6 +118,7 @@ Issue #37 の受入基準（仕様 `docs/v1/spec/cli.md` の C4 のテストケ�
 - 本物の GitHub が、題の無い課題の作成に 422 を返し、書けないトークンに 403/404 を返すか（仕様の穴 Q-D-002 の決めた値 A の前提）。
 - 本物の `gh auth status`・`gh repo view`・`claude auth status --json` の出力の形（`claude auth status --json` の `loggedIn`・`authMethod` は手元で 1 度見た。ログインしていない形と API キーの形は見ていない）。
 - 通信の失敗を `gh` の標準エラーの文から見分ける形（文言は gh の版で変わりうる）。
+- 使っていない別のアカウントのトークンが切れているとき、本物の `gh auth status --active` が 0 で終わるか（`gh auth status --help` の文面だけが根拠。手元の gh 2.100.0 で、ふつうのログインの `--active` が 0 で終わることは見た）。`--active` を知らない古い gh（2.40 より前と推定）では「gh にログインしていない」と誤りうる。
 
 ### 生成物
 
@@ -147,6 +148,9 @@ Issue #37 の受入基準（仕様 `docs/v1/spec/cli.md` の C4 のテストケ�
 - 2 パス目: Verifier（sonnet）反証 1 件＋素通り 2 件・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-37-verifier-2-20261214T092332Z.md`／/code-review 指摘 8 件・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-37-code-review-2-20261214T092332Z.md`
 - 2 パス目の指摘対応: P2-V1（＝P2-C2）を直した（`3a972aae110c4976753a9b978f2eed10b3fc4533`。テストだけ）。陽性対照（写し `/private/tmp/claude-503/s/700913095005/scratchpad/pc37`）: GitHub の 2 つの catch を `errorText(error)` に戻すと新しい「C4-4: クラウドの形で GitHub に届かなかったときの文にも…」が赤、直したもので緑。verify 緑（63 件）
 - 狭いパス: 2 パス目で直した差分 `23815bc..3a972aa` に Verifier（sonnet）を 1 回当てる
+- 狭いパス: Verifier（sonnet）反証 1 件（N-1）・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-37-narrow-1-20261214T092935Z.md`
+- 狭いパスの指摘と 2 パス目の遅れて届いた指摘の扱い（マージ前の判断の線「推奨で決めて起票（後退・未達を含む）」と子の決まり「未達の受入基準は先に直し、直す前の赤と直した後の緑を示し、直した差分を異なる tier の Verifier で 1 回だけ再確認する」による）: N-1（受入基準 20）と P2-C8（受入基準 1。/code-review 2 の完了の通知で届いた。報告のファイルの 8 件には無い）を直した（`3624f9be78edae0c0df85e74f3349b2308ee4c71`）。赤→緑（写し `/private/tmp/claude-503/s/700913095005/scratchpad/pc37`）: `--active` を外し POST の catch だけを戻すと「C4-1: gh に、使っていない別のアカウント…」と「C4-4: …（POST で届かない）」が赤、直したもので緑。verify 緑（65 件）
+- 当て直し（再確認）: Verifier（sonnet）3a972aa..3624f9b 反証 0 件（注記 3 件）・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-37-recheck-1-20261214T093157Z.md`
 
 ## 既知の限界・決着済みの論点
 
@@ -193,4 +197,52 @@ Issue #37 の受入基準（仕様 `docs/v1/spec/cli.md` の C4 のテストケ�
 | P2-C5 | （/code-review 6）`dist/bin.js` から check を走らせるテストが無い（bin.ts の await が落ちても緑） | 示せない（当てていない） | 無し | 残課題 |
 | P2-C6 | （/code-review 7）計画の「そのほかの ok:false は届かなかった」とコードの「誤り」が違う | 示せる（読み） | 無し | 残課題（計画の記述の誤り。コードの「誤り」のほうが missing_scope に合う） |
 | P2-C7 | （/code-review 8）conversations.info の channel_not_found 以外の ok:false（missing_scope）でも直し方が /invite だけ | 示せない（本物の Slack で当てていない） | 無し | 残課題 |
+| P2-C8 | （/code-review 2・完了の通知）gh に複数のアカウントでログインし、使っていない方のトークンが切れていると、`gh auth status --hostname` が 1 で終わり「GitHub のログイン」が誤りになる | 示せる（`gh auth status --help` の「If an account on any host … has authentication issues, the command will exit with 1」。偽の gh で赤） | 1（C4-1。正しい設定が通らない） | 直す（3624f9b。`--active`） |
 
+### 狭いパスの指摘
+
+| # | 指摘 | 実物で失敗を示せるか | 破る受入基準 | 扱い |
+| --- | --- | --- | --- | --- |
+| N-1 | 足した C4-4 の GitHub のテストは GET で先に投げて終わるので、POST の catch だけを戻す変異が素通りする | 示せる（変異と陽性対照） | 20（確かめ方がテストで判別していない） | 直す（3624f9b。GET・POST の 2 本に分け、その方法まで届いたことを見る） |
+
+### 当て直しの注記
+
+| # | 注記 | 実物で失敗を示せるか | 破る受入基準 | 扱い |
+| --- | --- | --- | --- | --- |
+| R-1 | 本物の gh で、使っていないアカウントが切れているときに `--active` が 0 で終わるかは未確認 | 示せない | 無し | 記録だけ（未証明の節に足した） |
+| R-2 | `--active` を知らない古い gh では「ログインしていない」と誤りうる | 示せない（古い gh が無い） | 無し | 記録だけ |
+| R-3 | 計画の「実装で決めたこと」が `--active` 無しのまま | 示せる | 無し | 直した（計画だけ） |
+| R-4 | 偽の gh が `--hostname` を見ないので、外す変異が素通り | 示せる（変異のみ） | 無し（前からの引数。試料の穴） | 記録だけ |
+
+```dev-loop-gates
+周の base: c050bf06891aaf90d28cbfae31bb0b73f0146d60
+関門: Verifier 1 c360de80e01de3769c76702493dd627db924ed9b 反証=2
+関門: /code-review 1 c360de80e01de3769c76702493dd627db924ed9b 指摘=12
+関門: Verifier 2 23815bc80e1ebc5c0f42738741c1131aebf535f1 反証=1
+関門: /code-review 2 23815bc80e1ebc5c0f42738741c1131aebf535f1 指摘=8
+関門: 狭いパス 23815bc80e1ebc5c0f42738741c1131aebf535f1 3a972aae110c4976753a9b978f2eed10b3fc4533 反証=1
+関門: 当て直し 3a972aae110c4976753a9b978f2eed10b3fc4533 3624f9be78edae0c0df85e74f3349b2308ee4c71 反証=0
+受入基準: 1 満たす
+受入基準: 2 満たす
+受入基準: 3 満たす
+受入基準: 4 満たす
+受入基準: 5 満たす
+受入基準: 6 満たす
+受入基準: 7 満たす
+受入基準: 8 満たす
+受入基準: 9 満たす
+受入基準: 10 満たす
+受入基準: 11 満たす
+受入基準: 12 満たす
+受入基準: 13 満たす
+受入基準: 14 満たす
+受入基準: 15 満たす
+受入基準: 16 満たす
+受入基準: 17 満たす
+受入基準: 18 満たす
+受入基準: 19 満たす
+受入基準: 20 満たす
+受入基準: 21 満たす
+受入基準: 22 満たす
+マージの反映: なし
+```
