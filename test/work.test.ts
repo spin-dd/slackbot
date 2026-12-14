@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
-import { REPLIES, Receiver, TERMINAL_STATES, issueBody, type AcceptedRequest, type ChannelSetting, type RequestState } from "../src/accept.js";
+import { REPLIES, Receiver, TERMINAL_STATES, type AcceptedRequest, type ChannelSetting, type RequestState } from "../src/accept.js";
 import { CLAUDE_UNSET_ENV, createClaude, createGitHub, type Deps, type ProcessRunner, type RunOptions, type RunResult } from "../src/deps.js";
 import { SUMMARY_MARK, Worker, resultMarker, workFailedText, workItemFromAccepted, workPrompt, type WorkItem } from "../src/work.js";
 import { FakeClock, FakeSlack } from "./fakes.js";
@@ -466,14 +466,33 @@ test("結果のコメントの印（Q-D-060）: 推測できない値は bot の
   assert.notEqual(secretOf(a), secretOf(resultMarker("C0B", TS)));
 });
 
-test("結果のコメントの印（Q-D-060）: 推測できない値は課題に書かない（課題の本文・F2 が課題に書く失敗の文）", async () => {
+test("結果のコメントの印（Q-D-060）: 推測できない値は課題に書かない（F1 が立てる課題の本文・F2 が課題に書く失敗の文・gh に渡す全部）", async () => {
   const secret = secretOf(resultMarker("C0B", TS));
   assert.equal(secret.length, 32);
-  assert.ok(!issueBody(REQUEST_TEXT, PERMALINK).includes(secret));
-  const s = setup(() => ({ code: 1, stdout: "", stderr: "Not logged in" }));
-  const it = item(LOCAL);
-  assert.equal(await s.worker.start(it), "失敗した");
-  for (const call of s.proc.ghCalls("comment")) assert.ok(!everything(call).includes(secret));
-  for (const m of s.slack.posted) assert.ok(!m.text.includes(secret));
-  assert.ok(s.proc.claudeCalls()[0]!.options?.input?.includes(resultMarker("C0B", TS)), "陽性対照: 頼み文には書く");
+  // F1 の受け付けから F2 の失敗までを偽の口で通し、bot が gh に渡した全部（引数と標準入力）と Slack に返した全部を見る。
+  const proc = new Runner(notLoggedIn, (call) =>
+    call.args[1] === "create" ? ok("https://github.com/o/l/issues/7\n") : call.args[1] === "view" ? comments() : ok(),
+  );
+  const slack = new FakeSlack();
+  const deps: Deps = { clock: new FakeClock(new Date(0)), proc, slack, github: createGitHub(proc), claude: createClaude(proc) };
+  const worker = new Worker(deps, { log: () => {} });
+  const started: Promise<unknown>[] = [];
+  const receiver: Receiver = new Receiver(
+    deps,
+    { botUserId: "UBOT", allowedUsers: ["U1"], channels: [LOCAL] },
+    new Date(1700000000123),
+    { log: () => {} },
+    { startWork: (r: AcceptedRequest) => void started.push(worker.start(workItemFromAccepted(r, (x, st) => receiver.finish(x, st)))) },
+  );
+  assert.equal(await receiver.handleMention({ channel: "C0B", user: "U1", text: `<@UBOT> ${REQUEST_TEXT}`, ts: TS }), "課題を立てた");
+  await Promise.all(started);
+  const gh = proc.calls.filter((c) => c.command === "gh");
+  // 見る範囲が空でない: 課題の本文（create の入力）と失敗の文（comment の入力）が gh に渡っている。
+  const created = gh.find((c) => c.args[1] === "create");
+  assert.ok(created?.options?.input?.includes(REQUEST_TEXT), "F1 の課題の本文を見ている");
+  assert.equal(gh.filter((c) => c.args[1] === "comment").length, 1, "F2 の失敗の文を見ている");
+  assert.equal(receiver.requests()[0]!.state, "失敗した");
+  for (const call of gh) assert.ok(!everything(call).includes(secret), `gh ${call.args.join(" ")}`);
+  for (const m of slack.posted) assert.ok(!m.text.includes(secret));
+  assert.ok(proc.claudeCalls()[0]!.options?.input?.includes(resultMarker("C0B", TS)), "陽性対照: 頼み文には書く");
 });
