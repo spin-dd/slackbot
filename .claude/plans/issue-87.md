@@ -83,6 +83,10 @@
 ## 関門の進捗（再開点）
 
 - 割り目（手順 4 の完了時）: 割らない（cruise の周）。
+- 実装: `d62b365`。陽性対照（直す前に赤・直した後に緑）: `runInstall` を base の形（`deps.nodePath` をそのまま plist に書く）に戻すと、#87 の入口のテスト 2 本（Homebrew の形で install・読み込まれていない常駐の設定の作り直し）だけが赤（plist が `<prefix>/Cellar/node/26.8.2/bin/node` を指す。47 件中 2 件）、戻すと緑（47 件）。
+- R4 の実機確認: 本物の PATH・`process.execPath`・`fs.promises.realpath` で `stableNodePath` を呼んだ——execPath `/opt/homebrew/Cellar/node/26.8.2/bin/node` に対し `/opt/homebrew/bin/node` を選んだ。PATH が無いときは execPath のまま（launchd・plist には触れていない）。
+- `npm run verify`（run-serial 越し）: 緑（テスト 402 件・pack-smoke・git-install-smoke 緑）。
+- 交絡: 実験は上の陽性対照（base の形に戻す）と R4 の 1 回の実測。R4 は「主張が偽でも同じ出力」になる形として、PATH を渡さない呼び出し（陽性側: 版つきのまま）を並べた。
 
 ## 既知の限界・決着済みの論点
 
