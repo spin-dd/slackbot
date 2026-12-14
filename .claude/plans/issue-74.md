@@ -126,6 +126,8 @@ Issue #74 の「直すこと」の 2 項目を写す:
 - 2 パス目: 該当なし——理由: 1 パス目の指摘対応の差分 0 行（直す 0 件）。起点 `37f8a31e9c5f08d077680ebf706bb60e84d3987d`、`git diff 37f8a31… -- ':(top)' ':(top,exclude).claude/plans/issue-74.md'` は空、`git status --porcelain` は計画ファイルだけ。
 - 狭いパス: 該当なし。
 - 割り目（手順 6）: 2 パス目が無いので置かない。
+- PR: #82（https://github.com/spin-dd/slackbot/pull/82）。PR 側の CI（verify Node.js 22・lts）: 緑（head c67b547）。
+- 外部レビュー: 該当なし（`.claude/dev-loop.md` に `外部レビュー:` の宣言が無い——`external-reviews.py 82` が 3）。
 
 ## 既知の限界・決着済みの論点
 
