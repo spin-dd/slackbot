@@ -4,7 +4,9 @@ import { realpath } from "node:fs/promises";
 import type { CheckDeps, CheckForm } from "./check.js";
 import { createConfigStore } from "./config.js";
 import { createTemplates, nodeInitFs, type InitForm, type InitFs } from "./init.js";
-import { createRealHttp, createRealProcessRunner } from "./real.js";
+import { createRealClock, createRealExit, createRealHttp, createRealProcessRunner, createRealProcessTable, createRealStopSignals } from "./real.js";
+import { createRealWebSocket } from "./slack-real.js";
+import type { StartDeps } from "./start.js";
 
 export interface CliIo {
   stdout(text: string): void;
@@ -17,6 +19,8 @@ export interface CliEnv {
   initFs?: InitFs;
   /** check が使う口（設定のフォルダを読む口はホームのフォルダから作る）。省けば本物。 */
   check?: Partial<Omit<CheckDeps, "store">>;
+  /** start が使う口（設定のフォルダを読む口とホームのフォルダは home から作る）。省けば本物。 */
+  start?: Partial<Omit<StartDeps, "store" | "home">>;
 }
 
 /** 使い方の誤り（引数なし・知らないサブコマンド・知らない指定）の終了コード。値は実装で決める（cli.md「共通」）。 */
@@ -34,12 +38,16 @@ Slack の依頼を、チャンネルごとの GitHub リポジトリの課題に
   init --cloud    クラウドの形の設定の雛形を ~/.config/slackbot/cloud/ に作る
   check           PC の形の設定を 1 項目ずつ確かめる（読むだけで、設定・Slack・GitHub を書き換えない）
   check --cloud   クラウドの形の設定（~/.config/slackbot/cloud/）を確かめる
+  start           PC の形の bot を動かす（設定を確かめ、Slack につないで依頼を待つ。止めるときは Ctrl-C）
 
 指定:
   -h, --help    この使い方を表示する
 `;
 
-/** 入口。check は Slack・GitHub に問い合わせるので Promise を返す。ほかは数を返す。 */
+/** Slack につながらずに止まった（start）ときの終了コード（つながらない値。cli.md「共通」・Q-S-033。値は実装で決める）。 */
+export const EXIT_UNREACHABLE = 3;
+
+/** 入口。check・start は Slack・GitHub に問い合わせるので Promise を返す。ほかは数を返す。 */
 export function main(argv: readonly string[], io: CliIo, env: CliEnv = {}): number | Promise<number> {
   const [first, ...rest] = argv;
   if (first === "-h" || first === "--help") {
@@ -52,6 +60,7 @@ export function main(argv: readonly string[], io: CliIo, env: CliEnv = {}): numb
   }
   if (first === "init") return init(rest, io, env);
   if (first === "check") return check(rest, io, env);
+  if (first === "start") return start(rest, io, env);
   io.stderr(`知らないコマンドか指定: ${first}\n\n${USAGE}`);
   return EXIT_USAGE;
 }
@@ -136,6 +145,48 @@ async function runCheckCommand(form: CheckForm, deps: CheckDeps, io: CliIo): Pro
     return result.ok ? 0 : EXIT_FAILURE;
   } catch (error) {
     io.stderr(`設定を確かめている途中で止まった: ${error instanceof Error ? error.message : String(error)}\n`);
+    return EXIT_FAILURE;
+  }
+}
+
+function start(args: readonly string[], io: CliIo, env: CliEnv): number | Promise<number> {
+  if (args.length > 0) {
+    io.stderr(`知らないコマンドか指定: start ${args[0]}\n\n${USAGE}`);
+    return EXIT_USAGE;
+  }
+  let deps: StartDeps;
+  try {
+    const s = env.start ?? {};
+    const home = env.home ?? homedir();
+    deps = {
+      store: createConfigStore({ home }),
+      home,
+      clock: s.clock ?? createRealClock(),
+      proc: s.proc ?? createRealProcessRunner(),
+      http: s.http ?? createRealHttp(),
+      realpath: s.realpath ?? ((p: string) => realpath(p)),
+      webSocket: s.webSocket ?? createRealWebSocket(),
+      table: s.table ?? createRealProcessTable(),
+      signals: s.signals ?? createRealStopSignals(),
+      pid: s.pid ?? process.pid,
+      exit: s.exit ?? createRealExit(),
+      processEnv: s.processEnv ?? process.env,
+    };
+    if (s.openFile !== undefined) deps.openFile = s.openFile;
+  } catch (error) {
+    io.stderr(`bot を動かす準備ができない: ${error instanceof Error ? error.message : String(error)}\n`);
+    return EXIT_FAILURE;
+  }
+  return runStartCommand(deps, io);
+}
+
+async function runStartCommand(deps: StartDeps, io: CliIo): Promise<number> {
+  try {
+    // start.ts（と YAML を読む部品）は start のときだけ読み込む。
+    const { runStart } = await import("./start.js");
+    return await runStart(io, deps);
+  } catch (error) {
+    io.stderr(`bot が途中で止まった: ${error instanceof Error ? error.message : String(error)}\n`);
     return EXIT_FAILURE;
   }
 }

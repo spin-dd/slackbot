@@ -2,7 +2,7 @@
 // 外の世界には繋がない。走らせる子は、このテストを走らせている node だけ。
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { STOP_KILL_AFTER_MS, createRealProcessRunner } from "../src/real.js";
+import { STOP_KILL_AFTER_MS, createRealProcessRunner, parseEtime } from "../src/real.js";
 
 const runner = () => createRealProcessRunner({});
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -74,4 +74,102 @@ test("止める指定: 子が自分で終わった後（孫が標準出力を握
   const result = await running;
   assert.equal(result.code, 0);
   assert.ok(Date.now() - abortedAt < 2_000, `${Date.now() - abortedAt} ms で返った`);
+});
+
+// ---- プロセスグループ（C2 slackbot start・#36。仕様の穴 Q-D-070 で推奨の A に決めた: 孫まで止める）----
+
+/** 孫（終わらない node）を起こし、孫の pid を標準エラーに書いてから待ち続ける子。孫は標準入出力を握らない。 */
+const SPAWN_GRANDCHILD =
+  "const c = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' }); process.stderr.write(String(c.pid)); setInterval(() => {}, 1000)";
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function untilDead(pid: number, ms: number): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (!isAlive(pid)) return true;
+    await wait(50);
+  }
+  return !isAlive(pid);
+}
+
+test("R2: プロセスグループで起こした子が起こした孫も、止める指定で止まる（onSpawn は子の pid を受ける）", { timeout: 15_000 }, async () => {
+  const controller = new AbortController();
+  let spawned: number | undefined;
+  const running = runner().run(process.execPath, ["-e", SPAWN_GRANDCHILD], {
+    signal: controller.signal,
+    processGroup: true,
+    onSpawn: (pid) => (spawned = pid),
+  });
+  assert.equal(typeof spawned, "number", "起こした直後に pid を受ける");
+  await wait(500); // 子が孫を起こすまで
+  controller.abort();
+  const result = await Promise.race([running, wait(STOP_KILL_AFTER_MS + 3_000).then(() => undefined)]);
+  if (result === undefined) {
+    // 止まらなかった: 子を残さずに落とす（子は孫を道連れにしない。孫の pid は分からない）
+    if (spawned !== undefined && isAlive(spawned)) process.kill(spawned, "SIGKILL");
+    assert.fail("止める指定で子が止まらない");
+  }
+  assert.notEqual(result.code, 0);
+  const grandchild = Number(result.stderr);
+  assert.ok(Number.isInteger(grandchild) && grandchild > 0, `孫の pid: ${result.stderr}`);
+  assert.ok(await untilDead(grandchild, 3_000), "孫も止まる");
+  assert.ok(!isAlive(spawned!), "子も止まる");
+});
+
+test("R2: 陽性対照: プロセスグループで起こさなければ、止める指定で子が止まっても孫は残る", { timeout: 15_000 }, async () => {
+  const controller = new AbortController();
+  const running = runner().run(process.execPath, ["-e", SPAWN_GRANDCHILD], { signal: controller.signal });
+  await wait(500);
+  controller.abort();
+  const result = await running;
+  const grandchild = Number(result.stderr);
+  assert.ok(Number.isInteger(grandchild) && grandchild > 0, `孫の pid: ${result.stderr}`);
+  try {
+    assert.equal(await untilDead(grandchild, 1_000), false, "孫は残る（このテストの子は本当に孫を起こしている）");
+  } finally {
+    if (isAlive(grandchild)) process.kill(grandchild, "SIGKILL");
+  }
+});
+
+test("R2: プロセスグループで起こした子が自分で終わった後（孫が標準出力を握って残る）に止める指定が出ても、孫も止まる", { timeout: 15_000 }, async () => {
+  // 子は孫（標準出力を受け継ぐ・終わらない）を起こし、孫の pid を標準エラーに書いて 100 ms で終わる。
+  const script =
+    "const c = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' }); process.stderr.write(String(c.pid)); setTimeout(() => process.exit(0), 100)";
+  const controller = new AbortController();
+  let spawned: number | undefined;
+  const running = runner().run(process.execPath, ["-e", script], { signal: controller.signal, processGroup: true, onSpawn: (pid) => (spawned = pid) });
+  await wait(600); // 子は終わっている。孫が標準出力を握っているので close は来ない
+  assert.ok(spawned !== undefined && !isAlive(spawned), "子はもう終わっている");
+  controller.abort();
+  const result = await Promise.race([running, wait(3_000).then(() => undefined)]);
+  if (result === undefined) {
+    try {
+      process.kill(-spawned!, "SIGKILL");
+    } catch {
+      // 残っていない
+    }
+    assert.fail("止める指定の後に呼び出しが返らない");
+  }
+  const grandchild = Number(result.stderr);
+  assert.ok(Number.isInteger(grandchild) && grandchild > 0, `孫の pid: ${result.stderr}`);
+  const dead = await untilDead(grandchild, 3_000);
+  if (!dead) process.kill(grandchild, "SIGKILL");
+  assert.ok(dead, "子が残した孫も止まる");
+});
+
+test("parseEtime: ps -o etime= の形（[[dd-]hh:]mm:ss）を秒にし、形が違えば undefined", () => {
+  assert.equal(parseEtime("00:05"), 5);
+  assert.equal(parseEtime("  12:34\n"), 12 * 60 + 34);
+  assert.equal(parseEtime("01:02:03"), 3600 + 120 + 3);
+  assert.equal(parseEtime("2-01:02:03"), 2 * 86_400 + 3600 + 120 + 3);
+  assert.equal(parseEtime(""), undefined);
+  assert.equal(parseEtime("abc"), undefined);
 });

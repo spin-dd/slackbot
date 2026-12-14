@@ -1,5 +1,5 @@
 // 本物の口。テストでは作れない（SLACKBOT_NO_REAL=1 のとき作ると投げる）。
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import {
   createClaude,
   createGitHub,
@@ -10,6 +10,8 @@ import {
   type SlackClient,
 } from "./deps.js";
 import type { HttpClient } from "./check.js";
+import type { ProcessTable } from "./lock.js";
+import type { StopSignals } from "./start.js";
 
 /** この環境変数が "1" のとき、本物の口を作らない。npm test が付ける。 */
 export const NO_REAL_ENV = "SLACKBOT_NO_REAL";
@@ -45,7 +47,9 @@ export function createRealProcessRunner(env: Env = process.env): ProcessRunner {
           env: childEnv(options.unsetEnv),
           shell: false,
           stdio: ["pipe", "pipe", "pipe"],
+          detached: options.processGroup === true,
         });
+        if (child.pid !== undefined) options.onSpawn?.(child.pid);
         let stdout = "";
         let stderr = "";
         child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
@@ -58,7 +62,9 @@ export function createRealProcessRunner(env: Env = process.env): ProcessRunner {
           if (error.code !== "EPIPE") reject(error);
         });
         child.stdin.end(options.input ?? "");
-        if (options.signal !== undefined) stopOnAbort(child, options.signal, (code) => resolve({ code: code ?? 1, stdout, stderr }));
+        if (options.signal !== undefined) {
+          stopOnAbort(child, options.signal, (code) => resolve({ code: code ?? 1, stdout, stderr }), options.processGroup === true);
+        }
       });
     },
   };
@@ -123,25 +129,132 @@ export const STOP_KILL_AFTER_MS = 5_000;
  * 止まったかは呼び出しの Promise で分かる: 止める指定の後は、子が終わった（exit）時点で返す——孫が標準出力を握っていて close が来なくても、
  * 子が止まったことを「止められなかった」と読まない。子が終わったら待ちを外す。
  */
-function stopOnAbort(child: ChildProcess, signal: AbortSignal, onStoppedExit: (code: number | null) => void): void {
+function stopOnAbort(child: ChildProcess, signal: AbortSignal, onStoppedExit: (code: number | null) => void, group = false): void {
   let timer: NodeJS.Timeout | undefined;
   const stop = () => {
     if (child.exitCode !== null || child.signalCode !== null) {
-      onStoppedExit(child.exitCode); // 止める指定の前に子はもう終わっていた（孫が標準出力を握っていて close が来ていない）
+      // 止める指定の前に子はもう終わっていた（孫が標準出力を握っていて close が来ていない）。グループなら残った孫を止める。
+      if (group && child.pid !== undefined) killGroup(child.pid, "SIGKILL");
+      onStoppedExit(child.exitCode);
       return;
     }
-    child.kill("SIGTERM");
+    if (group && child.pid !== undefined) killGroup(child.pid, "SIGTERM");
+    else child.kill("SIGTERM");
     timer = setTimeout(() => {
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      // グループなら、子が終わっていても残った孫に SIGKILL を送る（孫が SIGTERM を無視していても止める）。
+      if (group && child.pid !== undefined) killGroup(child.pid, "SIGKILL");
+      else if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     }, STOP_KILL_AFTER_MS);
     timer.unref();
   };
   child.on("exit", (code) => {
     signal.removeEventListener("abort", stop);
-    if (timer !== undefined) clearTimeout(timer);
+    if (timer !== undefined && !group) clearTimeout(timer);
     if (signal.aborted) onStoppedExit(code);
-    else signal.addEventListener("abort", () => onStoppedExit(code), { once: true }); // 終わった後に止める指定が出ても、close を待たずに返す
+    else
+      signal.addEventListener(
+        "abort",
+        () => {
+          // 終わった後に止める指定が出ても、close を待たずに返す。グループなら、子が残した孫（標準出力を握る）も止める（Q-D-070 の A）。
+          if (group && child.pid !== undefined) killGroup(child.pid, "SIGKILL");
+          onStoppedExit(code);
+        },
+        { once: true },
+      );
   });
   if (signal.aborted) stop();
   else signal.addEventListener("abort", stop, { once: true });
+}
+
+// ---- プロセスグループと本物のプロセス表（C2 slackbot start・#36）。並行の周の変更と重ならないよう末尾に別の塊で置く。----
+
+/**
+ * プロセスグループ（先頭の pid が pgid）にシグナルを送る。グループが無い（ESRCH）・送る権限が無い（EPERM）ときは何もしない——
+ * 止まったかは呼ぶ側が生きているかで見る（投げると、時間の上限の見張りから受け手の無い例外になって bot が落ちる）。
+ */
+function killGroup(pgid: number, sig: NodeJS.Signals): void {
+  try {
+    process.kill(-pgid, sig);
+  } catch {
+    // 止まったかは呼ぶ側が見る
+  }
+}
+
+/** シグナル 0 で、そのプロセス（group なら -pid のグループ）が生きているかを見る。権限が無い（EPERM）ときは生きているとする。 */
+function signalZero(target: number): boolean {
+  try {
+    process.kill(target, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** ps -o etime= の出力（[[dd-]hh:]mm:ss）を秒にする。形が違えば undefined。 */
+export function parseEtime(text: string): number | undefined {
+  const m = /^\s*(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)\s*$/.exec(text);
+  if (!m) return undefined;
+  const [, d, h, mi, s] = m;
+  return Number(d ?? 0) * 86_400 + Number(h ?? 0) * 3_600 + Number(mi) * 60 + Number(s);
+}
+
+export function createRealProcessTable(env: Env = process.env): ProcessTable {
+  assertRealAllowed(env, "プロセス表");
+  return {
+    alive: (pid) => pid > 0 && signalZero(pid),
+    groupAlive: (pgid) => pgid > 0 && signalZero(-pgid),
+    startedAt(pid) {
+      return new Promise((resolve) => {
+        if (!(pid > 0)) {
+          resolve(undefined);
+          return;
+        }
+        execFile("ps", ["-o", "etime=", "-p", String(pid)], { timeout: 5_000 }, (error, stdout) => {
+          const seconds = error ? undefined : parseEtime(String(stdout));
+          resolve(seconds === undefined ? undefined : new Date(Date.now() - seconds * 1000));
+        });
+      });
+    },
+    kill(pid, sig, group) {
+      if (!(pid > 0)) return;
+      try {
+        process.kill(group ? -pid : pid, sig);
+      } catch {
+        // 無い（ESRCH）・権限が無い（EPERM。別の利用者のプロセス）: 止まったかは呼ぶ側が生きているかで見る
+      }
+    },
+  };
+}
+
+/** 止めるシグナル（SIGINT・SIGTERM）を受ける本物の口。受けている間は、node の既定の止め方（すぐ終わる）をしない。 */
+export function createRealStopSignals(env: Env = process.env): StopSignals {
+  assertRealAllowed(env, "止めるシグナルの口");
+  return (handler) => {
+    const onInt = () => handler("SIGINT");
+    const onTerm = () => handler("SIGTERM");
+    // 端末を閉じた（SIGHUP）: claude -p は別のプロセスグループで起こすので端末からは届かない（Q-D-070 の A）。bot が止める処理を通して止める。
+    // 端末はもう無いので、出力の書き込みの誤り（EIO・EPIPE）で落ちないよう受けておく。
+    const ignore = () => undefined;
+    const onHup = () => {
+      process.stdout.on("error", ignore);
+      process.stderr.on("error", ignore);
+      handler("SIGHUP");
+    };
+    process.on("SIGINT", onInt);
+    process.on("SIGTERM", onTerm);
+    // SIGHUP も受ける。`nohup` で起こしても、node は起動のときにシグナルの扱いを既定に戻すので（この PC で、受け手の無い node が
+    // nohup の下でも SIGHUP で終わるのを見た）、受け手を置かなければ止める処理を通らずに終わる。受けて、止める処理を通す。
+    process.on("SIGHUP", onHup);
+    return () => {
+      process.off("SIGINT", onInt);
+      process.off("SIGTERM", onTerm);
+      process.off("SIGHUP", onHup);
+    };
+  };
+}
+
+/** プロセスを終える本物の口。 */
+export function createRealExit(env: Env = process.env): (code: number) => void {
+  assertRealAllowed(env, "終わる口");
+  return (code) => process.exit(code);
 }
