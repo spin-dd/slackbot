@@ -2,13 +2,14 @@
 // 入口は main(["service", …])。launchd は test/service-fakes.ts の偽物（本物の launchctl は走らせない）、Slack・GitHub・Claude Code・git・プロセス表は
 // test/start-fakes.ts の偽物。常駐の bot は偽の launchd が起こす見張り役（main(["service", "run"])）が、World の Bot（main(["start"])）として起こす。
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { EXIT_FAILURE, EXIT_UNREACHABLE, EXIT_USAGE, main } from "../src/cli.js";
 import { abortedIssueText } from "../src/journal.js";
-import { EXIT_CRASH, RESTART_DELAY_MS, fromNpx, logPath, plistPath, plistText, runSupervisor, type BotChild } from "../src/service.js";
+import { EXIT_CRASH, RESTART_DELAY_MS, fromNpx, logPath, plistPath, plistText, runSupervisor, stableNodePath, type BotChild } from "../src/service.js";
 import { createNodeServiceFs, exitCodeOf } from "../src/service-real.js";
 import { BOT_TOKEN, CH_A, CH_B, ENV_OK, SECRETS, World, channelsYml, envWith, ts, type Bot } from "./start-fakes.js";
 import { NODE, PATH_ENV, QuickClock, SCRIPT, ServiceWorld, type FakeChild, type Job } from "./service-fakes.js";
@@ -649,4 +650,121 @@ test("子の終わり方から終了コードを作る（シグナルなら 128 
   assert.equal(exitCodeOf(3, null), 3);
   assert.equal(exitCodeOf(null, "SIGTERM"), 143);
   assert.equal(exitCodeOf(null, "SIGKILL"), 137);
+});
+
+// ---- #87: 常駐の設定に書く node の場所は、node の版の更新で消えない場所 ----
+
+/** 常駐の設定の ProgramArguments の 1 つ目（node の場所）。 */
+function plistNode(plist: string): string | undefined {
+  return /<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]*)<\/string>/.exec(plist)?.[1];
+}
+
+/** 一時のフォルダに Homebrew の形（<prefix>/Cellar/node/<版>/bin/node と、そこを指す <prefix>/bin/node のリンク）を作る。 */
+function homebrewNode(t: { after(fn: () => void): void }) {
+  const prefix = mkdtempSync(join(tmpdir(), "slackbot-node-"));
+  t.after(() => rmSync(prefix, { recursive: true, force: true }));
+  const put = (version: string): string => {
+    const real = join(prefix, "Cellar", "node", version, "bin", "node");
+    mkdirSync(join(real, ".."), { recursive: true });
+    writeFileSync(real, `node ${version}\n`);
+    rmSync(join(prefix, "bin", "node"), { force: true });
+    mkdirSync(join(prefix, "bin"), { recursive: true });
+    symlinkSync(join("..", "Cellar", "node", version, "bin", "node"), join(prefix, "bin", "node"));
+    return real;
+  };
+  /** 同じ入れ方での版の更新（brew upgrade node）: 古い版の場所を消し、リンクを新しい版へ張り替える。 */
+  const upgrade = (from: string, to: string): string => {
+    rmSync(join(prefix, "Cellar", "node", from), { recursive: true, force: true });
+    return put(to);
+  };
+  return { prefix, put, upgrade };
+}
+
+/** ServiceWorld に Homebrew の node（本物のファイルと本物の realpath）を見せる。 */
+function useHomebrewNode(s: ServiceWorld, prefix: string, execPath: string): void {
+  s.nodePath = execPath;
+  s.pathEnv = `/nonexistent-87/bin:relative/bin:${prefix}/bin:/usr/bin:/bin`;
+  s.nodeRealpath = async (p) => (p.startsWith(prefix) ? await realpath(p) : undefined);
+}
+
+test("#87: Homebrew の node で install すると、常駐の設定は版つきの場所でなく <prefix>/bin/node を指し、版の更新の後もその場所が在って新しい版を指す", async (t) => {
+  const { s } = setup(t);
+  const brew = homebrewNode(t);
+  const old = brew.put("26.8.2");
+  useHomebrewNode(s, brew.prefix, old);
+  const r = await s.service("install");
+  assert.equal(r.code, 0, r.text);
+  const node = plistNode(s.plist()!);
+  assert.equal(node, join(brew.prefix, "bin", "node"), s.plist());
+  assert.ok(s.plist()!.includes(`<string>${s.pathEnv}</string>`), "PATH はそのまま書く");
+  // brew upgrade node: 古い版の場所が消えても、常駐の設定の node の場所は在り、新しい版を指す。
+  const next = brew.upgrade("26.8.2", "26.9.0");
+  assert.ok(!existsSync(old), "古い版の場所は消えた");
+  assert.ok(existsSync(node!), `常駐の設定の node の場所が消えた: ${node}`);
+  assert.equal(realpathSync(node!), realpathSync(next));
+  // 常駐あり・bot が動いているときの作り直し（版の更新の後に打った install は新しい版の実体で動く）も同じ場所を書く。
+  s.nodePath = next;
+  await readyChild(s.launchd.job!);
+  const again = await s.service("install");
+  assert.equal(again.code, 0, again.text);
+  assert.ok(again.out.includes("止めずに残した"), again.text);
+  assert.equal(plistNode(s.plist()!), join(brew.prefix, "bin", "node"));
+});
+
+test("#87: 常駐の設定はあるが読み込まれていない・bot は動いていないとき install しても、常駐の設定は <prefix>/bin/node を指す", async (t) => {
+  const { w, s } = setup(t);
+  const brew = homebrewNode(t);
+  useHomebrewNode(s, brew.prefix, brew.put("26.8.2"));
+  mkdirSync(join(w.home, "Library", "LaunchAgents"), { recursive: true });
+  writeFileSync(plistPath(w.home), plistText({ nodePath: NODE, scriptPath: SCRIPT, pathEnv: PATH_ENV, logPath: logPath(w.home) }));
+  const r = await s.service("install");
+  assert.equal(r.code, 0, r.text);
+  assert.equal(plistNode(s.plist()!), join(brew.prefix, "bin", "node"));
+  assert.ok(s.launchd.loaded);
+  await readyChild(s.launchd.job!);
+});
+
+test("#87: node の場所は、PATH の絶対パスのフォルダの node のうち、いま動いている node と同じ実体を指す最初のもの（リンクを解かない）", async () => {
+  const CELLAR = "/opt/homebrew/Cellar/node/26.8.2/bin/node";
+  const links: Record<string, string> = {
+    [CELLAR]: CELLAR,
+    "/opt/homebrew/bin/node": CELLAR,
+    "/opt/homebrew/opt/node/bin/node": CELLAR,
+    "/usr/local/bin/node": "/usr/local/bin/node",
+    "bin/node": CELLAR,
+  };
+  const rp = async (p: string) => {
+    const v = links[p];
+    if (v === undefined) throw Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
+    return v;
+  };
+  // 別の実体（/usr/local/bin/node）を飛ばし、同じ実体の最初の場所。
+  assert.equal(await stableNodePath(CELLAR, "/usr/local/bin:/opt/homebrew/bin:/opt/homebrew/opt/node/bin:/usr/bin", rp), "/opt/homebrew/bin/node");
+  assert.equal(await stableNodePath(CELLAR, "/opt/homebrew/opt/node/bin:/opt/homebrew/bin", rp), "/opt/homebrew/opt/node/bin/node");
+  // 空の項・末尾の / があっても同じ。
+  assert.equal(await stableNodePath(CELLAR, "::/opt/homebrew/bin/:", rp), "/opt/homebrew/bin/node");
+  // 相対のフォルダは見ない（launchd の cwd で意味が変わる）。
+  assert.equal(await stableNodePath(CELLAR, "bin:/opt/homebrew/bin", rp), "/opt/homebrew/bin/node");
+  // いま動いている node そのものが PATH の上にあれば、その場所（前と同じ）。
+  assert.equal(await stableNodePath("/usr/local/bin/node", "/usr/local/bin:/opt/homebrew/bin", rp), "/usr/local/bin/node");
+});
+
+test("#87: PATH の上に同じ実体の node が無いときは、いま動いている node の場所をそのまま使う（別の node を選ばない）", async () => {
+  const CELLAR = "/opt/homebrew/Cellar/node/26.8.2/bin/node";
+  const links: Record<string, string> = { [CELLAR]: CELLAR, "/usr/local/bin/node": "/usr/local/bin/node", "bin/node": CELLAR };
+  const rp = async (p: string) => {
+    const v = links[p];
+    if (v === undefined) throw Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
+    return v;
+  };
+  assert.equal(await stableNodePath(CELLAR, undefined, rp), CELLAR, "PATH が無い");
+  assert.equal(await stableNodePath(CELLAR, "", rp), CELLAR, "PATH が空");
+  assert.equal(await stableNodePath(CELLAR, "bin:.", rp), CELLAR, "相対のフォルダだけ");
+  assert.equal(await stableNodePath(CELLAR, "/usr/local/bin:/usr/bin", rp), CELLAR, "別の実体の node だけ・無い・壊れたリンク");
+  // いま動いている node の realpath が投げたら、PATH を見ずにそのまま。
+  const throwing = async (p: string) => {
+    if (p === CELLAR) throw new Error("EIO");
+    return CELLAR;
+  };
+  assert.equal(await stableNodePath(CELLAR, "/opt/homebrew/bin", throwing), CELLAR);
 });

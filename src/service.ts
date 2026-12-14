@@ -65,7 +65,7 @@ export interface ServiceDeps {
   /** プロセス表（同じ設定の bot が動いているか・見張り役が終わったか）。 */
   table: ProcessTable;
   clock: Clock;
-  /** node の場所（process.execPath）。 */
+  /** いま動いている node の場所（process.execPath。版つきの場所のことがある）。常駐の設定に書く場所は stableNodePath で選ぶ。 */
   nodePath: string;
   /** 入れた slackbot の場所（process.argv[1] の realpath）。 */
   scriptPath: string;
@@ -103,6 +103,32 @@ export function plistText(options: { nodePath: string; scriptPath: string; pathE
     `\t<key>StandardErrorPath</key>\n\t${s(options.logPath)}\n` +
     `</dict>\n</plist>\n`
   );
+}
+
+/**
+ * 常駐の設定に書く node の場所（#87）。process.execPath は実体の場所で、Homebrew では版つき（<prefix>/Cellar/node/<版>/bin/node）になり、
+ * 版の更新でその場所が消えると launchd が見張り役を起こせない。だから install を打った PATH の上の `node` のうち、いま動いている node と
+ * 同じ実体を指す最初のものを、リンクを解かない形のまま使う（<prefix>/bin/node は版の更新の後も在り、新しい版を指す）。
+ * PATH の相対のフォルダは launchd の cwd で意味が変わるので見ない。同じ実体が PATH に無ければ（別の node を選ばない）、nodePath をそのまま返す。
+ */
+export async function stableNodePath(nodePath: string, pathEnv: string | undefined, realpath: (path: string) => Promise<string>): Promise<string> {
+  if (pathEnv === undefined || pathEnv === "") return nodePath;
+  let real: string;
+  try {
+    real = await realpath(nodePath);
+  } catch {
+    return nodePath;
+  }
+  for (const dir of pathEnv.split(":")) {
+    if (!dir.startsWith("/")) continue;
+    const candidate = join(dir, "node");
+    try {
+      if ((await realpath(candidate)) === real) return candidate;
+    } catch {
+      // 無い・壊れたリンク: 次の項を見る。
+    }
+  }
+  return nodePath;
 }
 
 /** npx で取得した slackbot か（npm の npx の置き場所 ~/.npm/_npx/<hash>/ の下にある）。 */
@@ -214,7 +240,8 @@ export async function runInstall(io: CliIo, deps: ServiceDeps): Promise<number> 
     return EXIT_FAILURE;
   }
   const running = await botRunning(deps);
-  const text = plistText({ nodePath: deps.nodePath, scriptPath: deps.scriptPath, pathEnv: deps.pathEnv, logPath: log });
+  const nodePath = await stableNodePath(deps.nodePath, deps.pathEnv, deps.realpath);
+  const text = plistText({ nodePath, scriptPath: deps.scriptPath, pathEnv: deps.pathEnv, logPath: log });
   try {
     await deps.fs.write(path, text);
   } catch (error) {
