@@ -249,15 +249,18 @@ test("F3-11: 目印の後が空行と見出しの行なら、空行を飛ばし�
 
 test("F3-12: bot が知っている SLACK_BOT_TOKEN の値は伏せ、/etc/hosts はそのまま返す", async () => {
   const token = "xoxb-1234-secret";
-  const { slack, returner } = setup(() => commentsOut([{ body: withMark(`トークン ${token} を見た`, "/etc/hosts を読んだ"), url: URL1 }]), undefined, {
+  const { slack, returner } = setup(() => commentsOut([{ body: withMark(`トークン ${token} を見た`, "/etc/hosts を読んだ", "/Users/someone/x を読んだ"), url: URL1 }]), undefined, {
     secrets: [token],
-    homeDir: "/Users/someone",
+    homeDir: "/Users/someone/",
   });
   await returner.poll(makeItem());
   const text = slack.posted[0]!.text;
   assert.ok(!text.includes(token));
   assert.ok(text.includes(`トークン ${REDACTED} を見た`));
   assert.ok(text.includes("/etc/hosts を読んだ"));
+  // ホームのパスも bot が知っている値なので伏せる（Q-S-026）。
+  assert.ok(!text.includes("/Users/someone"));
+  assert.ok(text.includes(`${REDACTED}/x を読んだ`));
 });
 
 test("F3-13: bot が付けた続きの依頼のコメントに依頼の印の文字列が含まれても、結果にしない", async () => {
@@ -290,6 +293,16 @@ test("F3-27: Slack が見つけてからちょうど 60 秒の時点で応えれ
   assert.equal(slack.posted.length, 1);
   const last = slack.attempts.at(-1)!;
   assert.ok(last.at >= 60_000 && last.at < 61_000);
+});
+
+test("F3-27: 経過は秒未満を切り捨てて数えるので、見つけてから 60.5 秒の時点で Slack が応えても送り直しが届く", async () => {
+  const { slack, returner } = setup(
+    () => commentsOut([{ body: withMark("一"), url: URL1 }]),
+    (_attempt, elapsed) => (elapsed < 60_500 ? network() : undefined),
+  );
+  assert.equal(await returner.poll(makeItem()), "返した");
+  const last = slack.attempts.at(-1)!;
+  assert.ok(last.at >= 60_500 && last.at < 61_000);
 });
 
 test("F3-28: Slack が応えないまま PC が 2 分スリープしたら、戻ったときに送り直しを諦め、ログに残し、依頼は `結果を返した` のまま", async () => {
@@ -439,4 +452,28 @@ test("F3-26: 返信の全文がちょうど 12,000 字なら要約つきで送�
     assert.equal(slack.attempts.length, 1);
     assert.equal(slack.posted[0]!.text, withSummary ? full : headline);
   }
+});
+
+test("F3-26: 長さはコードポイントで数える（UTF-16 で 2 つに数える文字でも 1 字）", async () => {
+  const headline = resultHeadline(URL1);
+  const fixed = codePoints(resultReplyText(headline, ["", "", ""]));
+  const summary = ["あ", "い", "😀".repeat(RESULT_REPLY_LIMIT - fixed - 2)];
+  const full = resultReplyText(headline, summary);
+  assert.equal(codePoints(full), RESULT_REPLY_LIMIT);
+  assert.ok(full.length > RESULT_REPLY_LIMIT);
+  const { slack, returner } = setup(() => commentsOut([{ body: withMark(...summary), url: URL1 }]));
+  await returner.poll(makeItem());
+  assert.equal(slack.posted[0]!.text, full);
+});
+
+test("F3-26: 長さは Slack に渡す全文（`<`・`&` を逃がした後）で数え、逃がして 12,001 字になればリンクだけを返す", async () => {
+  const headline = resultHeadline(URL1);
+  const fixed = codePoints(resultReplyText(headline, ["", "", ""]));
+  // 逃がす前は 12,000 字、逃がすと 12,001 字（`<` 1 つに `\` が 1 つ足される）。
+  const summary = ["あ", "い", "<" + "う".repeat(RESULT_REPLY_LIMIT - fixed - 3)];
+  assert.equal(codePoints([headline, ...summary].join("\n\n")), RESULT_REPLY_LIMIT);
+  assert.equal(codePoints(resultReplyText(headline, summary)), RESULT_REPLY_LIMIT + 1);
+  const { slack, returner } = setup(() => commentsOut([{ body: withMark(...summary), url: URL1 }]));
+  await returner.poll(makeItem());
+  assert.equal(slack.posted[0]!.text, headline);
 });
