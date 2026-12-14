@@ -41,6 +41,7 @@ export function createRealProcessRunner(env: Env = process.env): ProcessRunner {
       return new Promise<RunResult>((resolve, reject) => {
         const child = spawn(command, [...args], {
           cwd: options.cwd,
+          env: childEnv(options.unsetEnv),
           shell: false,
           stdio: ["pipe", "pipe", "pipe"],
         });
@@ -59,6 +60,14 @@ export function createRealProcessRunner(env: Env = process.env): ProcessRunner {
       });
     },
   };
+}
+
+/** 子に渡す環境。外す変数が無ければ undefined（親の環境をそのまま渡す）。 */
+function childEnv(unset: readonly string[] | undefined): NodeJS.ProcessEnv | undefined {
+  if (unset === undefined || unset.length === 0) return undefined;
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const name of unset) delete env[name];
+  return env;
 }
 
 export function createRealSlack(env: Env = process.env): SlackClient {
