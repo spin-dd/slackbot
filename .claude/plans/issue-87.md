@@ -103,6 +103,7 @@
 - 2 パス目: 該当なし（理由: 1 パス目の指摘対応の差分 0 行。起点 `2f64ea97e015a5bcb823ff60a26c5de0da1fc85b`。判定の 2 本に計画ファイル以外は出なかった）。
 - 狭いパス: 該当なし。
 - 割り目（2 パス目の前）: 2 パス目が無いので置かない。
+- PR #92（https://github.com/spin-dd/slackbot/pull/92）。PR 側の CI: verify（Node.js 22・lts/*）とも pass。外部レビュー: 該当なし（`.claude/dev-loop.md` に `外部レビュー:` の宣言が無い。external-reviews.py の終了コード 3）。`check-gates.py --absent`: 照合を通った（head 79a0f78・受入基準 4 件）。マージは親がする。
 
 ## 既知の限界・決着済みの論点
 
