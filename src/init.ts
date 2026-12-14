@@ -71,35 +71,41 @@ export interface InitFs {
   removeDir(path: string): void;
 }
 
-export const nodeInitFs: InitFs = {
-  kind(path) {
-    try {
-      return statSync(path).isDirectory() ? "dir" : "other";
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-      throw error;
-    }
-  },
-  mkdir(path) {
-    mkdirSync(path, { mode: 0o700 });
-  },
-  createNew(path, text, onCreated) {
-    // 秘密を書くファイルなので、持ち主だけが読み書きできる形で作る。
-    const fd = openSync(path, "wx", 0o600);
-    onCreated();
-    try {
-      writeSync(fd, text);
-    } finally {
-      closeSync(fd);
-    }
-  },
-  removeFile(path) {
-    unlinkSync(path);
-  },
-  removeDir(path) {
-    rmdirSync(path);
-  },
-};
+/** 本物のファイルの操作。`write` はテストが「開けたが書けない」を差し込むためだけに差し替える。 */
+export function createNodeInitFs(write: (fd: number, text: string) => void = (fd, text) => void writeSync(fd, text)): InitFs {
+  return {
+    kind(path) {
+      try {
+        return statSync(path).isDirectory() ? "dir" : "other";
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+        throw error;
+      }
+    },
+    mkdir(path) {
+      mkdirSync(path, { mode: 0o700 });
+    },
+    createNew(path, text, onCreated) {
+      // 秘密を書くファイルなので、持ち主だけが読み書きできる形で作る。
+      const fd = openSync(path, "wx", 0o600);
+      // 書く前に知らせる——書けなくても、開いた時点でファイルはあるので、巻き戻しで消す。
+      onCreated();
+      try {
+        write(fd, text);
+      } finally {
+        closeSync(fd);
+      }
+    },
+    removeFile(path) {
+      unlinkSync(path);
+    },
+    removeDir(path) {
+      rmdirSync(path);
+    },
+  };
+}
+
+export const nodeInitFs: InitFs = createNodeInitFs();
 
 export type InitResult =
   | { ok: true; dir: string; created: string[]; kept: string[] }
@@ -129,7 +135,13 @@ export function createTemplates(home: string, form: InitForm, fs: InitFs = nodeI
     }
     for (const p of missing) {
       current = p;
-      fs.mkdir(p);
+      try {
+        fs.mkdir(p);
+      } catch (error) {
+        // 見た後で他（同時に走らせた init など）が作ったなら、それを使う。作ったのはこの実行でないので消す側に入れない。
+        if ((error as NodeJS.ErrnoException).code === "EEXIST" && fs.kind(p) === "dir") continue;
+        throw error;
+      }
       createdDirs.push(p);
     }
     const files: [string, string][] = [

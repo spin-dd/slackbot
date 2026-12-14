@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { EXIT_USAGE, main } from "../src/cli.js";
-import { TEMPLATES, nodeInitFs, type InitFs } from "../src/init.js";
+import { TEMPLATES, createNodeInitFs, nodeInitFs, type InitFs } from "../src/init.js";
 
 // .build/test/init.test.js から見たリポジトリの根。
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -202,21 +202,33 @@ test("C1-8: ~/.config/ に書き込めなければ、知らせて 0 以外で終
 
 test("C1-8: フォルダを作れた後でファイルが書けなくても、この実行で作ったものを全部消して 0 以外で終わる", (t) => {
   const home = tempHome(t);
-  // 1 つ目（.env）は書け、2 つ目（channels.yml）で書けない。
-  const failing: InitFs = {
-    ...nodeInitFs,
-    createNew(path, text, onCreated) {
-      if (path.endsWith("channels.yml")) {
-        nodeInitFs.createNew(path, "", onCreated);
-        throw Object.assign(new Error("no space"), { code: "ENOSPC" });
-      }
-      nodeInitFs.createNew(path, text, onCreated);
-    },
-  };
+  // 本物の open で channels.yml を作り、書く段で失敗させる（1 つ目の .env は書ける）。
+  let calls = 0;
+  const failing = createNodeInitFs((fd, text) => {
+    calls += 1;
+    if (calls === 2) throw Object.assign(new Error("no space"), { code: "ENOSPC" });
+    writeSync(fd, text);
+  });
   const result = run(["init", "--cloud"], home, failing);
+  assert.equal(calls, 2);
   assert.notEqual(result.code, 0);
   assert.match(result.stderr, /ENOSPC/);
   assert.deepEqual(listTree(home), [], "作ったファイルかフォルダが残った");
+});
+
+test("C1-1: 見た後で他が同じフォルダを作っても（同時の init）、それを使って雛形を作り 0 で終わる", (t) => {
+  const home = tempHome(t);
+  // ~/.config を「無い」と見た後、mkdir の直前に他が作る。
+  const racing: InitFs = {
+    ...nodeInitFs,
+    mkdir(path) {
+      if (path === join(home, ".config")) mkdirSync(path);
+      nodeInitFs.mkdir(path);
+    },
+  };
+  const result = run(["init"], home, racing);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(readFileSync(join(pcDir(home), "channels.yml"), "utf8"), TEMPLATES.pc.channels);
 });
 
 test("C1-8: 書けなくても、前からあったファイルとフォルダは消さない", (t) => {
