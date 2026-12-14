@@ -143,6 +143,10 @@ Issue #37 の受入基準（仕様 `docs/v1/spec/cli.md` の C4 のテストケ�
 - 1 パス目の指摘対応: 手順 4 へ 1 回差し戻し（P1-V1・P1-C1・P1-C4 を直した。`1ba1b84c70094b0e375889598a28a7ab636805cb`）。陽性対照（リポジトリの外の写し `/private/tmp/claude-503/s/700913095005/scratchpad/pc37`）: c360de8 の `src/check.ts` に戻すと「C4-1: 行頭の export…」「C4-4: 届かなかったときの文にも…」が赤、直した `src/check.ts` で緑（写しの C1-7 の赤は README を写していないため。関係しない）。直した後は verify 緑（62 件）
 - 1 パス目の指摘対応の差分: 0 行でない（`src/check.ts`・`test/check.test.ts`）→ 2 パス目を回す。残っているのは Verifier 2 と /code-review 2 の両方
 - 割り目（手順 6・2 パス目の前）: 割らない（cruise の周）
+- 2 パス目の起点: `23815bc80e1ebc5c0f42738741c1131aebf535f1`
+- 2 パス目: Verifier（sonnet）反証 1 件＋素通り 2 件・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-37-verifier-2-20261214T092332Z.md`／/code-review 指摘 8 件・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-37-code-review-2-20261214T092332Z.md`
+- 2 パス目の指摘対応: P2-V1（＝P2-C2）を直した（`3a972aae110c4976753a9b978f2eed10b3fc4533`。テストだけ）。陽性対照（写し `/private/tmp/claude-503/s/700913095005/scratchpad/pc37`）: GitHub の 2 つの catch を `errorText(error)` に戻すと新しい「C4-4: クラウドの形で GitHub に届かなかったときの文にも…」が赤、直したもので緑。verify 緑（63 件）
+- 狭いパス: 2 パス目で直した差分 `23815bc..3a972aa` に Verifier（sonnet）を 1 回当てる
 
 ## 既知の限界・決着済みの論点
 
@@ -175,3 +179,18 @@ Issue #37 の受入基準（仕様 `docs/v1/spec/cli.md` の C4 のテストケ�
 | P1-C10 | （/code-review 10）先頭に BOM の付いた `.env` で 1 行目の欄を「無いか空」と誤る | 示せる（合成の形。仕様の読み方は BOM を決めていない） | 無し | 残課題 |
 | P1-C11 | （/code-review 11）GitHub の使用量の上限の 403 を「読めない／書けない」に数え、トークンの作り直しを案内する | 示せない（上限に当てていない） | 無し | 残課題 |
 | P1-C12 | （/code-review 12）課題を切ったリポジトリの GET の 410 で「読めない（HTTP 410）」と出し、「課題が切ってある」の案内に届かない | 示せない（本物の GitHub の GET の 410 は資料の読みだけ） | 無し（誤りとして名指す点は正しい。直し方の文だけ） | 残課題 |
+
+### 2 パス目の採否の表
+
+| # | 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- | --- |
+| P2-V1 | （Verifier 反証 1・/code-review 2）P1-C1 の GitHub の 2 つの catch を確かめるテストが無い（戻しても緑） | 示せる（変異で緑、陽性対照で値が出る） | 20（確かめ方がテストで判別していない） | 直す（3a972aa） |
+| P2-V2 | （Verifier 変異 D・/code-review 4）channel_not_found の分岐を消しても新しい C4-2 は緑（errs の経路で同じ項目・ID・/invite が出る） | 示せる（変異） | 無し（出る項目・名指し・直し方は同じ。文だけ） | 残課題 |
+| P2-V3 | （Verifier 変異 E）`export` の後の空白を 0 個でも通す変異が素通り | 示せる（変異） | 無し（`exportA=1` のような行の試料の穴） | 残課題 |
+| P2-C1 | （/code-review 1）ヘッダに置けない文字（U+200B など）のトークンを「届かなかった」と出し、トークンの誤りと名指さない | 示せる（127.0.0.1 に向けた本物の fetch が TypeError を投げる） | 無し（C4 のケースに無い。値は出ない） | 残課題 |
+| P2-C3 | （/code-review 3）5xx のテストは本文が JSON でないので 5xx の分岐を判別しない | 示せる（変異） | 無し（出る項目と状態は同じ） | 残課題 |
+| P2-C4 | （/code-review 5）C4-13 の偽物はコメントの POST を数えない | 示せる（偽物の読み） | 無し（実装はコメントを作る呼び出しを持たない。試料の穴） | 残課題 |
+| P2-C5 | （/code-review 6）`dist/bin.js` から check を走らせるテストが無い（bin.ts の await が落ちても緑） | 示せない（当てていない） | 無し | 残課題 |
+| P2-C6 | （/code-review 7）計画の「そのほかの ok:false は届かなかった」とコードの「誤り」が違う | 示せる（読み） | 無し | 残課題（計画の記述の誤り。コードの「誤り」のほうが missing_scope に合う） |
+| P2-C7 | （/code-review 8）conversations.info の channel_not_found 以外の ok:false（missing_scope）でも直し方が /invite だけ | 示せない（本物の Slack で当てていない） | 無し | 残課題 |
+
