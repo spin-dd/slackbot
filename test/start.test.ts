@@ -760,7 +760,7 @@ test("I7: 端末を閉じた（SIGHUP）ときも、止める処理を通して�
   assert.equal(abortedComments(w, "octo/one", 1).length, 1);
 });
 
-test("I7: 課題を作っている途中で止めると、課題が立つのを待ってから止まり、依頼を `打ち切った` で記録に残し、次の起動でスレッドと課題に「打ち切った」を 1 回ずつ書く（CR2-1）", async (t) => {
+test("I7: 課題を作っている途中で止めると、課題が立つのを待ってから、止まる前にスレッドと課題に「打ち切った」を 1 回ずつ書き、次の起動でもう書かない（CR2-1）", async (t) => {
   const { w, bot } = await startRunning(t);
   let created!: () => void;
   w.ghCreateGate = new Promise<void>((resolve) => (created = resolve));
@@ -773,16 +773,40 @@ test("I7: 課題を作っている途中で止めると、課題が立つのを�
   await bot.waitFor(() => bot.code !== undefined, "終わる");
   assert.equal(bot.code, 0);
   assert.equal(w.issues.length, 1, "課題が立った");
-  const journal = JSON.parse(readFileSync(join(w.dir, "requests.json"), "utf8")) as { ts: string; state: string }[];
-  assert.deepEqual(journal.filter((e) => e.ts === ts(1)).map((e) => e.state), ["打ち切った"], "記録に残す");
   assert.equal(w.claudeRuns.length, 0, "対応を頼まない");
+  assert.equal(abortedPosts(w, A, 1).length, 1, "止まる前にスレッドに書く");
+  assert.equal(abortedComments(w, "octo/one", 1).length, 1, "止まる前に課題に書く");
+  const thread = w.postsTo(A, ts(1)).map((p) => p.text);
+  assert.ok(thread.findIndex((x) => x.startsWith("課題 #1 を作りました")) < thread.findIndex((x) => x.startsWith("打ち切りました")), "課題を作った返信の後に打ち切ったを書く");
   const again = w.bot();
   void again.start();
   await again.untilReady();
-  await again.waitFor(() => abortedPosts(w, A, 1).length === 1 && abortedComments(w, "octo/one", 1).length === 1, "次の起動で打ち切ったを書く");
   assert.equal(await again.stop(), 0);
   assert.equal(abortedPosts(w, A, 1).length, 1);
   assert.equal(abortedComments(w, "octo/one", 1).length, 1);
+});
+
+test("I7: 課題を作っている途中で止めて、課題を立てた後のスレッドへの書き込みが失敗したら、記録に残して次の起動で書く", async (t) => {
+  const { w, bot } = await startRunning(t);
+  let created!: () => void;
+  w.ghCreateGate = new Promise<void>((resolve) => (created = resolve));
+  w.mention({ channel: A, ts: ts(1) });
+  await bot.waitFor(() => w.procCalls.some((c) => c.bot === bot && c.command === "gh" && c.args[1] === "create"), "課題を作りはじめる");
+  w.failPost = (p) => p.text.startsWith("打ち切りました");
+  bot.signal();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  created();
+  await bot.waitFor(() => bot.code !== undefined, "終わる");
+  assert.equal(abortedPosts(w, A, 1).length, 0, "スレッドには書けなかった");
+  const journal = JSON.parse(readFileSync(join(w.dir, "requests.json"), "utf8")) as { ts: string; state: string; thread: string }[];
+  assert.deepEqual(journal.filter((e) => e.ts === ts(1)).map((e) => [e.state, e.thread]), [["打ち切った", "まだ"]], "記録に残す");
+  w.failPost = () => false;
+  const again = w.bot();
+  void again.start();
+  await again.untilReady();
+  await again.waitFor(() => abortedPosts(w, A, 1).length === 1, "次の起動で書く");
+  assert.equal(await again.stop(), 0);
+  assert.equal(abortedComments(w, "octo/one", 1).length, 1, "課題には 1 回だけ");
 });
 
 test("I7: 課題を作っている途中で止めて、課題の作成が応えなければ、上限（10 秒）まで待ってから止まる", async (t) => {

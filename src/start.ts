@@ -2,7 +2,7 @@
 // 順: 同じ設定の bot が動いていないかを錠で確かめる → 起動の検査 → 設定から受付・F2・F3・F5 の設定を作る →
 // 残った実行の後始末 → 依頼の記録の recover → Socket Mode でつなぐ → 起動の知らせ → 止めるシグナルを待つ。
 // 止めるとき（SIGINT・SIGTERM）: Socket Mode を閉じる → 依頼の記録の stop（受付の状態も `打ち切った` に）→ 記録にある実行を止める →
-// 受付の途中（課題を作っている）の依頼を上限まで待つ → 書き終わりを待つ → 錠を外す → 0 で終わる。2 回目のシグナルは待たずに終わる。
+// 受付の途中（課題を作っている）の依頼を上限まで待ち、待つ間に打ち切った依頼に書く → 書き終わりを待つ → 錠を外す → 0 で終わる。2 回目のシグナルは待たずに終わる。
 // 外の世界（Slack・GitHub・Claude Code・時計・プロセス表・シグナル・終わること）は StartDeps の口で受け、本物は CLI の入口が作る。
 import { Receiver, type AcceptedRequest, type ChannelSetting, type Logger, type RequestState } from "./accept.js";
 import { formatLine, parseChannels, parseEnv, runCheck, trimSpace, type CheckDeps, type HttpClient } from "./check.js";
@@ -23,7 +23,7 @@ import { Worker } from "./work.js";
 
 /**
  * 止めるときに、受付の途中（課題を作っている・続きの依頼を課題に書いている）の依頼を待つ上限（ミリ秒）。内部の値。
- * 待つと、止まりはじめた後に課題が立った依頼を依頼の記録が `打ち切った` で残し、次の起動でスレッドと課題に書く（#78・CR2-1）。
+ * 待つと、止まりはじめた後に課題が立った依頼を依頼の記録が `打ち切った` で残し、止まる前にスレッドと課題に書く（書けなければ次の起動で。#78・CR2-1）。
  */
 export const STOP_ACCEPT_WAIT_MS = 10_000;
 
@@ -287,6 +287,8 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
             await aborting;
             await killing;
             await accepted;
+            // 待つ間に課題が立って打ち切った依頼に、止まる前にスレッドと課題へ「打ち切った」を書く（書けなければ次の起動で）。
+            await journal.flushAborted();
           } catch (error) {
             logger.log(`止める途中で誤りがあった（${errorText(error)}）`);
           }

@@ -355,6 +355,16 @@ export class RequestJournal {
   }
 
   /**
+   * 止めはじめた後に足した打ち切り（課題を作っている途中で止まった依頼。working の止まった後の分岐）を、止める処理の書き込みの後でもう一度書く（#78）。
+   * 書けなかった先は「まだ」のまま残し、次の起動で書く。止めはじめていなければ何もしない。
+   */
+  async flushAborted(): Promise<void> {
+    if (this.stopRun === undefined) return;
+    await this.stopRun;
+    await this.deliver(false);
+  }
+
+  /**
    * bot が起動したとき（依頼を受け付ける前）: 記録に残った動いている依頼（何も書けずに止まった）を `打ち切った` にし、
    * まだ書いていない先に 1 回だけ書く。書けなければログに残し、もう書き直さない。
    */
