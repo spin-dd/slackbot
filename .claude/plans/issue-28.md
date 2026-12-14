@@ -99,10 +99,25 @@
 - 最低の Node.js の版（`engines`）は仕様に無い。利用者の業務に関わらない内部の値なので穴ではない——`>=22`（今の LTS。`node --test` の glob を使う）に決めた。
 - 使い方の誤り（引数なし・知らないサブコマンド・知らない指定）の終了コードの値は実装で決める（cli.md「共通」Q-S-059）——`2` に決めた。
 
+## 実機確認（手順 5。著者が回したもの）
+
+- `npm run verify`（run-serial 越し）: 緑。テスト 16 件・失敗 0、pack-smoke 緑（tarball の files 8 件、`dist/` と `package.json`・`README.md`・`LICENSE` だけ）。
+- 生成物の鮮度: `npm install --package-lock-only --ignore-scripts` で `package-lock.json` の `bin` が `dist/cli.js` のまま古かった（`bin` を `dist/bin.js` に直した後に入れ直していなかった）——直してコミットした。直した後は差分なし。
+- 1 (b) git から入れる経路（手元の clone の `git+file://…#<SHA>` で代えた）:
+  - `npm install --prefix <tmp> git+file://…`（global でない）: 緑。devDependencies を入れて `prepare` がビルドし、`node_modules/.bin/slackbot --help` が 0。
+  - `npx --yes git+file://… --help`: 緑。
+  - **`npm install -g --prefix <tmp> git+file://…#8957240`: 赤**——`git dep preparation failed`・`sh: tsc: command not found`（npm 11.19.1・node 26.8.2）。
+    pacote が prepare の前に走らせる `npm install --include=dev …` に、外の `npm install -g` の `npm_config_global=true` が環境変数で引き継がれ、clone の中に devDependencies が入らない（ログの `placeDep ROOT slackbot` が global の置き場所に入れている）。
+  - 交絡の候補「`--prefix` を付けたせいで起きた」を潰す: `npm run e --global`（prefix を渡さない）でも子の環境に `npm_config_global=true` が出る（陽性対照: `--global` を外すと出ない）。prefix の有無に依らず同じ環境変数が引き継がれる。
+    **既定の prefix での `npm install -g github:…` そのものは走らせていない**（利用者の機械の global に入れることになる）——未証明として PR コメントに書く。
+  - `prepare` を「typescript が無ければ `npm ci --global=false` で入れてからビルドする」スクリプトにする直しを試したが、`-g --prefix` の結果が `package.json` も `dist/` も無い壊れた置き場所になり（npm 11.19.1 の allowScripts の警告も出た）、直らなかった——コミット e47ac5c を捨てた（push していない）。
+  - **受入基準 1 の文面（`bin`・`prepare` でビルド・`npm pack` した物で `--help`）は満たす。** 要求「入れ方とコマンド」の `npm install -g github:…#<タグ>` が今の npm で落ちることは、この周の受入基準の外の課題として振り分ける（直す・利用者の判断。手順 8）。
+- 形式検査のモデル: `formal-sync.py touched` は「触れたモデルは無い」（3 つとも `実装の対応` が無い。この周はモデルの行為を実装していない）。
+
 ## 関門の進捗（再開点）
 
 - 割り目（手順 4・手順 6）: 割らない（cruise の周）
-- 実験なし（交絡を潰す手順は、実験をしたら書く）
+- 実験: 上の「実機確認」の global の git の経路（交絡の候補と潰した手順はそこ）
 
 ```dev-loop-gates
 周の base: ee01786e026c6b4f432b2b86d80639c3127a3c48
