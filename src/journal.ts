@@ -51,8 +51,12 @@ export function journalPath(configDir: string): string {
   return join(configDir, "requests.json");
 }
 
-/** 本物の記録のファイル。書くときは隣の一時のファイルに書いてから置き換える（途中で止まっても前の中身か新しい中身のどちらかが残る）。 */
+/**
+ * 本物の記録のファイル。書くときは隣の一時のファイル（書き込みごとに別の名前）に書いてから置き換える。
+ * fsync はしないので、電源断の直後に中身が残るかは OS とファイルシステムに依る（計画の「未証明」）。
+ */
 export function createJournalFile(path: string): JournalFile {
+  let count = 0;
   return {
     async read() {
       try {
@@ -64,7 +68,8 @@ export function createJournalFile(path: string): JournalFile {
     },
     async write(text) {
       await mkdir(dirname(path), { recursive: true });
-      const tmp = `${path}.tmp`;
+      count += 1;
+      const tmp = `${path}.${process.pid}.${count}.tmp`;
       await writeFile(tmp, text, { encoding: "utf8", mode: 0o600 });
       await rename(tmp, path);
     },
@@ -108,6 +113,17 @@ function isEntry(x: unknown): x is JournalEntry {
  * bot が止まるときに stop、起動したときに（依頼を受け付ける前に）recover を呼ぶ。
  */
 export class RequestJournal {
+  /** 保存の列（保存を 1 本ずつ順に書く。同時に書くと一時のファイルと中身が混ざる）。 */
+  private saving: Promise<void> = Promise.resolve();
+  /** 終わった依頼の印（終わりの状態に入った・打ち切りを書き終えた）。後から working が来ても記録に足し直さない。 */
+  private readonly closed = new Set<string>();
+  /** working で受け取った依頼（印 → 依頼）。止まるときに受付の側の状態も `打ち切った` にするのに使う。 */
+  private readonly requests = new Map<string, AcceptedRequest>();
+  /** stop が呼ばれた（その後の working は記録しない）。 */
+  private stopped = false;
+  private stopRun: Promise<void> | undefined;
+  private recoverRun: Promise<void> | undefined;
+
   private constructor(
     private readonly deps: Deps,
     private readonly file: JournalFile,
@@ -143,12 +159,17 @@ export class RequestJournal {
     this.logger.log(`依頼の記録: ${line}`);
   }
 
-  private async save(): Promise<void> {
-    try {
-      await this.file.write(`${JSON.stringify(this.list, null, 2)}\n`);
-    } catch (error) {
-      this.log(`記録のファイルに書けなかった（${errorText(error)}）`);
-    }
+  /** いまの記録を保存の列の後ろに並べて書く。書けなければログに残す（投げない）。 */
+  private save(): Promise<void> {
+    const text = `${JSON.stringify(this.list, null, 2)}\n`;
+    this.saving = this.saving.then(async () => {
+      try {
+        await this.file.write(text);
+      } catch (error) {
+        this.log(`記録のファイルに書けなかった（${errorText(error)}）`);
+      }
+    });
+    return this.saving;
   }
 
   private find(channel: string, ts: string): JournalEntry | undefined {
@@ -160,6 +181,9 @@ export class RequestJournal {
   async working(request: AcceptedRequest): Promise<void> {
     if (request.issue === undefined) return;
     if (request.state !== "課題に書いた" && request.state !== "対応中") return;
+    const key = keyOf(request.channel.id, request.ts);
+    if (this.stopped || this.closed.has(key)) return; // 止まりはじめた後・終わった依頼は足し直さない
+    this.requests.set(key, request);
     const found = this.find(request.channel.id, request.ts);
     if (found !== undefined) {
       if (found.state === "打ち切った") return; // 終わりの状態から戻さない
@@ -179,20 +203,27 @@ export class RequestJournal {
   /** 依頼が終わりの状態に入った（F2・F3・F5 が決めた）。記録から外し、止まっても打ち切ったに書き換えない。 */
   async finished(request: Pick<AcceptedRequest, "channel" | "ts">, state: RequestState): Promise<void> {
     if (!TERMINAL_STATES.has(state)) return;
+    const key = keyOf(request.channel.id, request.ts);
     const found = this.find(request.channel.id, request.ts);
-    if (found === undefined || found.state === "打ち切った") return;
+    if (found !== undefined && found.state === "打ち切った") return;
+    this.closed.add(key);
+    this.requests.delete(key);
+    if (found === undefined) return;
     this.list.splice(this.list.indexOf(found), 1);
     await this.save();
   }
 
-  /** 止まったときに動いていた依頼を `打ち切った` にし、書き先をどちらも「まだ」にする。 */
-  private markAborted(): void {
+  /** 止まったときに動いていた依頼を `打ち切った` にし、書き先をどちらも「まだ」にする。打ち切った依頼を返す。 */
+  private markAborted(): JournalEntry[] {
+    const aborted: JournalEntry[] = [];
     for (const e of this.list) {
       if (e.state === "打ち切った") continue;
       e.state = "打ち切った";
       e.thread = "まだ";
       e.issueComment = "まだ";
+      aborted.push(e);
     }
+    return aborted;
   }
 
   private async writeThread(e: JournalEntry): Promise<boolean> {
@@ -249,24 +280,50 @@ export class RequestJournal {
   private dropSettled(): void {
     for (let i = this.list.length - 1; i >= 0; i -= 1) {
       const e = this.list[i]!;
-      if (e.state === "打ち切った" && e.thread !== "まだ" && e.issueComment !== "まだ") this.list.splice(i, 1);
+      if (e.state === "打ち切った" && e.thread !== "まだ" && e.issueComment !== "まだ") {
+        this.closed.add(keyOf(e.channel, e.ts));
+        this.list.splice(i, 1);
+      }
     }
   }
 
-  /** bot が止まるとき: 動いている依頼を `打ち切った` にし、スレッドと課題に書く。書けなかった先は次の起動で書く。 */
-  async stop(): Promise<void> {
-    this.markAborted();
-    await this.save();
-    await this.deliver(false);
+  /**
+   * bot が止まるとき: 動いている依頼を `打ち切った` にし、スレッドと課題に書く。書けなかった先は次の起動で書く。
+   * onAbort には、打ち切った依頼（working で受け取ったもの）を書く前に渡す——受付の側の状態も `打ち切った` にして、
+   * 止まる途中で終わった claude -p の失敗（F2）が同じ依頼に別の終わりの状態を書かないようにする（呼ぶ側が receiver.finish を渡す）。
+   * 2 回目からの呼び出し（Ctrl-C の 2 連打など）は 1 回目と同じ処理を待つだけで、もう一度書かない。
+   */
+  stop(onAbort?: (request: AcceptedRequest) => void): Promise<void> {
+    this.stopRun ??= (async () => {
+      this.stopped = true;
+      const aborted = this.markAborted();
+      if (onAbort !== undefined) {
+        for (const e of aborted) {
+          const request = this.requests.get(keyOf(e.channel, e.ts));
+          if (request === undefined) continue;
+          try {
+            onAbort(request);
+          } catch (error) {
+            this.log(`打ち切りを受付に知らせる口が投げた: channel=${e.channel} ts=${e.ts}（${errorText(error)}）`);
+          }
+        }
+      }
+      await this.save();
+      await this.deliver(false);
+    })();
+    return this.stopRun;
   }
 
   /**
    * bot が起動したとき（依頼を受け付ける前）: 記録に残った動いている依頼（何も書けずに止まった）を `打ち切った` にし、
    * まだ書いていない先に 1 回だけ書く。書けなければログに残し、もう書き直さない。
    */
-  async recover(): Promise<void> {
-    this.markAborted();
-    await this.save();
-    await this.deliver(true);
+  recover(): Promise<void> {
+    this.recoverRun ??= (async () => {
+      this.markAborted();
+      await this.save();
+      await this.deliver(true);
+    })();
+    return this.recoverRun;
   }
 }

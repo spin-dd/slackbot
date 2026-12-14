@@ -41,6 +41,8 @@ interface GhCall {
 class GhRunner implements ProcessRunner {
   readonly calls: GhCall[] = [];
   commentOk = true;
+  /** 成功した課題へのコメントの数。 */
+  okComments = 0;
   createResult: ((call: GhCall) => RunResult) | undefined;
   private n = 0;
   async run(command: string, args: readonly string[], options?: RunOptions): Promise<RunResult> {
@@ -54,7 +56,9 @@ class GhRunner implements ProcessRunner {
       return { code: 0, stdout: `https://github.com/${repo}/issues/${this.n}\n`, stderr: "" };
     }
     if (args[0] === "issue" && args[1] === "comment") {
-      return this.commentOk ? { code: 0, stdout: "", stderr: "" } : { code: 1, stdout: "", stderr: "HTTP 502: Bad Gateway" };
+      if (!this.commentOk) return { code: 1, stdout: "", stderr: "HTTP 502: Bad Gateway" };
+      this.okComments += 1;
+      return { code: 0, stdout: "", stderr: "" };
     }
     throw new Error(`偽の gh: 知らない呼び出し ${args.join(" ")}`);
   }
@@ -92,6 +96,7 @@ async function firstRun(file: MemoryFile, mentions: MentionEvent[]) {
   const journal = await RequestJournal.open(bot.deps, file, bot.logger);
   await journal.recover();
   const receiver = new Receiver(bot.deps, SETTINGS, START, bot.logger, {
+    issueWritten: (r: AcceptedRequest) => journal.working(r),
     startWork: (r: AcceptedRequest) => journal.working(r),
   });
   for (const m of mentions) assert.equal(await receiver.handleMention(m), "課題を立てた");
@@ -144,7 +149,7 @@ test("F7-1: 課題の作成がトークンの誤りで失敗しても、スレ�
   for (const secret of [token, envValue, home]) assert.ok(!issueText.includes(secret), `課題に ${secret} が出た: ${issueText}`);
 });
 
-test("F7-1: 伏せる部品を通したログには、gh が誤りの文に出したトークンの値が出ない（パスは残す）", async () => {
+test("F7-4: （部品）伏せる部品を通したログには、誤りの文に出たトークンの値が出ない（パスは残す。slackbot start への結線は #36）", async () => {
   const token = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
   const bot = newBot();
   bot.gh.createResult = () => ({ code: 1, stdout: "", stderr: `HTTP 401: Bad credentials (token ${token}) in /Users/someone/.config/gh` });
@@ -169,7 +174,8 @@ test("F7-2: 作業フォルダの読み込みに失敗すると、スレッド�
   // 作業フォルダが読めないので claude を起こせない（node の spawn は cwd が無いと ENOENT で reject する）
   const proc: ProcessRunner = {
     async run(command, args, options) {
-      if (command === "claude") throw new Error(`spawn claude ENOENT (cwd ${options?.cwd ?? "?"}: no such file or directory)`);
+      // 本物の node の spawn が cwd の無いときに投げる形（message に cwd を含まない）
+      if (command === "claude") throw Object.assign(new Error("spawn claude ENOENT"), { code: "ENOENT", path: "claude", syscall: "spawn claude" });
       return bot.gh.run(command, args, options);
     },
   };
@@ -336,7 +342,7 @@ test("依頼の状態: 止まるときと次の起動のときの書けた・書
             });
             const run3 = await nextRun(file);
             const threadWrites = abortedPosts(run1.slack, "C0A", TS_A).length + abortedPosts(run2.slack, "C0A", TS_A).length;
-            const okComments = (stopCalled && stopGh ? 1 : 0) + (run2.gh.comments().length > 0 && startGh ? 1 : 0);
+            const okComments = run1.gh.okComments + run2.gh.okComments;
             const threadExpected = (stopCalled && stopSlack) || startSlack ? 1 : 0;
             const issueExpected = (stopCalled && stopGh) || startGh ? 1 : 0;
             assert.equal(threadWrites, threadExpected, `スレッド ${label}`);
@@ -347,6 +353,124 @@ test("依頼の状態: 止まるときと次の起動のときの書けた・書
             assert.equal(run3.slack.posted.length + run3.slack.failed.length + run3.gh.comments().length, 0, `3 回目の起動で書いた ${label}`);
             assert.deepEqual(run2.journal.entries(), [], label);
           }
+});
+
+test("依頼の状態: Ctrl-C で止めるときに受付の側も `打ち切った` にし、止まる途中で終わった claude -p の失敗を同じ依頼に書かない", async () => {
+  const file = new MemoryFile();
+  const bot = newBot();
+  let finishClaude!: (r: RunResult) => void;
+  const proc: ProcessRunner = {
+    run(command, args, options) {
+      if (command === "claude") return new Promise<RunResult>((resolve) => (finishClaude = resolve));
+      return bot.gh.run(command, args, options);
+    },
+  };
+  const deps: Deps = { ...bot.deps, proc, github: createGitHub(proc), claude: createClaude(proc) };
+  const journal = await RequestJournal.open(deps, file, bot.logger);
+  const worker = new Worker(deps, bot.logger);
+  let working: Promise<unknown> = Promise.resolve();
+  const receiver = new Receiver(deps, SETTINGS, START, bot.logger, {
+    issueWritten: (r) => journal.working(r),
+    startWork: async (r) => {
+      await journal.working(r);
+      working = worker.start(workItemFromAccepted(r, (req, state) => receiver.finish(req, state)));
+    },
+  });
+  assert.equal(await receiver.handleMention(mention("C0B", TS_B)), "課題を立てた");
+  await journal.stop((r) => receiver.finish(r, "打ち切った")); // Ctrl-C
+  finishClaude({ code: 130, stdout: "", stderr: "" }); // Ctrl-C が子にも届いて 0 以外で終わる
+  assert.equal(await working, "終わっていた");
+  assert.equal(receiver.requests()[0]!.state, "打ち切った");
+  assert.deepEqual(
+    bot.slack.posted.map((p) => p.text),
+    ["課題 #1 を作りました <https://github.com/o/b/issues/1>", abortedReply(1, "https://github.com/o/b/issues/1")],
+  );
+  assert.deepEqual(bot.gh.comments().map((c) => c.body), [abortedIssueText(1)]);
+});
+
+test("依頼の状態: 課題を立てた後「課題 #N を作りました」の返信を待つ間に止まっても（`課題に書いた`）、打ち切りが 1 回ずつ書かれる", async () => {
+  const file = new MemoryFile();
+  const bot = newBot();
+  let releaseReply!: () => void;
+  const slow = new Promise<void>((r) => (releaseReply = r));
+  const post = bot.slack.postMessage.bind(bot.slack);
+  bot.slack.postMessage = async (m) => {
+    if (m.text.startsWith("課題 #")) await slow;
+    return post(m);
+  };
+  const journal = await RequestJournal.open(bot.deps, file, bot.logger);
+  const receiver = new Receiver(bot.deps, SETTINGS, START, bot.logger, {
+    issueWritten: (r) => journal.working(r),
+    startWork: (r) => journal.working(r),
+  });
+  const handled = receiver.handleMention(mention("C0A", TS_A));
+  while (journal.entries().length === 0) await new Promise((r) => setImmediate(r));
+  assert.equal(journal.entries()[0]!.state, "課題に書いた");
+  // 電源を切る（stop を呼ばない）→ 起動し直す
+  const run2 = await nextRun(file);
+  assert.equal(abortedPosts(run2.slack, "C0A", TS_A).length, 1);
+  assert.deepEqual(run2.gh.comments(), [{ repo: "o/a", number: "1", body: abortedIssueText(1) }]);
+  releaseReply();
+  await handled;
+});
+
+test("依頼の状態: stop が重ねて呼ばれても（Ctrl-C の 2 連打）、書き先ごとに 1 回だけ書く", async () => {
+  const file = new MemoryFile();
+  const run1 = await firstRun(file, [mention("C0A", TS_A)]);
+  const post = run1.slack.postMessage.bind(run1.slack);
+  run1.slack.postMessage = async (m) => {
+    await new Promise((r) => setTimeout(r, 5));
+    return post(m);
+  };
+  await Promise.all([run1.journal.stop(), run1.journal.stop()]);
+  assert.equal(abortedPosts(run1.slack, "C0A", TS_A).length, 1);
+  assert.equal(run1.gh.okComments, 1);
+});
+
+test("依頼の状態: 終わった依頼・打ち切りを書き終えた依頼に後から working が来ても、記録に足し直さず、次の起動で書かない", async () => {
+  // 終わりの状態の後
+  const file1 = new MemoryFile();
+  const a = await firstRun(file1, [mention("C0A", TS_A)]);
+  const r = a.receiver.requests()[0]!;
+  await a.journal.finished(r, "失敗した");
+  await a.journal.working({ ...r, state: "対応中" });
+  await a.journal.stop();
+  const a2 = await nextRun(file1);
+  assert.equal(a.slack.posted.length - 1 + a2.slack.posted.length, 0, "打ち切ったを書かない");
+  assert.equal(a.gh.comments().length + a2.gh.comments().length, 0);
+  // 止まって打ち切りを書いた後
+  const file2 = new MemoryFile();
+  const b = await firstRun(file2, [mention("C0A", TS_A)]);
+  await b.journal.stop();
+  await b.journal.working(b.receiver.requests()[0]!);
+  const b2 = await nextRun(file2);
+  assert.equal(abortedPosts(b.slack, "C0A", TS_A).length + abortedPosts(b2.slack, "C0A", TS_A).length, 1);
+  assert.equal(b.gh.okComments + b2.gh.okComments, 1);
+});
+
+test("依頼の記録: 同時に受け付けた依頼の保存が重なっても、記録のファイルが壊れず全部が残る", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "slackbot-journal-"));
+  try {
+    const path = journalPath(dir);
+    const bot = newBot();
+    const journal = await RequestJournal.open(bot.deps, createJournalFile(path), bot.logger);
+    const requests: AcceptedRequest[] = [...Array(40)].map((_, i) => ({
+      channel: { id: `C${i}`, repo: "o/a", mode: "local", workdir: "/w" },
+      ts: TS_A,
+      user: "U1",
+      text: "x",
+      state: "対応中",
+      issue: { number: i + 1, url: `https://github.com/o/a/issues/${i + 1}` },
+      createdNoticeDelivered: true,
+    }));
+    await Promise.all(requests.map((r) => journal.working(r)));
+    assert.deepEqual(bot.logs, []);
+    const reopened = await RequestJournal.open(newBot().deps, createJournalFile(path), bot.logger);
+    assert.equal(reopened.entries().length, 40);
+    assert.deepEqual(readdirSync(dir), ["requests.json"], "一時のファイルを残さない");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // ---- 記録のファイル ----

@@ -62,6 +62,8 @@ export interface AcceptHooks {
   startWork(request: AcceptedRequest): void | Promise<void>;
   /** F4: 課題のあるスレッドの中のメンション。無ければログにだけ残す。 */
   followUp?(event: MentionEvent, parent: AcceptedRequest): void | Promise<void>;
+  /** 課題を立てて `課題に書いた` になった直後（「課題 #N を作りました」を返す前）。依頼の記録（F7・src/journal.ts）が使う。 */
+  issueWritten?(request: AcceptedRequest): void | Promise<void>;
 }
 
 /** handleMention が何をしたか（テストとログのため）。 */
@@ -299,6 +301,13 @@ export class Receiver {
     request.issue = issue;
     request.state = "課題に書いた";
     this.log(`課題を立てた: channel=${event.channel} ts=${event.ts} repo=${channel.repo} issue=#${issue.number}`);
+    if (this.hooks.issueWritten !== undefined) {
+      try {
+        await this.hooks.issueWritten(request);
+      } catch (error) {
+        this.log(`課題に書いた口が投げた: channel=${event.channel} ts=${event.ts}（${errorText(error)}）`);
+      }
+    }
     request.createdNoticeDelivered = await this.reply(event.channel, event.ts, REPLIES.created(issue.number, issue.url));
     request.state = "対応中";
     try {

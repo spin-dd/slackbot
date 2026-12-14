@@ -108,7 +108,7 @@ export class Worker {
    */
   async start(item: WorkItem): Promise<WorkOutcome> {
     const key = `${item.channel.id.toLowerCase()}:${item.ts}`;
-    const where = `channel=${item.channel.id} ts=${item.ts} repo=${item.channel.repo} issue=#${item.issue.number} mode=${item.channel.mode}`;
+    const where = `channel=${item.channel.id} ts=${item.ts} repo=${item.channel.repo} issue=#${item.issue.number} mode=${item.channel.mode} workdir=${item.channel.workdir}`;
     if (this.started.has(key)) {
       this.log(`同じ依頼なので起動しない: ${where}`);
       return "同じ依頼";
