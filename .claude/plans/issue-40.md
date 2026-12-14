@@ -23,6 +23,12 @@
 - 割り目（手順 4・手順 6）: 割らない（cruise の周）
 - 1 パス目の起点（先に渡した関門の時点の HEAD）: `a394a2d59bc41efeb5f055ac75e72c292d839725`
 - 1 パス目: Verifier（dev-loop:dev-loop-verifier・sonnet）反証 3 件（V1-A〜C。C は 2 つに分けて採否の表では 4 行）・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-40-verifier-1-20261214T083610Z.md`／/code-review（medium）指摘 4 件・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-40-code-review-1-20261214T083610Z.md`。差し戻し: あり（直すの行 3 件: CR1-1・V1-B/CR1-3・V1-C1）
+- 1 パス目の指摘対応の終点: `65f6d8b`（差分 0 行でない → 2 パス目を回す。2 つ目の割り目: 割らない（cruise の周））
+- 2 パス目: Verifier（sonnet）報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-40-verifier-2-20261214T084056Z.md`／/code-review（medium）報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-40-code-review-2-20261214T084056Z.md`。結果: Verifier 2 反証 0 件／/code-review 2 指摘 4 件（どれも nit。直すの行 0 件——下の 2 パス目の採否の表）。/code-review 2 の呼び出しの結果は `[]` で、報告のファイルは 4 件——ファイルの 4 件を採否の表に載せた（体数で打ち消さない）
+- 1 パス目の /code-review の報告のファイルは、1 パス目の指摘対応の後に 7 件へ書き直されていた（遅れて届いた票。通知の結果は `[]`）。増えた 3 件（CR1-5〜7）も 1 パス目の採否の表に載せた。どれも直すの行ではない
+- 狭いパス: 該当なし（2 パス目で直した行 0 件）
+- 実験: 上の「実機確認」。交絡の候補「A の字句どおりが壊れたのは prepare の中身のせい（下ごしらえでない）」は、M2（prepare = build のまま）は 127、M5・rel1（prepare は飛ばす）は 0 で入れた先が symlink、scripts を外した形は緑——の 3 つで分けた。「`-g` の緑が手元の global の設定に依る」は、`--prefix` を一時のフォルダにし、Verifier・/code-review も別の clone で同じ結果を出した。観測窓: macOS・npm 11.19.1・各 1〜数回。CI の npm（Node 22・LTS）は PR の CI で見る
+
 - /code-review には文面を貼らず、指示のファイル（`i40-review-1-prompt.md`・177 行）を読ませた。報告の 2 行目で 177 行を全部読んだと返った（SKILL.md の「`/code-review` は貼る」から外れた。読んだ行数で照合した）
 - 1 パス目の指摘対応: 下の採否の表の直すの 3 行。直す前に赤・直した後に緑（V1-B: 無視している `src/build/q.ts` を置いて a394a2d の release-commit は 0 で commit を作り、直した版は 1 で止まる——`i40exp/ign.sh`）。`npm run verify` 緑（21 件・pack-smoke・git-install-smoke）
 
@@ -139,6 +145,20 @@ scripts の項目の一覧そのものは `scripts/git-prepare-scripts.mjs` の 
 
 ```dev-loop-gates
 周の base: e26f353fd807971e59f0897f72ae30046d7a7559
+関門: Verifier 1 a394a2d59bc41efeb5f055ac75e72c292d839725 反証=3
+関門: /code-review 1 a394a2d59bc41efeb5f055ac75e72c292d839725 指摘=7
+関門: Verifier 2 65f6d8b 反証=0
+関門: /code-review 2 65f6d8b 指摘=4
+関門: 狭いパス 該当なし
+受入基準: 1 満たす
+受入基準: 2 満たす
+受入基準: 3 満たす
+受入基準: 4 満たす
+受入基準: 5 満たす
+受入基準: 6 未証明
+受入基準: 7 満たす
+受入基準: 8 満たす
+マージの反映: なし
 ```
 
 ## 既知の限界・決着済みの論点
@@ -167,4 +187,16 @@ scripts の項目の一覧そのものは `scripts/git-prepare-scripts.mjs` の 
 | V1-C2 | node_modules が symlink の作業ツリーでは、引数なしの smoke:git が `ERR_FS_EISDIR` の生のスタックで落ちる | Verifier 1 | 示せる（Verifier の clone） | 無し（worktree の node_modules は実体。CI も実体） | 残課題 |
 | CR1-4 | `git archive \| tar -x` の終了コードは tar だけで、archive の失敗が SmokeError でない ENOENT で落ちる（赤にはなる） | /code-review 1 | 示せない（object の欠けたリポジトリが要る） | 無し | 残課題 |
 | V1-12 | 受入基準 3 は「振る舞いを変えない」に近いが差分テストが `なし`（Verifier は反証としない参考） | Verifier 1 | 示せない | 無し | 残課題（main の prepare・build・files・bin は不変で、経路 (a)〜(c) は実機確認） |
+| CR1-5 | Q-D-001 の推奨の理由「npm の版の挙動に依らない」は、A の実装が pacote の 6 項目に依るので事実と食い違う | /code-review 1（遅れて届いた分） | 示せない（今の npm では動く。将来の npm の変更の形） | 無し（7 は表の形と仕様の文を変えないこと） | 残課題（#45 のコメントと PR コメントで「npm の下ごしらえの条件には依る。smoke:git が CI で毎回見る」と補う。表の行は req-loop で直す） |
+| CR1-6 | pacote は `workspaces` があっても下ごしらえを走らせるが、一覧・release-commit・検査 2 は見ない | /code-review 1（遅れて届いた分） | 示せない（今の package.json に workspaces は無い） | 無し | 残課題 |
+| CR1-7 | タグの commit の上では `verify` が `Missing script: build` で回らない | /code-review 1（遅れて届いた分） | 示せる（タグを checkout して `npm run verify`） | 無し（タグの commit は配る物で、開発の場所ではない） | 残課題 |
+
+### 2 パス目の採否の表
+
+| # | 指摘 | 出所 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- | --- | --- |
+| CR2-1 | `--ignored` は tsc が読まない無視ファイル（`src/.DS_Store`）でも止め、文言も「commit していない変更」と誤って伝える | /code-review 2 | 示せる（`.DS_Store` を置くと 1） | 無し（止まる側。dist/ の鮮度を破らない） | 残課題 |
+| CR2-2 | `workspaces` でも下ごしらえが走る（CR1-6 と同じ） | /code-review 2 | 示せない | 無し | 残課題 |
+| CR2-3 | 一時のリポジトリの `git commit` が手元の global の `core.hooksPath` の pre-commit を走らせ、落ちれば verify が赤（V1-A と同じ型） | /code-review 2 | 示せない（この手元・CI に hooksPath は無い） | 無し | 残課題 |
+| CR2-4 | release-commit の SHA を取る正規表現が 40 桁だけで、sha256 のリポジトリでは赤 | /code-review 2 | 示せない（sha256 のリポジトリを使っていない） | 無し | 残課題 |
 
