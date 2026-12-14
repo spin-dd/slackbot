@@ -64,6 +64,11 @@ export interface AcceptHooks {
   followUp?(event: MentionEvent, parent: AcceptedRequest): void | Promise<void>;
   /** 課題を立てて `課題に書いた` になった直後（「課題 #N を作りました」を返す前）。依頼の記録（F7・src/journal.ts）が使う。 */
   issueWritten?(request: AcceptedRequest): void | Promise<void>;
+  /**
+   * F5: 動いている依頼のほかに、このチャンネルの依頼を断る理由（止まっていない local の claude -p の実行）があれば、返す文。無ければ undefined。
+   * await を挟まずに答える（断る判定を同時に届いた発言の順で決めるため）。src/limit.ts の Limiter.refusal が答える。
+   */
+  refusal?(channel: ChannelSetting): string | undefined;
 }
 
 /** handleMention が何をしたか（テストとログのため）。 */
@@ -285,6 +290,15 @@ export class Receiver {
       this.seen.set(key, request);
       this.log(`断った（同じチャンネルに動いている依頼がある）: channel=${event.channel} ts=${event.ts}`);
       await this.reply(event.channel, event.ts, REPLIES.refused);
+      return "断った";
+    }
+    const refusal = this.hooks.refusal?.(channel);
+    if (refusal !== undefined) {
+      request.state = "断った";
+      this.all.push(request);
+      this.seen.set(key, request);
+      this.log(`断った（同じチャンネルに止まっていない実行がある）: channel=${event.channel} ts=${event.ts}`);
+      await this.reply(event.channel, event.ts, refusal);
       return "断った";
     }
     this.all.push(request);
