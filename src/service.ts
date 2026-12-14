@@ -350,6 +350,11 @@ export async function runSupervisor(deps: SupervisorDeps): Promise<number> {
   let child: BotChild | undefined;
   let wake: (() => void) | undefined;
   const unsubscribe = deps.signals((signal) => {
+    // 2 回目からは何もしない: 子への SIGTERM は 1 回だけ（bot は 2 回目のシグナルで止める処理を待たずに終わる）。
+    if (stopping) {
+      deps.log(`slackbot service: もう一度 ${signal} を受けたが、bot は止める途中なので、もう送らない`);
+      return;
+    }
     deps.log(`slackbot service: ${signal} を受けたので、bot を止めて終わる`);
     stopping = true;
     if (child !== undefined) deps.terminate(child.pid);

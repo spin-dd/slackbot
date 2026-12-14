@@ -489,6 +489,18 @@ test("I8: uninstall で外した常駐の bot が止まらないときは、止�
   assert.equal(job.code, undefined);
 });
 
+test("F7-9: （見張り役が止めるシグナルを 2 回受けても）bot には SIGTERM を 1 回だけ渡し、依頼 1 のスレッドと課題に「打ち切った」が 1 回ずつ", async (t) => {
+  const { w, job, child } = await installed(t);
+  await request(w, child.bot, A, 1, 1);
+  job.terminate();
+  job.terminate();
+  assert.equal(await jobEnds(job), 0);
+  assert.equal(child.bot.code, 0, "bot は止める処理を通って 0 で終わった（2 回目のシグナルで待たずに終わっていない）");
+  assert.ok(w.claudeRuns[0]!.ended);
+  assert.equal(abortedPosts(w, A, 1).length, 1);
+  assert.equal(abortedComments(w, "octo/one", 1).length, 1);
+});
+
 // ---- 仕様の穴で決めた値（Q-D-080・Q-D-081） ----
 
 test("Q-D-080: install の知らせと常駐の設定が、常駐の bot のログのファイル ~/Library/Logs/slackbot.log を指す", async (t) => {
