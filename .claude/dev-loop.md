@@ -1,7 +1,7 @@
 # dev-loop の周の決まり（このリポジトリ）
 
 - verify: `npm run verify`（型の検査・テスト・ビルド・`npm pack` した物で `slackbot --help`）。手順は `CLAUDE.md` の「verify の手順」を正とする。これが歯止めを全部回す 1 本のコマンドである。
-- deploy: 無い（デプロイの経路も GitHub Actions のワークフローも無い）。
+- deploy: 無い（デプロイの経路は無い。GitHub Actions は PR と main への push で `npm run verify` を回す CI（`.github/workflows/ci.yml`）だけ）。
 - マージの扱い: main へのマージは、タグ無しの `npx github:spin-dd/slackbot` が取る中身を変える（npm は commit-ish の無い git の依存に既定ブランチを使う）。タグで入れた利用者には、タグを打つまで届かない。
   マージの反映は「ドキュメントのみ」でも「ドキュメントとプラグインの配布」でもないので、その宣言は置かない。
   なお今の npm では git から global で入れる形（`npm install -g github:…`）が `prepare` で落ちる（#40。`CLAUDE.md` の「既知の課題」）。

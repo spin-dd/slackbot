@@ -60,6 +60,8 @@ npm run verify
 3. `npm run build` — 配る物のビルド（`dist/`）
 4. `npm run smoke:pack` — `npm pack` した物を一時のフォルダに `-g --prefix` で入れ、`slackbot --help` が 0 で終わるかを見る
 
+CI（`.github/workflows/ci.yml`）も同じ形で回す: PR と main への push で、Node.js 22（`engines` の下限）と今の LTS の上で `npm ci --ignore-scripts` → `npm run verify`。Actions は SHA で固定する。
+
 ### テストの決まり
 
 - **外の世界（Slack・GitHub の `gh`・Claude Code の `claude -p`・時計・プロセス）は、`src/deps.ts` の口（`Deps`）を通して呼ぶ。** 機能のコードは `child_process`・`Date`・`setTimeout`・`fetch` を直に呼ばない。
@@ -71,7 +73,7 @@ npm run verify
 
 ### マージの扱い
 
-- デプロイは無い。GitHub Actions のワークフローも無い。
+- デプロイは無い。GitHub Actions は verify を回す CI（`.github/workflows/ci.yml`）だけで、デプロイ・公開・外への送信はしない。
 - **main へのマージは配布にあたる**——タグ無しの `npx github:spin-dd/slackbot` は既定ブランチ（main）を取るので、マージした中身がそのまま届く。
   タグで入れる `npm install -g github:spin-dd/slackbot#<タグ>` には、タグを打つまで届かない。
 - 版はタグで固定する（要求「入れ方とコマンド」）。`package.json` の `version` は PR ごとには上げない。
