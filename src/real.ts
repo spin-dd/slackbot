@@ -242,14 +242,13 @@ export function createRealStopSignals(env: Env = process.env): StopSignals {
     };
     process.on("SIGINT", onInt);
     process.on("SIGTERM", onTerm);
-    // SIGHUP は端末につながっているときだけ受ける。`nohup slackbot start` は端末から切り離して動かす形で、
-    // nohup が無視にした SIGHUP を受け手で上書きしない（nohup は出力を端末でないファイルに向ける）。
-    const hup = process.stdout.isTTY === true;
-    if (hup) process.on("SIGHUP", onHup);
+    // SIGHUP も受ける。`nohup` で起こしても、node は起動のときにシグナルの扱いを既定に戻すので（この PC で、受け手の無い node が
+    // nohup の下でも SIGHUP で終わるのを見た）、受け手を置かなければ止める処理を通らずに終わる。受けて、止める処理を通す。
+    process.on("SIGHUP", onHup);
     return () => {
       process.off("SIGINT", onInt);
       process.off("SIGTERM", onTerm);
-      if (hup) process.off("SIGHUP", onHup);
+      process.off("SIGHUP", onHup);
     };
   };
 }
