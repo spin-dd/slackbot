@@ -1,0 +1,78 @@
+// 本物の口。テストでは作れない（SLACKBOT_NO_REAL=1 のとき作ると投げる）。
+import { spawn } from "node:child_process";
+import {
+  createClaude,
+  createGitHub,
+  type Clock,
+  type Deps,
+  type ProcessRunner,
+  type RunResult,
+  type SlackClient,
+} from "./deps.js";
+
+/** この環境変数が "1" のとき、本物の口を作らない。npm test が付ける。 */
+export const NO_REAL_ENV = "SLACKBOT_NO_REAL";
+
+export class RealDepsForbiddenError extends Error {
+  constructor(what: string) {
+    super(`${NO_REAL_ENV}=1 のときは本物の${what}を作らない（テストは偽物を渡す）`);
+    this.name = "RealDepsForbiddenError";
+  }
+}
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+function assertRealAllowed(env: Env, what: string): void {
+  if (env[NO_REAL_ENV] === "1") throw new RealDepsForbiddenError(what);
+}
+
+export function createRealClock(env: Env = process.env): Clock {
+  assertRealAllowed(env, "時計");
+  return {
+    now: () => new Date(),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  };
+}
+
+export function createRealProcessRunner(env: Env = process.env): ProcessRunner {
+  assertRealAllowed(env, "プロセスの呼び出し");
+  return {
+    run(command, args, options = {}) {
+      return new Promise<RunResult>((resolve, reject) => {
+        const child = spawn(command, [...args], {
+          cwd: options.cwd,
+          shell: false,
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+        let stdout = "";
+        let stderr = "";
+        child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+        child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+        child.on("error", reject);
+        child.on("close", (code) => resolve({ code: code ?? 1, stdout, stderr }));
+        child.stdin.end(options.input ?? "");
+      });
+    },
+  };
+}
+
+export function createRealSlack(env: Env = process.env): SlackClient {
+  assertRealAllowed(env, "Slack の口");
+  return {
+    async postMessage() {
+      throw new Error("Slack への接続はまだ無い（機能の Issue で足す）");
+    },
+  };
+}
+
+/** 本物の口の全部。CLI の入口だけが呼ぶ。 */
+export function createRealDeps(env: Env = process.env): Deps {
+  const proc = createRealProcessRunner(env);
+  return {
+    clock: createRealClock(env),
+    proc,
+    slack: createRealSlack(env),
+    github: createGitHub(proc),
+    claude: createClaude(proc),
+  };
+}

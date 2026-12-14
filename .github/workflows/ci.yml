@@ -1,0 +1,32 @@
+# verify を回すだけの CI。デプロイ・公開・外への送信はしない。
+# Actions は取得経路を守るため SHA で固定する（コメントは版）。
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: verify (Node.js ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # 22 は package.json の engines の下限。lts/* は今の LTS。
+        node: ["22", "lts/*"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      # 手元と同じく依存のインストールスクリプトは走らせない。
+      - run: npm ci --ignore-scripts
+      - run: npm run verify
