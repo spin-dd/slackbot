@@ -101,7 +101,7 @@
 
 ## 実機確認（手順 5。著者が回したもの）
 
-- `npm run verify`（run-serial 越し）: 緑。テスト 16 件・失敗 0、pack-smoke 緑（tarball の files 8 件、`dist/` と `package.json`・`README.md`・`LICENSE` だけ）。
+- `npm run verify`（run-serial 越し）: 緑。テスト 16 件（2 パス目の直しの後は 17 件）・失敗 0、pack-smoke 緑（tarball の files 8 件、`dist/` と `package.json`・`README.md`・`LICENSE` だけ）。
 - 生成物の鮮度: `npm install --package-lock-only --ignore-scripts` で `package-lock.json` の `bin` が `dist/cli.js` のまま古かった（`bin` を `dist/bin.js` に直した後に入れ直していなかった）——直してコミットした。直した後は差分なし。
 - 1 (b) git から入れる経路（手元の clone の `git+file://…#<SHA>` で代えた）:
   - `npm install --prefix <tmp> git+file://…`（global でない）: 緑。devDependencies を入れて `prepare` がビルドし、`node_modules/.bin/slackbot --help` が 0。
@@ -119,6 +119,9 @@
 - 割り目（手順 4・手順 6）: 割らない（cruise の周）
 - 1 パス目: Verifier（sonnet）反証 2 件・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-28-verifier-1-20261214T073950Z.md`／/code-review（medium）指摘 4 件・報告は完了の通知の本文（報告のファイルは書かれなかった）。差し戻し: 手順 4 へ 1 回（P1-1・P1-2・P1-4・P1-5 を直した。d447c72）
 - 1 パス目の指摘対応の差分: 0 行でない（6 ファイル）→ 2 パス目を回す。残っているのは Verifier 2 と /code-review 2 の両方
+- 2 パス目: Verifier（sonnet）反証 2 件・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-28-verifier-2-20261214T074500Z.md`／/code-review（medium）指摘 5 件・報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-28-code-review-2-20261214T074500Z.md`
+- 2 パス目の指摘対応: P2-1〜P2-4 を直した。狭いパスの起点 `5ba514f1de67bdb506559f6408a07d925a26db19`・終点 `22ef4c814009db5a03cbfbeb63dee6e17a298a72`。著者の陽性対照: 直した後に `*.spec.ts` を足す → rc=1、テストを全部 skip にする → rc=1「通ったテストが 0 件」、既定の HOME を `process.cwd()` にする → fail 1（直す前は P2-3 が pass 17・P2-1 と P2-2 は関門が緑を示した）
+- 残っているのは狭いパス（Verifier 1 回）
 - 2 パス目で再導出した経路: `scripts/run-tests.mjs` が受入基準 2 の新しい入口（`npm test` の本体）。`config.read` が中のフォルダを受けるようになり、受入基準 4 の経路に「`..` を含む名前・絶対パスの名前で外に出る」が増えた。新しい未証明・生成物は無い
 - 実験: 上の「実機確認」の global の git の経路（交絡の候補と潰した手順はそこ）
 
@@ -126,6 +129,8 @@
 周の base: ee01786e026c6b4f432b2b86d80639c3127a3c48
 関門: Verifier 1 99baf3cbf8081d373f1d2c1b3359ec96b50a1459 反証=2
 関門: /code-review 1 99baf3cbf8081d373f1d2c1b3359ec96b50a1459 指摘=4
+関門: Verifier 2 5ba514f1de67bdb506559f6408a07d925a26db19 反証=2
+関門: /code-review 2 5ba514f1de67bdb506559f6408a07d925a26db19 指摘=5
 ```
 
 ## 既知の限界・決着済みの論点
