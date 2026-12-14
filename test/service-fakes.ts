@@ -251,6 +251,11 @@ export class ServiceWorld {
   readonly fs = new FaultyFs();
   platform = "darwin";
   scriptPath = SCRIPT;
+  /** いま動いている node の場所（process.execPath の代わり）と install を打った PATH。 */
+  nodePath = NODE;
+  pathEnv: string | undefined = PATH_ENV;
+  /** node の場所の realpath の口（#87）。値を返せばそれを使い、undefined なら設定の確かめの偽物（World の git）に渡す。 */
+  nodeRealpath: ((path: string) => Promise<string | undefined>) | undefined;
   /** install・uninstall が走らせた launchctl 以外の呼び出し（設定の確かめの git）。 */
   readonly otherCalls: string[][] = [];
   constructor(readonly world: World) {
@@ -274,15 +279,17 @@ export class ServiceWorld {
         uid: UID,
         proc,
         realpath: async (p) => {
+          const node = this.nodeRealpath === undefined ? undefined : await this.nodeRealpath(p);
+          if (node !== undefined) return node;
           if (w.git.has(p)) return p;
           throw Object.assign(new Error(`ENOENT: ${p}`), { code: "ENOENT" });
         },
         fs: this.fs,
         table: w.table,
         clock: new QuickClock(),
-        nodePath: NODE,
+        nodePath: this.nodePath,
         scriptPath: this.scriptPath,
-        pathEnv: PATH_ENV,
+        pathEnv: this.pathEnv,
       },
     };
   }
