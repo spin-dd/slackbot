@@ -2,6 +2,7 @@
 // HTTP は check.ts の HttpClient の口、WebSocket は WebSocketFactory の口で受ける——テストは偽物を渡し、本物は real.ts の createRealHttp と
 // ここの createRealWebSocket が作る（SLACKBOT_NO_REAL=1 のときは作ると投げる）。
 // トークンと Socket Mode の URL（接続の鍵を含む）は、ログにも例外の文にも出さない（原則 P-1）。
+import { channel as diagnosticsChannel } from "node:diagnostics_channel";
 import type { MentionEvent, Logger } from "./accept.js";
 import type { HttpClient, HttpResponse } from "./check.js";
 import { SlackApiError, type Clock, type SlackClient, type SlackMessage } from "./deps.js";
@@ -93,6 +94,8 @@ export interface SocketHandlers {
   message(text: string): void;
   /** 閉じた（誤りで閉じたときも、これを 1 回呼ぶ）。 */
   close(): void;
+  /** Slack から ping のフレームが届いた（生きているかの見張りに使う。届いたと分からない口では呼ばない）。 */
+  ping?(): void;
 }
 
 export interface SocketConnection {
@@ -103,13 +106,34 @@ export interface SocketConnection {
 /** WebSocket を開く口。開けなければ投げるか、close を呼ぶ。 */
 export type WebSocketFactory = (url: string, handlers: SocketHandlers) => SocketConnection;
 
+/**
+ * 組み込みの WebSocket（undici）に届いた ping のフレームを、診断のチャンネル undici:websocket:ping で受ける。返した関数で受けるのをやめる。
+ * 知らせに websocket が入っていれば（新しい undici）その接続のものだけを渡し、入っていなければ（Node.js 22 の undici）どの接続のものも渡す
+ * ——bot がつなぐ接続は同時に 1 本で、つなぎ直すときは古い接続を閉じてから開く。
+ */
+export function watchPings(websocket: unknown, onPing: () => void): () => void {
+  const ch = diagnosticsChannel("undici:websocket:ping");
+  const handler = (message: unknown) => {
+    if (typeof message === "object" && message !== null && "websocket" in message && (message as { websocket: unknown }).websocket !== websocket) return;
+    onPing();
+  };
+  ch.subscribe(handler);
+  return () => {
+    ch.unsubscribe(handler);
+  };
+}
+
 /** Node.js 22 の組み込みの WebSocket で開く本物の口。 */
 export function createRealWebSocket(env: Readonly<Record<string, string | undefined>> = process.env): WebSocketFactory {
   if (env[NO_REAL_ENV] === "1") throw new RealDepsForbiddenError("WebSocket の口");
   return (url, handlers) => {
     const ws = new WebSocket(url);
     let closed = false;
+    const stopPings = watchPings(ws, () => {
+      if (!closed) handlers.ping?.();
+    });
     const onClose = () => {
+      stopPings();
       if (closed) return;
       closed = true;
       handlers.close();
@@ -123,6 +147,7 @@ export function createRealWebSocket(env: Readonly<Record<string, string | undefi
       send: (text) => ws.send(text),
       close: () => {
         closed = true;
+        stopPings();
         try {
           ws.close();
         } catch {
@@ -138,6 +163,12 @@ export const HELLO_WAIT_MS = 30_000;
 /** つなぎ直しの最初の待ち・待ちの上限（ミリ秒。1 秒から倍にして 30 秒まで）。内部の値。 */
 export const RECONNECT_FIRST_MS = 1_000;
 export const RECONNECT_MAX_MS = 30_000;
+
+/**
+ * 生きているかの見張りの間隔（ミリ秒）。つながった後に Slack から ping が 1 度でも届いた接続は、この間に ping も知らせも届かなければ、
+ * 半開きの接続として閉じてつなぎ直す（#80・CR2-6）。Slack の Node.js SDK（@slack/socket-mode）の serverPingTimeout の既定と同じ 30 秒。内部の値。
+ */
+export const PING_WAIT_MS = 30_000;
 
 export type ConnectOutcome = "つながった" | "拒まれた" | "つながらない";
 
@@ -227,16 +258,26 @@ export class SocketMode {
       this.log(`接続が切れた（${why}）。つなぎ直す`);
       void this.reconnect();
     };
+    /** 前の見張りの後に、ping か知らせが届いた。 */
+    let heard = false;
+    /** ping が 1 度でも届いた（届いたと分かる口でだけ見張る——分からない口で見張ると、生きている接続を切り続ける）。 */
+    let pinged = false;
     try {
       connection = this.deps.webSocket(url, {
         message: (text) => {
           if (generation !== this.generation) return;
+          heard = true;
           this.receive(text, (t) => connection?.send(t), () => {
             greeted = true;
             settle("つながった");
           }, lost);
         },
         close: () => lost("閉じた"),
+        ping: () => {
+          if (generation !== this.generation) return;
+          heard = true;
+          pinged = true;
+        },
       });
     } catch (error) {
       this.log(`WebSocket を開けない（${error instanceof Error ? error.name : "誤り"}）`);
@@ -253,8 +294,27 @@ export class SocketMode {
       this.log("hello が届かない");
       return "つながらない";
     }
-    if (outcome === "つながった") this.log("つながった");
+    if (outcome === "つながった") {
+      this.log("つながった");
+      void this.watchAlive(generation, () => {
+        const ok = heard || !pinged;
+        heard = false;
+        return ok;
+      }, lost);
+    }
     return outcome;
+  }
+
+  /** 生きているかの見張り: 間隔ごとに alive を訊き、偽なら接続を切ってつなぎ直す。接続が替わる・閉じると終わる。 */
+  private async watchAlive(generation: number, alive: () => boolean, lost: (why: string) => void): Promise<void> {
+    while (generation === this.generation && !this.closed) {
+      await this.deps.clock.sleep(PING_WAIT_MS);
+      if (generation !== this.generation || this.closed) return;
+      if (!alive()) {
+        lost(`${PING_WAIT_MS / 1000} 秒のあいだ ping も知らせも届かない`);
+        return;
+      }
+    }
   }
 
   private receive(text: string, send: (text: string) => void, onHello: () => void, lost: (why: string) => void): void {

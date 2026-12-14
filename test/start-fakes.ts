@@ -165,6 +165,8 @@ export class World {
   readonly failedPosts: Post[] = [];
   readonly httpCalls: { bot: Bot; req: HttpRequest }[] = [];
   readonly sockets: FakeSocket[] = [];
+  /** gh issue create を応えるまで待たせる（課題を作っている途中で止める場面）。undefined なら待たせない。 */
+  ghCreateGate: Promise<void> | undefined;
   /** 課題へのコメント: ok・失敗する。 */
   ghComment: "ok" | "fail" = "ok";
   readonly comments: { repo: string; number: string; body: string }[] = [];
@@ -284,6 +286,7 @@ export class World {
     if (command === "gh" && args[0] === "issue") {
       const repo = args[args.indexOf("--repo") + 1] ?? "";
       if (args[1] === "create") {
+        if (this.ghCreateGate !== undefined) await this.ghCreateGate;
         const number = this.issues.length + 1;
         this.issues.push({ repo, title: args[args.indexOf("--title") + 1] ?? "", number });
         return ok(`https://github.com/${repo}/issues/${number}\n`);
