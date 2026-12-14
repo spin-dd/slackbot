@@ -82,6 +82,7 @@ function init(args: readonly string[], io: CliIo, env: CliEnv): number {
   const lines = [`設定のフォルダ: ${result.dir}`];
   for (const p of result.created) lines.push(`作った: ${p}`);
   for (const p of result.kept) lines.push(`既にあるので残した（上書きしていない）: ${p}`);
+  for (const p of result.leftovers) lines.push(`途中の一時のファイルを消せなかった。手で消す: ${p}`);
   lines.push(
     form === "cloud"
       ? "雛形の欄を書いてから、slackbot cloud deploy を走らせる。"

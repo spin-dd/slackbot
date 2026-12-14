@@ -204,10 +204,12 @@ test("C1-8: フォルダを作れた後でファイルが書けなくても、�
   const home = tempHome(t);
   // 本物の open で channels.yml を作り、書く段で失敗させる（1 つ目の .env は書ける）。
   let calls = 0;
-  const failing = createNodeInitFs((fd, text) => {
-    calls += 1;
-    if (calls === 2) throw Object.assign(new Error("no space"), { code: "ENOSPC" });
-    writeSync(fd, text);
+  const failing = createNodeInitFs({
+    write(fd, text) {
+      calls += 1;
+      if (calls === 2) throw Object.assign(new Error("no space"), { code: "ENOSPC" });
+      writeSync(fd, text);
+    },
   });
   const result = run(["init", "--cloud"], home, failing);
   assert.equal(calls, 2);
@@ -235,9 +237,11 @@ test("C1-8: 同時の init の片方が書けずに止まっても、もう片�
   const home = tempHome(t);
   let other: ReturnType<typeof createTemplates> | undefined;
   // A が .env を書いている途中で B（ふつうの init）が走り切り、その後で A の書く段が失敗する。
-  const failingA = createNodeInitFs(() => {
-    other = createTemplates(home, "pc");
-    throw Object.assign(new Error("no space"), { code: "ENOSPC" });
+  const failingA = createNodeInitFs({
+    write() {
+      other = createTemplates(home, "pc");
+      throw Object.assign(new Error("no space"), { code: "ENOSPC" });
+    },
   });
   const a = run(["init"], home, failingA);
   assert.notEqual(a.code, 0);
@@ -250,15 +254,59 @@ test("C1-8: 同時の init の片方が書けずに止まっても、もう片�
   assert.deepEqual(listTree(pcDir(home)), [".env", "channels.yml"]);
 });
 
+test("C1-8: 2 つ目のファイルを書いている間に同時の init が走り切っても、止まった側はもう片方のファイルを消さない", (t) => {
+  const home = tempHome(t);
+  let other: ReturnType<typeof createTemplates> | undefined;
+  let calls = 0;
+  // A は .env を書き切り、channels.yml を書く段で、B（ふつうの init）が走り切ってから失敗する。
+  const failingA = createNodeInitFs({
+    write(fd, text) {
+      calls += 1;
+      if (calls === 2) {
+        other = createTemplates(home, "pc");
+        throw Object.assign(new Error("no space"), { code: "ENOSPC" });
+      }
+      writeSync(fd, text);
+    },
+  });
+  const a = run(["init"], home, failingA);
+  assert.equal(calls, 2);
+  assert.notEqual(a.code, 0);
+  assert.ok(other?.ok);
+  // A はまだ何も置いていなかったので、B は 2 つとも作り、A の巻き戻しはそれを消さない。
+  assert.deepEqual(other.ok ? [other.created.length, other.kept] : undefined, [2, []]);
+  assert.deepEqual(listTree(pcDir(home)), [".env", "channels.yml"]);
+  assert.equal(readFileSync(join(pcDir(home), ".env"), "utf8"), TEMPLATES.pc.env);
+});
+
+test("C1-1: 雛形は置けたが一時のファイルを消せなければ、作ったと言わずに、それを手で消すよう知らせる", (t) => {
+  const home = tempHome(t);
+  const stuck = createNodeInitFs({
+    unlink(path) {
+      if (path.endsWith(".tmp")) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      rmSync(path);
+    },
+  });
+  const result = run(["init"], home, stuck);
+  assert.equal(result.code, 0);
+  assert.deepEqual(listTree(pcDir(home)).filter((p) => !p.endsWith(".tmp")), [".env", "channels.yml"]);
+  const tmps = listTree(pcDir(home)).filter((p) => p.endsWith(".tmp"));
+  assert.equal(tmps.length, 2);
+  for (const tmp of tmps) {
+    assert.ok(result.stdout.includes(`手で消す: ${join(pcDir(home), tmp)}`), result.stdout);
+    assert.doesNotMatch(result.stdout, new RegExp(`作った: ${escape(join(pcDir(home), tmp))}`));
+  }
+});
+
 test("C1-8: 書けなくても、前からあったファイルとフォルダは消さない", (t) => {
   const home = tempHome(t);
   mkdirSync(pcDir(home), { recursive: true });
   writeFileSync(join(pcDir(home), ".env"), "SLACK_BOT_TOKEN=x\n");
   const failing: InitFs = {
     ...nodeInitFs,
-    createNew(path, text, onCreated) {
+    prepare(path, text, onTmp) {
       if (path.endsWith("channels.yml")) throw Object.assign(new Error("denied"), { code: "EACCES" });
-      nodeInitFs.createNew(path, text, onCreated);
+      nodeInitFs.prepare(path, text, onTmp);
     },
   };
   const result = run(["init"], home, failing);

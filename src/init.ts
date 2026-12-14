@@ -65,17 +65,25 @@ export interface InitFs {
   kind(path: string): "dir" | "other" | undefined;
   /** フォルダを 1 段だけ作る（親は作らない）。 */
   mkdir(path: string): void;
-  /**
-   * 無いときだけ、書き切ったファイルを `path` に置く。既にあれば code が EEXIST のエラーを投げる。
-   * `path` に置いたら onCreated(path) で知らせる。途中の一時のファイルを消せなかったときも onCreated(その一時のファイル) で知らせる（巻き戻しが消す）。
-   */
-  createNew(path: string, text: string, onCreated: (created: string) => void): void;
+  /** `path` と同じフォルダに、他から見えない一時の名前でファイルを作って書き切る。作ったら書く前に onTmp(一時のファイル) で知らせる。 */
+  prepare(path: string, text: string, onTmp: (tmp: string) => void): void;
+  /** 書き切った一時のファイルを `path` に置く。既にあれば code が EEXIST のエラーを投げる（上書きしない）。 */
+  publish(tmp: string, path: string): void;
   removeFile(path: string): void;
   removeDir(path: string): void;
 }
 
-/** 本物のファイルの操作。`write` はテストが「開けたが書けない」を差し込むためだけに差し替える。 */
-export function createNodeInitFs(write: (fd: number, text: string) => void = (fd, text) => void writeSync(fd, text)): InitFs {
+export interface NodeInitFsOptions {
+  /** 書く処理。テストが「開けたが書けない」を差し込むためだけに差し替える。 */
+  write?: (fd: number, text: string) => void;
+  /** ファイルを消す処理。テストが「消せない」を差し込むためだけに差し替える。 */
+  unlink?: (path: string) => void;
+}
+
+/** 本物のファイルの操作。 */
+export function createNodeInitFs(options: NodeInitFsOptions = {}): InitFs {
+  const write = options.write ?? ((fd: number, text: string) => void writeSync(fd, text));
+  const unlink = options.unlink ?? unlinkSync;
   return {
     kind(path) {
       try {
@@ -88,30 +96,23 @@ export function createNodeInitFs(write: (fd: number, text: string) => void = (fd
     mkdir(path) {
       mkdirSync(path, { mode: 0o700 });
     },
-    createNew(path, text, onCreated) {
-      // 同じフォルダの一時の名前に書き切ってから、本来の名前に link する——書きかけのファイルを他（同時の init・C2）に見せず、
-      // 既にあるファイルは link の EEXIST で残す（確かめてから書く形にしない）。秘密を書くので、持ち主だけが読み書きできる形で作る。
+    prepare(path, text, onTmp) {
+      // 秘密を書くので、持ち主だけが読み書きできる形で作る。名前は同じフォルダの一時の名前で、本来の名前には publish が link で置く。
       const tmp = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
       const fd = openSync(tmp, "wx", 0o600);
+      onTmp(tmp);
       try {
-        try {
-          write(fd, text);
-        } finally {
-          closeSync(fd);
-        }
-        linkSync(tmp, path);
-        onCreated(path);
+        write(fd, text);
       } finally {
-        try {
-          unlinkSync(tmp);
-        } catch {
-          // 一時のファイルを消せなかったら、巻き戻しに任せる（消せなければ残ったものとして知らせる）。
-          onCreated(tmp);
-        }
+        closeSync(fd);
       }
     },
+    publish(tmp, path) {
+      // link は既にある名前を上書きしない（EEXIST）。確かめてから書く形にしない。
+      linkSync(tmp, path);
+    },
     removeFile(path) {
-      unlinkSync(path);
+      unlink(path);
     },
     removeDir(path) {
       rmdirSync(path);
@@ -122,7 +123,7 @@ export function createNodeInitFs(write: (fd: number, text: string) => void = (fd
 export const nodeInitFs: InitFs = createNodeInitFs();
 
 export type InitResult =
-  | { ok: true; dir: string; created: string[]; kept: string[] }
+  | { ok: true; dir: string; created: string[]; kept: string[]; leftovers: string[] }
   | { ok: false; dir: string; path: string; reason: string; leftovers: string[] };
 
 function describe(error: unknown): string {
@@ -130,13 +131,28 @@ function describe(error: unknown): string {
   return e.code ? `${e.code}: ${e.message}` : String(error);
 }
 
-/** 雛形を作る。失敗したら、この呼び出しで作ったファイルとフォルダを全部消してから返す。 */
+/**
+ * 雛形を作る。2 つのファイルを一時の名前で書き切ってから、本来の名前に置く——書く段の失敗では、まだ何も見えていない。
+ * 失敗したら、この呼び出しで作ったファイルとフォルダを全部消してから返す。一時のファイルは成功でも失敗でも消し、消せなければ leftovers に入れる。
+ */
 export function createTemplates(home: string, form: InitForm, fs: InitFs = nodeInitFs): InitResult {
   const dir = initDir(home, form);
   const createdFiles: string[] = [];
   const createdDirs: string[] = [];
   const kept: string[] = [];
+  const tmps: string[] = [];
   let current = dir;
+  const discardTmps = (): string[] => {
+    const left: string[] = [];
+    for (const tmp of tmps.splice(0)) {
+      try {
+        fs.removeFile(tmp);
+      } catch {
+        left.push(tmp);
+      }
+    }
+    return left;
+  };
   try {
     // 無いフォルダを上から順に 1 段ずつ作り、作ったものだけを覚える（後で消すため）。
     const missing: string[] = [];
@@ -162,21 +178,25 @@ export function createTemplates(home: string, form: InitForm, fs: InitFs = nodeI
       [join(dir, ".env"), TEMPLATES[form].env],
       [join(dir, "channels.yml"), TEMPLATES[form].channels],
     ];
+    const prepared: string[] = [];
     for (const [path, text] of files) {
       current = path;
-      try {
-        fs.createNew(path, text, (created) => createdFiles.push(created));
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-          kept.push(path);
-          continue;
-        }
-        throw error;
-      }
+      fs.prepare(path, text, (tmp) => tmps.push(tmp));
+      prepared.push(tmps[tmps.length - 1] as string);
     }
-    return { ok: true, dir, created: createdFiles, kept };
+    files.forEach(([path], i) => {
+      current = path;
+      try {
+        fs.publish(prepared[i] as string, path);
+        createdFiles.push(path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        kept.push(path);
+      }
+    });
+    return { ok: true, dir, created: createdFiles, kept, leftovers: discardTmps() };
   } catch (error) {
-    const leftovers: string[] = [];
+    const leftovers: string[] = discardTmps();
     for (const p of [...createdFiles].reverse()) {
       try {
         fs.removeFile(p);
