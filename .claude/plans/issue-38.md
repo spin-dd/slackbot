@@ -6,7 +6,8 @@
 - worktree: `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-38`
 - 切った元の参照: `origin/main`（`refs/remotes/origin/HEAD`）
 - 起点コミット: `b204ee1`（`prepare-worktree.sh` の出力）
-- 周の base: `b204ee12372d9f07a4bcf2342c34ec81ddf603f8`（`prepare-worktree.sh` の出力。関門にはこれを渡す）
+- 周の base: `cec2384815c698e83811270ec075f4365fed04c7`（main（#74 のマージ）を取り込んだ後に `git merge-base origin/main HEAD` を当て直した値。関門にはこれを渡す。切ったときの base は `b204ee12372d9f07a4bcf2342c34ec81ddf603f8`）
+- 取り込み: `cb80bac`（main `cec2384` を merge。衝突なし。同じ名前のぶつかり: 無し——main 側は `src/journal.ts`・`test/journal.test.ts`・`.claude/plans/issue-74.md` だけで、qa.csv の番号（Q-D-080・081）・新しいファイル・export の名前は重ならない）
 
 ## 使った線と出所
 
@@ -137,6 +138,9 @@
 ## 関門の進捗（再開点）
 
 - 割り目（手順 4 の完了時）: 割らない（cruise の周）。
+- 実装: `d625b8e` ＋ main の取り込み `cb80bac`。`npm run verify` 緑（379 件）。陽性対照（著者）: 見張り役が子に SIGTERM を渡す行を外し、install の「動いていれば launchd に触れない」の分岐を外すと、C3-2・C3-4・C3-10・C3-14・C3-17・C3-19・F7-9 が赤。
+- 手元の実物（launchd に触れない）: 生成した設定を `plutil -lint` で OK。設定の無い一時のホームで `node dist/bin.js service run` → 子（service bot）が 1 で終わり見張り役も 1（起動し直さない）。同じホームで `service install` → 設定の誤りで 1、launchctl は呼ばない。
+- 形式検査: `formal-sync.py touched` → 触れたモデルは無い（対応の無いモデル: cloud-flow・decision-table・pc-flow）。
 
 ## 既知の限界・決着済みの論点
 
