@@ -136,3 +136,18 @@
 | 設定のフォルダに XDG（`XDG_CONFIG_HOME`）を使うか | 使わない（採らなかった） | 要求が `~/.config/slackbot/` と書いている |
 
 （関門の指摘と採否は、この下に 1 件 1 行で足す）
+
+### 1 パス目の採否の表
+
+関門 1 パス目の起点（先に渡した関門の時点の HEAD）: `99baf3cbf8081d373f1d2c1b3359ec96b50a1459`
+
+| # | 指摘 | 出所 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- | --- | --- |
+| P1-1 | テストが 0 件でも `npm test`・`npm run verify` が緑（`tsconfig.json` の `include` から `test` を外す変異で pass 0・rc=0） | Verifier 1 | 示せる（Verifier の変異。陽性対照: 戻すと pass 16） | 2（経路「glob 漏れ」） | 直す |
+| P1-2 | `CLAUDE.md`・`.claude/dev-loop.md` が `npm install -g github:…#<タグ>` を、今の npm で落ちることを書かずに入れ方として案内している | Verifier 1 | 示せる（`npm install -g --prefix <tmp> git+file://…` が rc=127・`tsc: command not found`） | 5（書いたことが事実と合う） | 直す（文書に今の npm で落ちることと起票した Issue を書く。落ちることそのものは受入基準 1 の文面の外——手順 8 で振り分ける） |
+| P1-3 | 本物のプロセスの口が、子が標準入力を読まずに終わると EPIPE の未処理の `error` で落ちる | /code-review 1 | 示せる（`dist/real.js` で `true` に 20MB を渡すと `Unhandled 'error' event`・rc=1） | 無し（受入基準 3 は口と差し替えで、本物の口の頑丈さは含まない） | 残課題（手順 8 で振り分け） |
+| P1-4 | `configDir` が相対の HOME を受け、設定のフォルダが cwd からの相対になる | /code-review 1 | 示せる（`configDir(".")` → `.config/slackbot`） | 4（経路 (b) cwd からの相対で読む） | 直す |
+| P1-5 | 設定の口が `cloud/.env` のような設定のフォルダの中の下位のフォルダを読めない（cli.md はクラウドの形の設定を `~/.config/slackbot/cloud/` に置く） | /code-review 1 | 示せる（`store.read("cloud/.env")` が投げる） | 4（`~/.config/slackbot/` を読む口が、そのフォルダの中の仕様にある置き場所を読めない） | 直す |
+| P1-6 | `ProcessRunner` に止める口（AbortSignal・時間の上限）が無く、シグナルで終わった回を `code: 1` にする | /code-review 1 | 示せない（F5 の機能がまだ無い。口の形の将来の不足） | 無し | 残課題 |
+
+- /code-review 1 パス目は、渡した文面のファイル（`cr1-handoff.md`）を起動の後に書いたため、体が読めなかった（「ファイルが無い」と返した）。体は計画ファイルの受入基準と既知の限界を読んでレビューした。報告のファイルは書かれず、報告は完了の通知の本文で届いた（欠票ではない）。2 パス目は文面のファイルを先に書いてから起こす。
