@@ -34,6 +34,8 @@ export function createRealClock(env: Env = process.env): Clock {
   return {
     now: () => new Date(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    // setTimeout と同じ単調時計（libuv の hrtime）で数える。
+    monotonic: () => performance.now(),
   };
 }
 

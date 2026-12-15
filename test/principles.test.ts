@@ -276,7 +276,7 @@ test("F7-6: 依頼 1 が対応中・止まるときに GitHub が応えないと
   assert.deepEqual(run2.journal.entries(), []);
 });
 
-test("F7-7: 止まるときも次の起動のときも GitHub が応えないと、課題に書けなかったことがログに残り、その後は書き直さない", async () => {
+test("F7-7: 止まるときも次の起動のときも GitHub が応えないと、課題に書けなかったことがログに残り、GitHub が応えるようになってから 2 度目に止めるときも 2 度目の起動のときも書き直さない", async () => {
   const file = new MemoryFile();
   const run1 = await firstRun(file, [mention("C0A", TS_A)]);
   run1.gh.commentOk = false;
@@ -290,7 +290,12 @@ test("F7-7: 止まるときも次の起動のときも GitHub が応えないと
     run2.logs.join("\n"),
   );
   assert.deepEqual(run2.journal.entries(), []);
-  // その後の起動（GitHub が応えるようになっても）では書き直さない
+  // GitHub が応えるようになってから、2 度目に止める: 書き直さない
+  run2.gh.commentOk = true;
+  await run2.journal.stop();
+  assert.equal(run2.gh.comments().length, 1, "2 度目に止めるときは書きに行かない（起動したときの 1 回だけ）");
+  assert.equal(run2.slack.posted.length, 0);
+  // 2 度目の起動（GitHub が応える）でも書き直さない
   const run3 = await nextRun(file);
   assert.equal(run3.gh.comments().length, 0);
   assert.equal(run3.slack.posted.length, 0);
