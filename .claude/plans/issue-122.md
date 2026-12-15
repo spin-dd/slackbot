@@ -77,6 +77,13 @@
 
 - 周の在り処: ブランチ `issue/122-c3-c4-guidance`・worktree `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-122`・起点 ccb082f・切った元の参照 `origin/main`（refs/remotes/origin/HEAD）・base `ccb082f1bbc25074aba0afc51f8101de6f1cbb4c`
 - 割り目（手順 4）: 割らない（cruise の周）
+- 関門の 1 パス目（起点 = 1 パス目の関門に渡した HEAD: 50db85b77bac58d22135a1e795a8c28cee990665）:
+  - Verifier 1 パス目（dev-loop:dev-loop-verifier・sonnet）: 反証 0 件。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-122-verifier-1-20261215T043239Z.md`
+  - /code-review 1 パス目（high）: 指摘 3 件（nit 2・pre_existing 1）。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-122-code-review-1-20261215T043239Z.md`
+  - 手順 4 への差し戻し: なし（Verifier の反証 0）。1 パス目の指摘対応: 直す行 0 件（下の採否の表。既定の線で「示せる」かつ「受入基準を破る」行が無い）
+- 2 パス目: 該当なし（1 パス目の指摘対応の差分 0 行。起点 50db85b77bac58d22135a1e795a8c28cee990665。`git diff 50db85b -- ':(top)' ':(top,exclude).claude/plans/issue-122.md'` と `git status --porcelain` に計画ファイル以外が出ない）
+- 狭いパス: 該当なし
+- 割り目（手順 6 の 2 パス目の前）: 2 パス目が無いので無い。
 - 交絡を潰した手順: 実験なし（テストの陽性対照は下に書く）
 - テストの陽性対照（著者）: src の変更だけを外して（テストはそのまま）`npm test` を回すと 5 件が赤——C3-25・C4-4（クラウド）・C4-5（末尾）・C4-19（末尾）・C5-10（check --cloud）。戻すと 535 件すべて緑。
   C3-26・C4-4（PC の 2 件）は直す前も緑（直す前のコードも macOS・npx では npx を先に知らせ、PC の形の案内は check だった）——並べ替えを誤って設定の値を先にしたとき・PC に --cloud を付けたときの回帰を止めるテストである。
@@ -86,3 +93,18 @@
 
 | 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
 | --- | --- | --- | --- |
+| CR1-1（nit）: PC の形の start で Slack に届かないときの項目の案内が check（--cloud 無し）であることを確かめるテストが無い（checkCommand を常に --cloud にする変異で start のテストは緑のまま） | 示せない（今の start の出力は正しい。変異でだけ起きる） | 無し（123-A1 の表の経路は check と cloud deploy。start の項目の文は check の PC の C4-4 と同じ runCheck の文で、そちらが赤になる） | 残課題 |
+| CR1-2（nit）: C4-4 を名乗る新しいテストのうち、gh の repo view だけが届かないもの・check --cloud のものが C4-4 の前提（Slack に届かない・check）と合わない | 示せる（テストの名前と cli.md の C4-4 の行） | 無し（受入基準はテストの名前を決めていない。仕様に GitHub に届かないとき・クラウドの形の C4-4 に当たる行が無い） | 残課題 |
+| CR1-3（pre_existing）: cli.ts が runInstall の前に scriptLocation（argv[1] の realpath）を解くので、Linux でそれが失敗すると「macOS だけに対応」の前に「途中で止まった」と出る | 示せない（argv[1] が空か入口のファイルが消えたときだけ。実際の利用でまず起きない） | 無し（122-A1 の経路は scriptPath が解ける install） | 残課題 |
+
+## 手順 8 の記録
+
+- 振り分け（found-lines。直す線: 既定。周の途中の課題 = 台帳に足して直す）: 採否の表の残課題 3 行（CR1-1〜CR1-3）は全部「記録だけ」——CR1-1 は今の出力は正しく変異でだけ起きる、CR1-2 はテストの名前（受入基準を破らない・利用者に見えない）、CR1-3 は実際の利用でまず起きない形。直すの行は 0 件。捨てる行は 0 件。
+- 切り分けの層: 学びなし（まとめの 2 行はどちらも同じ仕様レビューの周の指摘で、触るファイルが別でも 1 周で足りた）。
+- 焼き戻す学びなし。
+- 効いた行（採否の表の 1 件ごと）:
+- 効いた行: R-05
+- 効いた行: なし
+- 効いた行: なし
+
+- この周の起票: 0 件（確認の Issue・直すの行はどちらも無い）
