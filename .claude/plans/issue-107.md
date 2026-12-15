@@ -89,6 +89,11 @@
 
 - 周の在り処: ブランチ `issue/107-g5-cancel`・worktree `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-107`・起点 784596a・切った元の参照 `origin/main`（refs/remotes/origin/HEAD）・base `784596ae0da63e3ea1300dc1c970af06e5c88d33`
 - 割り目（手順 4・手順 6）: 割らない（cruise の周）
+- main の取り込み（2026-12-15、実装のコミット 8af9c58 の後・関門の前）: origin/main（9ad0824。#143 F7 の止めるときの待ち）を merge（6ace34d）。衝突なし。同じ名前の見回り: Q&A の番号（どちらも足していない）・テストの番号（main は F7-7・F7-21〜F7-26、この周は G5-1〜G5-9 と名前の付け直しの G1-36・G1-37）・ファイル名（`test/worker/g5.test.ts`・`.claude/plans/issue-107.md` は main に無い）・PC の形の `abortedReply`・`abortedIssueText` は main でも同じ形のまま——ぶつかりなし。取り込んだ後の `npm run verify` は緑（627 pass）。
+  - 式を当て直した base（関門に渡す）: `git merge-base origin/main HEAD` = `9ad082435b86ccabb251508376d00022f879a5d9`
+- 関門の 1 パス目（起点 = 1 パス目の関門に渡した HEAD: この行を足したコミット。下の記録の SHA を正とする。base 9ad082435b86ccabb251508376d00022f879a5d9）:
+  - Verifier 1 パス目（dev-loop:dev-loop-verifier・sonnet）: 報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-107-verifier-1-20261215T062000Z.md`
+  - /code-review 1 パス目（high）: 報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-107-code-review-1-20261215T062000Z.md`
 
 ## 既知の限界・決着済みの論点
 
