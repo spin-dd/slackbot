@@ -79,6 +79,7 @@ README・`cloud.md`・用語集・`requirements/`・`safety/` に deploy の失�
 - 2 パス目の指摘対応の終点: 1ae772824d00cc5538e3dfe3ba9e3115a57fe178（`docs/v1/spec/cli.md` 444・445・490・497 行。CR2-1・CR2-5）。直す前の実物: 外の写しの試し——止める知らせの後に deploy の起動が失敗すると `code=1`・「分からない」あり・「前のまま」無し（CR2-1）、wrangler 4.60.0 だと `code=1`・「wrangler の版が古い…何も載せずに止まった」（CR2-5）。1ae7728 の木で `npm run verify`（run-serial 越し）exit 0（tests 650 / pass 650 / fail 0、smoke:pack・smoke:git 緑）。
 - 狭いパス: `dev-loop:dev-loop-verifier`・sonnet、起点 da2cf6b → 終点 1ae7728、報告 `/private/tmp/claude-503/s/682501019404/scratchpad/gate-156-narrow-1-20261215T082737Z.md`（委譲文 `prompt-156-narrow-1.md`）。
 - 狭いパスの結果: 反証 2 件（N1・N2。委譲文 201 行を読んだと報告。採否は人間が決める——下の表）。変異 M1〜M4 は赤、M5（止める知らせ→起動の失敗で「前のまま」と言い切る変異）は C5 の 32 件が緑のまま素通り（陽性対照: 同じ木に止める知らせ→起動の失敗の試しを足すと赤）。
+- PR #157（2c3a128 の時点で PR 側の CI: verify（Node.js 22・lts/*）pass・MERGEABLE/CLEAN。`check-gates.py --head 2c3a128` は照合を通った）。外部レビュー: 該当なし（`.claude/dev-loop.md` に宣言なし。`external-reviews.py` が 3）。PR コメントにレビュー結果・未証明・残課題を書いた。マージ（手順 7）は親がする。
 
 ## 既知の限界・決着済みの論点
 
