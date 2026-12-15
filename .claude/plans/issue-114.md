@@ -60,6 +60,7 @@
   - /code-review 2 パス目（high）: 指摘 7 件（nit 6・pre_existing 1）。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-114-code-review-2-20261215T030706Z.md`
   - 2 パス目で直した行: 0 件 → 狭いパス: 該当なし
 - 割り目（手順 6 の 2 パス目の前）: 割らない（cruise の周）。続けた。
+- PR #115。CI（verify 2 本）緑。外部レビュー: 該当なし（`.claude/dev-loop.md` に宣言が無い。external-reviews.py の終了コード 3）。マージは親がする。
 - 交絡を潰した手順: 実験なし（テストの陽性対照は下に書く）
 
 ```dev-loop-gates
