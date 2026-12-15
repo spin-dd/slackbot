@@ -59,6 +59,7 @@ main へのマージ = 配布（タグ無しの npx が main を取る）。デ�
 
 この環境で証明できないもの（未証明）:
 - 本物の端末の Ctrl-C で、本物の Slack・GitHub が返らないときに止まるまでの時間（本物に繋がない決まり）。174-5 の手元の実験と 174-1 のテストで、口と流れを分けて確かめる。
+- 名前解決（getaddrinfo）が返らないときに、知らせて返った後でプロセスが終わるまでの時間（1 パス目の /code-review の CR1-1。手元の実験は 127.0.0.1 を直に指し、名前解決を通らない）。
 
 ## 未解決の判断・確認待ち
 
@@ -69,12 +70,37 @@ main へのマージ = 配布（タグ無しの npx が main を取る）。デ�
 - 周の在り処: ブランチ `issue/174-abort-startup-check-on-signal`・worktree `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-174`・切った元の参照 `origin/main`（`refs/remotes/origin/HEAD`）・起点 = base `1f94743df91cc4468d9b7db75f03631344a474af`
   （親の依頼は main を e34e198 と書いたが、取り直した origin/main は #171（#168 の周）が入った 1f94743。e34e198 からの差分は `src/result.ts`・`worker/src/result.ts`・`test/result.test.ts`・`test/worker/g3.test.ts`・`test/worker/text.test.ts` と #168 の計画で、この周の触るファイルと重ならない。テストケースの番号の重なりも無い（F3-23））
 - 割り目（手順 4）: 割らない（cruise の周）
-- 関門: まだ
-- 反証と差し戻し: まだ
-- 交絡を潰した手順: まだ
+- 実装のコミット: `c04569b`（verify 緑 665/665）
+- 1 パス目の指摘対応の起点（1 パス目の関門に渡した時点の HEAD）: `c04569b`
+- 関門 1 パス目:
+  - Verifier 1（`dev-loop:dev-loop-verifier`・sonnet。起動した体は dev-loop-verifier、verifier.md 260 行を読んだと報告）: 報告 `/private/tmp/claude-503/s/916563600664/scratchpad/gate-174-verifier-1-20261215T105912Z.md`——反証 0 件・弱い指摘 1 件（V1-1）。verify 665/665 緑を走らせ直した。174-5 を自分で実測（合図で 103ms に AbortError・接続が閉じた）
+  - /code-review 1（high）: 報告 `/private/tmp/claude-503/s/916563600664/scratchpad/gate-174-code-review-1-20261215T105912Z.md`——指摘 4 件（どれも nit）。陽性対照（base で 3 件赤）と変異 M1（前もっての `signal.aborted` の確かめを外すと 3 件赤）を当てた
+- 反証と差し戻し: 反証 0 件。手順 4 への差し戻し無し。採否の表で「直す」は 0 件
+- 2 パス目: 該当なし——1 パス目の指摘対応の差分 0 行（起点 `c04569b`。`git diff c04569b -- ':(top)' ':(top,exclude).claude/plans/issue-174.md'` が空、`git status --porcelain` は計画ファイルだけ）
+- 狭いパス: 該当なし
+- 割り目（手順 6）: 2 パス目が無いので無し
+- 交絡を潰した手順:
+  - 陽性対照（テスト）: 新しい C5-16 の 3 件（#174）は base `1f94743`（`src/cloud-deploy.ts`・`src/check.ts`・`src/real.ts`・`test/cloud-deploy.test.ts` は e34e198 と同じ）で 3 件とも「test timed out after 5000ms」で赤、直した後は 11/11 緑（3 件は 25ms・6ms・6ms）。
+    偽の HTTP は合図を見ない（返らない Promise）ので、緑は「HTTP の口が合図を守ったから」ではなく cloud deploy の側で待たないことによる。
+  - 実機（本物の止める知らせ・本物の HTTP の口）: scratchpad の `exp174/run.mjs`。127.0.0.1 の返さないサーバへ URL を書き換えて、本物の `createRealHttp` と `createRealStopSignals`、自分に `process.kill(SIGINT)`。偽の wrangler。
+    base: code=1・知らせから返るまで 29697ms・サーバが受けた問い合わせ 2（auth.test と GitHub GET。それぞれ 15 秒の上限まで待った）・wrangler 0 回。
+    直した後: code=1・1ms・問い合わせ 1・閉じた接続 1（fetch が打ち切られてソケットが閉じた）・wrangler 0 回。知らせの文はどちらも「何も載せずに止まった」。
+  - 対照（合図なし）: 直した後の `createRealHttp` に合図を渡さず返さないサーバへ問い合わせると、15002ms で TimeoutError（上限 15000ms）——時間の上限は今までどおり効く。
+  - 観測窓: 実験は各 1 回。本物の Slack・GitHub・端末の Ctrl-C（プロセスグループ）は見ていない。
 
 ```dev-loop-gates
 周の base: 1f94743df91cc4468d9b7db75f03631344a474af
+関門: Verifier 1 c04569b 反証=0
+関門: /code-review 1 c04569b 指摘=4
+関門: 2 パス目 該当なし c04569b
+関門: 狭いパス 該当なし
+受入基準: 174-1 満たす
+受入基準: 174-2 満たす
+受入基準: 174-3 満たす
+受入基準: 174-4 満たす
+受入基準: 174-5 満たす
+受入基準: 174-6 満たす
+マージの反映: なし
 ```
 
 ## 既知の限界・決着済みの論点
@@ -83,3 +109,26 @@ main へのマージ = 配布（タグ無しの npx が main を取る）。デ�
 | --- | --- | --- |
 | B（2 度目の知らせで既定どおり終わる）を併せて入れるか | 採らなかった | C で 1 度目に終わる。B を足すと 2 度目で知らせ・後片付けの無い終わり方が残る |
 | `wrangler --version`・`whoami` の最中の知らせ | 触らない | 範囲の外（上の変更範囲）。本物の端末では Ctrl-C が wrangler にも届く |
+| 合図の後にプロセスが終わるまで（名前解決が返らないとき） | 未証明に足す（CR1-1） | 測ったのは main が返るまで（IP を直に指す実験）。名前解決（getaddrinfo）が返らない場面は作れていない |
+
+### 採否の表（1 パス目）
+
+| # | 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- | --- |
+| V1-1 | `src/real.ts` が `req.signal` を fetch に渡す行をテストが守っていない（偽の HTTP は合図を見ない） | 示せない（行を消しても main は待たずに返る——ソケットが最大 15 秒残るだけ。本物の口はテストで呼べない決まり） | 無し（174-5 は手元の実験で確かめた） | 残課題 |
+| CR1-1 | 名前解決（getaddrinfo）が返らないあいだは、main が返った後もプロセスが残る見込み | 示せない（名前解決が返らない場面を作っていない。レビューも未確認） | 無し（174-1 は「知らせて 0 以外で返る」まで測った。プロセスの終わりは未証明に移す） | 残課題 |
+| CR1-2 | `abortable` は中の `http.request` が同期で投げると受け手を外さず、後の合図で unhandledRejection | 示せない（今の口はどれも async） | 無し | 残課題 |
+| CR1-3 | `abortable` が呼ぶ側の `req.signal` を上書きする | 示せない（runCheck の中に付ける呼び出しが無い） | 無し | 残課題 |
+| CR1-4 | `signals` の説明の「止まる」が、プロセスの終わりとも読める。trailer `Verified: tests,gates` が関門の前のコミットに付いている | 文言: 示せない（関数は返る）。trailer: 確かめて成り立たない（`gates` は verification-trailer.md の「歯止めを全部回す 1 本」で、`npm run verify` を回した木） | 無し | 文言は残課題・trailer は捨てる |
+
+## 手順 8
+
+- 振り分け（found-lines。周の途中の課題 = 台帳に足して直す）: 直す 0 件。記録だけ: V1-1（試料の穴）・CR1-1（実際の利用でまず起きない形・示せない）・CR1-2（まれな書き方・示せない）・CR1-3（将来の変更の話）・CR1-4 の文言（文言）。捨てる: CR1-4 の trailer。
+- 後退: 無し（base と同じ入力で、合図なしの振る舞いは変わらない——174-4 の全テスト緑・合図なしの対照で 15 秒の上限）
+- 焼き戻す学び: なし（切り分けの層も変えない）
+- 効いた行: R-01
+- 効いた行: R-02
+- 効いた行: R-04
+- 効いた行: V-01
+
+- この周の起票: 0 件
