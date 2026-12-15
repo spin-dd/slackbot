@@ -76,10 +76,13 @@ export function summaryLines(body: string): string[] {
 /**
  * Markdown として渡す要約の 1 行の書き方: `<` と `&` を `\` で逃がす（Slack の書式の記号・`<!channel>` にさせず、書いたとおりの文字に見せる）。
  * `<`・`&` の直前に続く `\` は倍にしてから逃がす（`\<` の `\` が逃がしの `\` を打ち消さないように。CommonMark では `\\` が 1 つの `\` になる）。
+ * `<` の直後の `!`・`@`・`#` の前にも `\` を足す（#168）——`markdown_text` では `\<!channel>` が全員へのメンション、`\<@U…>`・`\<#C…>` が
+ * メンション・チャンネルの参照になり、`\<\!channel>`・`\<\@U…>`・`\<\#C…>` なら文字のまま見える（テスト用のチャンネルで blocks を読んで確かめた）。
+ * コードの中かどうかは見分けない（見分けを誤るとメンションが飛ぶ側に倒れる）。代わりにコードの中の `<@` だけ `\` が見える。
  * Markdown の記号（`**`・`#` など）はそのまま渡して Slack に整形させる（Q-S-048）。
  */
 export function escapeSummaryLine(line: string): string {
-  return line.replace(/(\\*)([<&])/g, (_, bs: string, c: string) => `${bs}${bs}\\${c}`);
+  return line.replace(/(\\*)([<&])/g, (_, bs: string, c: string) => `${bs}${bs}\\${c}`).replace(/\\<([!@#])/g, "\\<\\$1");
 }
 
 function mdLink(url: string): string {
