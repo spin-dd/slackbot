@@ -54,6 +54,10 @@
 - 周の在り処: ブランチ `issue/158-c5-13-spawn-after-signal-test`・worktree `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-158`・起点 b6604d4・base の参照 `origin/main` → `b6604d4ac5f16a6d22009136263c27cdbc4a84e2`。
 - 割り目（手順 4）: 割らない（親に委譲された周）。
 - 形式検査: `formal-sync.py touched b6604d4…` は「触れたモデルは無い」（cloud-flow・decision-table・pc-flow は対応の無いモデル）。この周は `src/` を触らない。
+- 実装のコミット: f22cd3a。著者の確かめ: `npm ci --ignore-scripts && npm run verify`（run-serial 越し）exit 0（tests 652 / pass 652 / fail 0、smoke:pack・smoke:git 緑）。
+- 実験（陽性対照。158-2）: 外の写し（`git archive HEAD` をリポジトリの外 `/private/tmp/claude-503/s/682501019404/scratchpad/158-pc/` に展開。`.git` が無いことを確かめた。スクリプト `/private/tmp/claude-503/s/682501019404/scratchpad/158-pc.sh`）で `test/cloud-deploy.test.ts` だけを走らせた——
+  足した後・変異なし 34/34 pass、足した後・M5 は 32 pass / 2 fail（足した C5-13 の SIGINT・SIGTERM の 2 本が UNSURE の match で落ちた）、足す前・変異なし 32/32、足す前・M5 32/32（素通り）。
+  交絡: 「テストが別の理由で落ちる」は落ちた assert が UNSURE の match であることで潰した。「場面が作れていない」はテストが stderr の「止める知らせ（<signal>）を受けた」と deploy の呼び出し 1 回を見ることで潰した（M5 が無くても場面が作れていなければ、その assert で変異なしでも落ちる——変異なしで 34/34 pass）。観測窓: C5 のテストファイル 1 本、各 1 回。worktree の `git status --porcelain` は前後とも空。
 
 ## 既知の限界・決着済みの論点
 
