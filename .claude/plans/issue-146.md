@@ -52,7 +52,7 @@
 
 ## 関門の進捗（再開点）
 
-- 周の在り処: ブランチ `issue/146-g5-2-resume-after-cut`・worktree `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-146`・起点 48f5a69・切った元の参照 `origin/main`（refs/remotes/origin/HEAD）・base `48f5a69ff8d63b1bb4de9705019edd0e212e2533`
+- 周の在り処: ブランチ `issue/146-g5-2-resume-after-cut`・worktree `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-146`・起点 48f5a69・切った元の参照 `origin/main`（refs/remotes/origin/HEAD）・base `53149b040ae1db29bb5db4b25392ec8074823564`（main 取り込み後に当て直した。最初は 48f5a69ff8d63b1bb4de9705019edd0e212e2533）
 - 割り目（手順 4・手順 6）: 割らない（cruise の周）。手順 4 の割り目: このまま続ける（cruise の周なので訊かない）。
 - 関門の 1 パス目（起点 = 1 パス目の関門に渡した HEAD: 929ceb15d22cda52bc57634ed9302f55d44c2a32）:
   - Verifier 1 パス目（dev-loop:dev-loop-verifier・opus。実装は sonnet）: 反証 0 件。報告 `/private/tmp/claude-503/-Users-hdknr-Projects-spin-slackbot/9f7c6541-8b92-45a4-8f0c-23fa0891168a/scratchpad/gate-146-verifier-1-20261215T063643Z.md`。変異 5 本（著者の 1 本の再現・親の state で断る・cancelled だけを cut・作業を頼むコメントを付けない・activeRequestFor が常に undefined）が赤、素通り 0
@@ -65,7 +65,7 @@
 - 実装: 28fa7fb（直す前に赤だったかは別——本体は変えず、テストだけの追加。変異で赤・戻して緑を確かめた。`npm run verify` 緑）
 
 ```dev-loop-gates
-周の base: 48f5a69ff8d63b1bb4de9705019edd0e212e2533
+周の base: 53149b040ae1db29bb5db4b25392ec8074823564
 関門: Verifier 1 929ceb15d22cda52bc57634ed9302f55d44c2a32 反証=0
 関門: /code-review 1 929ceb15d22cda52bc57634ed9302f55d44c2a32 指摘=2
 関門: 2 パス目 該当なし 929ceb15d22cda52bc57634ed9302f55d44c2a32
