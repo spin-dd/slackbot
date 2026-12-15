@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type RequestRecord } from "../../worker/src/reception.js";
 import { failedText } from "../../worker/src/text.js";
-import { parseWorkRunName, WORK_ACCOUNT_LOGIN, WORK_RUN_NAME } from "../../worker/src/workflow.js";
+import { parseWorkRunName, WORK_ACCOUNT_LOGIN, WORK_RUN_NAME, WORK_WORKFLOW_PATH } from "../../worker/src/workflow.js";
 import { scheduledTick } from "./fakes.js";
 import { bodyOf, CHANNEL, comments, deliver, githubRequest, mentionPayload, posts, REPO, requestRecord, setup, slackRequest, type Setup } from "./g1-helpers.js";
 
@@ -26,7 +26,7 @@ function displayTitle(issue: number, commentId: number): string {
 function runPayload(title: string, conclusion: string, repo = REPO, action = "completed"): Record<string, unknown> {
   return {
     action,
-    workflow_run: { id: 9001, name: "slackbot", event: "issue_comment", status: "completed", conclusion, display_title: title },
+    workflow_run: { id: 9001, name: "slackbot", path: WORK_WORKFLOW_PATH, event: "issue_comment", status: "completed", conclusion, display_title: title },
     repository: { full_name: repo },
   };
 }
@@ -59,6 +59,7 @@ test("G2-1: workflow が無く知らせが来ないまま、作業を頼むコ�
   const before = { p: posts(s).length, c: comments(s).length };
   // 陽性対照: 失敗にする前は、その課題に動いている依頼がある（続きの依頼は断られる側）。
   assert.equal((await s.receptionist.activeRequestFor(REPO, r.issue!.number))?.ts, TS);
+  assert.equal(await s.receptionist.activeRequestFor("someone/else", r.issue!.number), undefined, "別のリポジトリの同じ番号の課題は当たらない");
   s.deps.clock.advance(3601 * 1000);
   await s.receptionist.patrol(scheduledTick(s.deps.clock));
   assert.equal((await requestRecord(s)).state, "失敗した");
@@ -302,6 +303,8 @@ test("G2-8: どの課題の依頼の作業か引けない workflow_run の終わ
     // 題が雛形の形でも、コメントで起動していない実行（fork の PR の題・push のコミットの件名が display_title になる）。
     { ...runPayload(displayTitle(r.issue!.number, r.workCommentId!), "action_required"), workflow_run: { id: 9002, event: "pull_request", conclusion: "action_required", display_title: displayTitle(r.issue!.number, r.workCommentId!) } },
     { ...runPayload(displayTitle(r.issue!.number, r.workCommentId!), "failure"), workflow_run: { id: 9003, event: "push", conclusion: "failure", display_title: displayTitle(r.issue!.number, r.workCommentId!) } },
+    // 同じ issue_comment で動く、雛形でないほかの workflow（題が雛形の形）。
+    { ...runPayload(displayTitle(r.issue!.number, r.workCommentId!), "failure"), workflow_run: { id: 9004, name: "triage", path: ".github/workflows/triage.yml", event: "issue_comment", conclusion: "failure", display_title: displayTitle(r.issue!.number, r.workCommentId!) } },
   ];
   for (const payload of unknown) {
     const h = await deliver(s, await githubRequest("workflow_run", payload));
@@ -348,7 +351,7 @@ test("G2-9: `作業中` に進めた後、作業を頼むコメントを付け�
   assertFailureWritten(s, r, before.p, before.c);
 });
 
-test("G2: 知らせへの応答は、課題のコメントの読み出しを待たずに返す（共通「連携」の 10 秒）", async () => {
+test("G2: 知らせへの応答は、課題のコメントの読み出しを待たずに返す（共通「連携」の 10 秒）", { timeout: 10_000 }, async () => {
   const s = setup();
   const r = await working(s);
   let release: (() => void) | undefined;

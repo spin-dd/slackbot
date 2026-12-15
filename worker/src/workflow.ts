@@ -13,6 +13,12 @@ export const WORK_RUN_NAME = "slackbot: issue #${{ github.event.issue.number }} 
 /** 雛形の実行を起こすイベント（D1。作業を頼むコメント）。 */
 export const WORK_RUN_EVENT = "issue_comment";
 
+/**
+ * 雛形の workflow のファイルの置き場所（D1・#109 はこの場所に置く）。作業のリポジトリのほかの workflow が issue_comment で動き、
+ * その display_title（run-name の無い workflow では課題の題になりうる）が雛形の形でも、依頼に当てない。
+ */
+export const WORK_WORKFLOW_PATH = ".github/workflows/slackbot.yml";
+
 const RUN_NAME_PATTERN = /^slackbot: issue #([1-9]\d{0,15}) comment ([1-9]\d{0,19})$/;
 
 /** run-name を評価した値から、課題の番号と作業を頼むコメントの ID を読む。形に合わなければ undefined。 */
@@ -55,7 +61,7 @@ export function readWorkflowRun(payload: unknown): WorkflowRunCompleted | "not-c
   if (typeof repo !== "string" || typeof displayTitle !== "string" || typeof conclusion !== "string") return undefined;
   // 雛形はコメント（issue_comment）でだけ起動する。ほかのイベントの実行（PR の題・コミットの件名が display_title になる）は、
   // 題が雛形の形でも作業を頼むコメントで起動した実行ではないので引かない。
-  if (r["event"] !== WORK_RUN_EVENT) return undefined;
+  if (r["event"] !== WORK_RUN_EVENT || r["path"] !== WORK_WORKFLOW_PATH) return undefined;
   const id = r["id"];
   return { repo, runId: typeof id === "number" ? id : undefined, displayTitle, conclusion };
 }
