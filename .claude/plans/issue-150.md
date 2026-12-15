@@ -71,6 +71,7 @@ Q&A 表に書くのは、確かめを待つ行（`確認中`）を足すこと�
 - 狭いパス（CR1-5 の満たしていない受入基準の直しの当て直しと、CR2-1 の狭いパスを 1 回にまとめる）: 報告 `/private/tmp/claude-503/s/682501019404/scratchpad/gate-150-narrow-1-20261215T071523Z.md`。
 - 狭いパスの結果: 反証 0 件（指し先「この節の終わりの 3 項」は 66〜68 行と確かめた。Verifier の変異 1 本は sed がバッククォートに当たらず届かなかった——陽性対照なし・穴の報告ではない）。
 - 当て直し（CR2-6。起点 1db53afc74b7c25ad13befbf3a97de048e88a433 → 終点 ca56622ea808b4f4cc5eb5bec67873a8d281b4d2）: 報告 `/private/tmp/claude-503/s/682501019404/scratchpad/gate-150-redo-1-20261215T071652Z.md`。直す前に赤・直した後に緑の対照: `check-design-csv.py docs/v1` の回答者の照合 1 件 → 0 件（base 2c0e404 でも 0 件）。
+- PR #152（先端 7f5644c）。PR 側の CI: verify（Node.js 22・lts/*）pass・mergeable。外部レビュー: 該当なし（`.claude/dev-loop.md` に宣言なし）。マージ（手順 7）は cruise の親がする。手順 8 の振り分け・件数は下の「手順 8」。
 
 ## 既知の限界・決着済みの論点
 
