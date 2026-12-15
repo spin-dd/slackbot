@@ -93,6 +93,7 @@
 - 2 パス目: 通した——Verifier 反証 2 件・/code-review 指摘 6 件（採否は下の表。直す 1 件＝CR2-2。報告のファイルは返事の後に 6 件目を足した形に書き直された——両方を表に載せた）
 - 狭いパスの終点（2 パス目の指摘対応の最後のコミット）: `e7126554d7096107d3d7511af04fada6a89b8c39`
 - 狭いパス: Verifier（dev-loop:dev-loop-verifier・sonnet）報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-108-narrow-1-20261215T024451Z.md`——通した: 反証 0 件（自分で設計した変異 5 本が全部赤。素通り 0）
+- PR: #112（https://github.com/spin-dd/slackbot/pull/112）。CI（verify・Node.js 22 と lts/*）は a312cd1 で緑。外部レビュー: 該当なし（宣言が無い）。マージは親（手順 7 は子がしない）
 - 交絡を潰した手順: 実験は陽性対照の demo（V1・CR1: 直す前に 130 で残る／直した後に消える。CR2-2: 直す前に 0／直した後に 1）。同じ入力・同じ偽物で前後を比べ、違いは直した差分だけ。本物の Cloudflare・wrangler には繋いでいない（未証明に分けた）
 - 形式検査: `formal-sync.py touched` は「触れたモデルは無い」（cloud-flow・decision-table・pc-flow は対応の無いモデル。C5 はどのモデルの行為も実装しない）
 
