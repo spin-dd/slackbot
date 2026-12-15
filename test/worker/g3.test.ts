@@ -8,6 +8,7 @@ import {
   githubResponseOnTime,
   READ_RETRY_INTERVAL_MS,
   READ_TIMEOUT_MS,
+  REPLY_TIMEOUT_MS,
   REPLY_RETRY_INTERVAL_MS,
   type MessageRecord,
   type RequestRecord,
@@ -438,8 +439,10 @@ test("G3-17: GitHub が課題のコメントの読み取りに応えないまま
       return silent === "hang" ? new Promise(() => {}) : { status: 502, body: { message: "Bad Gateway" } };
     };
     const before = { p: posts(s).length, c: comments(s).length };
+    const t0 = s.deps.clock.now().getTime();
     await successNotice(s, r);
     assert.ok(gets(s).length >= 2, `読み直した（${gets(s).length} 回）`);
+    assert.ok(s.deps.clock.now().getTime() - t0 <= AFTER_BUDGET_MS - REPLY_TIMEOUT_MS, `読み直しは予算から 1 回の送信の長さを残して諦める（${s.deps.clock.now().getTime() - t0} ミリ秒）`);
     assert.equal((await requestRecord(s)).state, "作業中", "諦めても状態は変えない");
     assert.equal(posts(s).length, before.p);
     if (silent === "hang") assert.ok(s.deps.clock.sleeps.includes(READ_TIMEOUT_MS), "1 回の読み出しを期限で打ち切る");
@@ -499,4 +502,25 @@ test("G3-20: 印と要約の目印を付けたコメントが第三者の 1 件�
   assert.equal((await requestRecord(s)).state, "失敗した");
   assertFailureWritten(s, r, before.p, before.c);
   assert.equal(resultPosts(s).length, 0);
+});
+
+test("G3-9: 読み直しの後に Slack が応えなくても、応答の後の処理は予算（30 秒）を越えて続けない", { timeout: 10_000 }, async () => {
+  const s = setup();
+  const r = await working(s);
+  addResult(s, r);
+  let first = true;
+  s.deps.github.respond = (call) => {
+    if (call.method === "GET" && first) {
+      first = false;
+      return new Promise(() => {});
+    }
+    return s.github.respond(call);
+  };
+  s.deps.slack.respond = (call) => (call.method === "chat.postMessage" && typeof call.args["markdown_text"] === "string" ? new Promise(() => {}) : slackBehavior(call));
+  const t0 = s.deps.clock.now().getTime();
+  await successNotice(s, r);
+  assert.ok(resultPosts(s).length >= 1, "1 回は送る");
+  assert.ok(s.deps.clock.now().getTime() - t0 <= AFTER_BUDGET_MS, `${s.deps.clock.now().getTime() - t0} ミリ秒`);
+  assert.ok(s.deps.clock.sleeps.includes(REPLY_TIMEOUT_MS) || s.deps.clock.sleeps.some((ms) => ms < REPLY_TIMEOUT_MS), "送信を期限で打ち切る");
+  assert.equal((await requestRecord(s)).state, "結果を返した");
 });

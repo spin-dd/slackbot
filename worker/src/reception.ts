@@ -129,10 +129,10 @@ const COMMENT_PAGES_LIMIT = 30;
 // G3 の内部の値（仕様の穴ではない。計画ファイルの「内部の値」）。
 /** 受付が知らせへの応答の後に処理を続けられる長さ（ミリ秒。cloud.md の設計メモの 30 秒）。成功の知らせの処理はこれを予算にする。 */
 export const AFTER_BUDGET_MS = 30_000;
-/** 課題のコメントの読み直しを諦めるまでの長さ（ミリ秒。予算のうち、スレッドへの返信の分を残す）。 */
-export const READ_BUDGET_MS = 25_000;
+/** 課題のコメントの読み直しを諦めるまでの長さ（ミリ秒。予算のうち、スレッドへの返信の 1 回の送信の長さ（REPLY_TIMEOUT_MS）を残す）。 */
+export const READ_BUDGET_MS = 20_000;
 /** 課題のコメントの 1 回の読み出しを打ち切るまでの長さ（ミリ秒。G3-8 の 15 秒の読み出しは通す）。 */
-export const READ_TIMEOUT_MS = 20_000;
+export const READ_TIMEOUT_MS = 16_000;
 /** 課題のコメントを読み直すまでの間（ミリ秒）。 */
 export const READ_RETRY_INTERVAL_MS = 1_000;
 /** スレッドへの結果の返信を送り直すまでの間（ミリ秒）。 */
@@ -749,7 +749,7 @@ export class Receptionist {
   private async deliverResult(r: RequestRecord, first: string, linkOnly: string, replyDeadline: number, what: string): Promise<void> {
     let text = first;
     for (;;) {
-      const outcome = await this.postResult(r, text);
+      const outcome = await this.postResult(r, text, replyDeadline);
       if (outcome === "delivered") {
         this.log(`スレッドに結果を返した: ${what}`);
         return;
@@ -768,10 +768,12 @@ export class Receptionist {
   }
 
   /** 結果の返信を 1 回送る（Markdown として渡す。F3 の入出力・Q-S-048）。 */
-  private async postResult(r: RequestRecord, text: string): Promise<ReplyOutcome> {
+  private async postResult(r: RequestRecord, text: string, replyDeadline: number): Promise<ReplyOutcome> {
     const where = `channel=${r.channel} thread=${r.threadTs}`;
     try {
-      const res = await this.withTimeout(REPLY_TIMEOUT_MS, this.deps.slack.call("chat.postMessage", { channel: r.channel, thread_ts: r.threadTs, markdown_text: text }));
+      // 1 回の送信も予算の残りで打ち切る（予算を越えて処理を続けない）。読み直しは予算の残りに 1 回の送信の長さを残して諦めるので、最初の 1 回は REPLY_TIMEOUT_MS まで待てる。
+      const timeout = Math.min(REPLY_TIMEOUT_MS, Math.max(1, replyDeadline - this.deps.clock.now().getTime()));
+      const res = await this.withTimeout(timeout, this.deps.slack.call("chat.postMessage", { channel: r.channel, thread_ts: r.threadTs, markdown_text: text }));
       if (res === TIMED_OUT) {
         this.log(`スレッドに結果を返せなかった（Slack が応えない）: ${where}`);
         return "unreachable";
