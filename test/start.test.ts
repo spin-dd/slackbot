@@ -758,26 +758,62 @@ for (const order of ["課題の作成が先", "待つ上限が先"] as const) {
     assert.equal(abortedPosts(w, A, 1).length, 0, "依頼 1 を待たない: 止まる前にスレッドに書かない");
     assert.equal(abortedComments(w, "octo/one", 1).length, 0, "依頼 1 を待たない: 止まる前に課題に書かない");
     assert.equal(w.claudeRuns.length, 0, "対応を頼まない");
+    // 待たない依頼は、止まった後に課題が立った依頼（F7-24 の依頼 2）と同じく、次の起動でも書かない（どちらの順でも同じ）。
+    const again = w.bot();
+    void again.start();
+    await again.untilReady();
+    assert.equal(await again.stop(), 0);
+    assert.equal(abortedPosts(w, A, 1).length, 0, "次の起動でもスレッドに書かない");
+    assert.equal(abortedComments(w, "octo/one", 1).length, 0, "次の起動でも課題に書かない");
   });
 }
+
+test("F7-21: （境界）課題を作っている途中に Ctrl-C で止め、9.999 秒後に課題が立つと、待ってから止まり、スレッドと課題に「打ち切った」が 1 回ずつ", async (t) => {
+  const { w, bot } = await startRunning(t);
+  w.ghCreateGate = bot.clock.sleep(9_999);
+  w.mention({ channel: A, ts: ts(1) });
+  await bot.waitFor(() => creates(w, bot) === 1, "課題を作りはじめる");
+  bot.terminalSignal("SIGINT");
+  await elapse(bot, 9_999);
+  await bot.waitFor(() => bot.code !== undefined, "止まる");
+  assert.equal(bot.code, 0);
+  assert.equal(w.issues.length, 1);
+  assert.equal(abortedPosts(w, A, 1).length, 1, "止まる前にスレッドに書く");
+  assert.equal(abortedComments(w, "octo/one", 1).length, 1, "止まる前に課題に書く");
+});
+
+test("F7-21: （PC のスリープ）課題を作っている途中に Ctrl-C で止め、待つ間に PC が 60 秒スリープしても、止まりはじめてから 3 秒（スリープを数えない）で課題が立てば、待ってから止まり、スレッドと課題に「打ち切った」が 1 回ずつ", async (t) => {
+  const { w, bot } = await startRunning(t);
+  w.ghCreateGate = bot.clock.sleep(3_000);
+  w.mention({ channel: A, ts: ts(1) });
+  await bot.waitFor(() => creates(w, bot) === 1, "課題を作りはじめる");
+  bot.terminalSignal("SIGINT");
+  await bot.clock.sleepPC(60_000);
+  await elapse(bot, 2_999);
+  assert.equal(bot.code, undefined, "課題が立つまで待つ");
+  await elapse(bot, 1);
+  await bot.waitFor(() => bot.code !== undefined, "止まる");
+  assert.equal(bot.code, 0);
+  assert.equal(abortedPosts(w, A, 1).length, 1, "止まる前にスレッドに書く");
+  assert.equal(abortedComments(w, "octo/one", 1).length, 1, "止まる前に課題に書く");
+});
 
 test("F7-26: 課題を作っている途中に Ctrl-C で止め、GitHub が応えず、2 秒後にもう一度 Ctrl-C を押すと、10 秒を待たずに止まる", async (t) => {
   const { w, bot } = await startRunning(t);
   w.ghCreateGate = new Promise<void>(() => undefined);
   w.mention({ channel: A, ts: ts(1) });
   await bot.waitFor(() => creates(w, bot) === 1, "課題を作りはじめる");
-  const t0 = bot.clock.now().getTime();
   bot.terminalSignal("SIGINT");
   await elapse(bot, 2_000);
   assert.equal(bot.code, undefined, "1 度目の Ctrl-C では課題を待っている");
   assert.deepEqual(bot.exits, []);
   bot.terminalSignal("SIGINT");
   assert.deepEqual(bot.exits, [EXIT_FAILURE], "2 度目の Ctrl-C で待たずに終わる");
-  assert.equal(bot.clock.now().getTime() - t0, 2_000, "止まりはじめてから 2 秒（10 秒を待たない）");
+  // 10 秒を待たないことを確かめているのは上の exits の行（時計は 2 秒しか進めていない）。
   assert.match(bot.output(), /2 回目の SIGINT を受けたので、待たずに終わる/);
 });
 
-// ---- F4（#34）への結線:受付に課題を立てたスレッドの記録を渡し、続きの依頼を F2・F3 の写し（src/followup.ts）で渡す ----
+// ---- F4（#34）への結線: 受付に課題を立てたスレッドの記録を渡し、続きの依頼を F2・F3 の写し（src/followup.ts）で渡す ----
 
 test("F4-4: （spin-slackbot start から）bot を止めて起動し直した後、課題 #1 のスレッドで続きを頼むと、課題 #1 に続きの依頼のコメントが付き、対応を頼む", async (t) => {
   const { w, bot } = await startRunning(t);

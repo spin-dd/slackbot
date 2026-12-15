@@ -8,7 +8,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { TERMINAL_STATES, type AcceptedRequest, type Logger, type RequestState } from "./accept.js";
-import type { Deps } from "./deps.js";
+import { monotonicNow, type Deps } from "./deps.js";
 
 /** スレッドに返す「打ち切った」（共通「返す文」）。 */
 export function abortedReply(issueNumber: number, issueUrl: string): string {
@@ -136,12 +136,10 @@ export class RequestJournal {
   /** 止めはじめた後に working が足した打ち切りのうち、まだ書きに行っていないもの（flushAborted が書く）。 */
   private readonly lateAborted = new Set<JournalEntry>();
   /**
-   * 止める処理が待つ期限（ミリ秒の時刻。stop に渡された）。止めはじめた後に課題が立った依頼のうち、この時刻より前に立ったものだけを止まる前に書く。
-   * この時刻かそれより後に立ったもの（待たない依頼。Q-D-090・F7-25）は、記録に `打ち切った` で残すが止める処理では書かず、次の起動で書く。
+   * 止める処理が待つ期限（単調時計の読み。monotonicNow。stop に渡された）。止めはじめた後に課題が立った依頼のうち、この時刻より前に立ったものだけを記録に残して書く。
+   * この時刻かそれより後に立ったもの（待たない依頼。Q-D-090・F7-25）は、止まった後に立った課題と同じく記録に残さず、どこにも書かない（F7-24 の依頼 2 と同じ）。
    */
   private waitUntil: number | undefined;
-  /** 待たない依頼（期限の時刻かそれより後に課題が立った）の打ち切り。止める処理（deliver(false)）では書かない。 */
-  private readonly deferred = new Set<JournalEntry>();
   private onAbort: ((request: AcceptedRequest) => void) | undefined;
 
   /** 打ち切った依頼を受付に知らせる（stop に渡された口）。口が投げてもログに残して続ける。 */
@@ -222,6 +220,12 @@ export class RequestJournal {
       // 止まりはじめた後に課題が立った依頼（課題を作っている途中で止まった）: `打ち切った` で残し、受付にも知らせる。
       // 書き先は「まだ」のまま——止まるときの書き込みが済んでいれば、次の起動で書く。
       if (found !== undefined) return;
+      if (this.waitUntil !== undefined && monotonicNow(this.deps.clock) >= this.waitUntil) {
+        // 待つ期限（かそれより後）に課題が立った: 待たない依頼。記録に残さず書かない。受付には打ち切ったと知らせる（止まる bot が対応を頼まない）。
+        this.log(`止める処理が待つ期限（かそれより後）に課題が立ったので、待たずに止まる（書かない）: channel=${request.channel.id} ts=${request.ts} repo=${request.channel.repo} issue=#${request.issue.number}`);
+        this.notifyAbort([request]);
+        return;
+      }
       const late: JournalEntry = {
         channel: request.channel.id,
         ts: request.ts,
@@ -233,13 +237,7 @@ export class RequestJournal {
         issueComment: "まだ",
       };
       this.list.push(late);
-      if (this.waitUntil !== undefined && this.deps.clock.now().getTime() >= this.waitUntil) {
-        // 待つ期限の時刻かそれより後に課題が立った: 待たない依頼。止める処理では書かず、次の起動で書く（記録が残れば）。
-        this.deferred.add(late);
-        this.log(`止める処理が待つ期限を過ぎて課題が立ったので、止まる前には書かない（次の起動で書く）: channel=${late.channel} ts=${late.ts} repo=${late.repo} issue=#${late.issue.number}`);
-      } else {
-        this.lateAborted.add(late);
-      }
+      this.lateAborted.add(late);
       this.notifyAbort([request]);
       await this.save();
       return;
@@ -321,7 +319,6 @@ export class RequestJournal {
     for (const e of this.list) {
       if (e.state !== "打ち切った") continue;
       if (only !== undefined && !only(e)) continue;
-      if (!giveUp && this.deferred.has(e)) continue; // 待たない依頼: 止める処理では書かない
       this.lateAborted.delete(e); // 書きに行った: flushAborted でもう一度書かない
       if (e.thread === "まだ") {
         if (await this.writeThread(e)) e.thread = "書いた";
@@ -360,13 +357,13 @@ export class RequestJournal {
    * onAbort には、打ち切った依頼（working で受け取ったもの）を書く前に渡す——受付の側の状態も `打ち切った` にして、
    * 止まる途中で終わった claude -p の失敗（F2）が同じ依頼に別の終わりの状態を書かないようにする（呼ぶ側が receiver.finish を渡す）。
    * 2 回目からの呼び出し（Ctrl-C の 2 連打など）は 1 回目と同じ処理を待つだけで、もう一度書かない。
-   * waitUntil（止める処理が受付の途中の依頼を待つ期限）を渡すと、止めはじめた後にその時刻かそれより後に課題が立った依頼は、止める処理では書かない（working）。
+   * waitUntil（止める処理が受付の途中の依頼を待つ期限。monotonicNow の読み）を渡すと、止めはじめた後にその時刻かそれより後に課題が立った依頼は、記録に残さず書かない（working）。
    */
-  stop(onAbort?: (request: AcceptedRequest) => void, waitUntil?: Date): Promise<void> {
+  stop(onAbort?: (request: AcceptedRequest) => void, waitUntil?: number): Promise<void> {
     this.stopRun ??= (async () => {
       this.stopped = true;
       this.onAbort = onAbort;
-      this.waitUntil = waitUntil?.getTime();
+      this.waitUntil = waitUntil;
       const aborted = this.markAborted();
       this.notifyAbort(aborted.flatMap((e) => this.requests.get(keyOf(e.channel, e.ts)) ?? []));
       await this.save();

@@ -9,7 +9,7 @@ import { Receiver, type AcceptedRequest, type ChannelSetting, type Logger, type 
 import { formatLine, parseChannels, parseEnv, runCheck, trimSpace, type CheckDeps, type HttpClient } from "./check.js";
 import { EXIT_FAILURE, EXIT_UNREACHABLE, type CliIo } from "./cli.js";
 import type { ConfigStore } from "./config.js";
-import { SlackApiError, createClaude, createGitHub, type Clock, type Deps, type ProcessRunner } from "./deps.js";
+import { SlackApiError, createClaude, createGitHub, monotonicNow, type Clock, type Deps, type ProcessRunner } from "./deps.js";
 import { RequestJournal, createJournalFile, journalPath, type JournalFile } from "./journal.js";
 import { Leftovers, runsPath } from "./leftover.js";
 import { Limiter } from "./limit.js";
@@ -293,8 +293,8 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
           try {
             socket.close();
             // 受付の状態を先に `打ち切った` にする（同期の部分）。その後で実行を止める——止まった claude -p の失敗を F2 が書かない。
-            // 待つ期限（止まりはじめた時刻＋上限）を渡す: その時刻かそれより後に課題が立った依頼は待たない（止まる前には書かず、次の起動で書く。F7-25）。
-            const waitUntil = new Date(deps.clock.now().getTime() + STOP_ACCEPT_WAIT_MS);
+            // 待つ期限（止まりはじめた単調時計の読み＋上限。待つ sleep と同じ時計）を渡す: その時刻かそれより後に課題が立った依頼は待たない（F7-25）。
+            const waitUntil = monotonicNow(deps.clock) + STOP_ACCEPT_WAIT_MS;
             const aborting = journal.stop((request) => rx.finish(request, "打ち切った"), waitUntil);
             const killing = leftovers.stopAll();
             // 受付の途中の依頼: 止まりはじめた後に課題が立てば、依頼の記録が `打ち切った` で残す（その書き込みまで待つ）。

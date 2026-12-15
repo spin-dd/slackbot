@@ -182,30 +182,34 @@ test("続きの依頼の打ち切り（#74）: 返す先の時刻が文字列で
   assert.ok(logs.some((l) => l.includes("記録のファイルの形が違う")));
 });
 
-test("F7-25: （部品）止める処理が待つ期限の時刻かそれより後に課題が立った依頼は、止める処理では書かず、次の起動で書く（期限の 1 ミリ秒前に立った依頼は止める処理で書く）", async () => {
+test("F7-25: （部品）止める処理が待つ期限ちょうどとその後に課題が立った依頼は、記録に残さず書かず（次の起動でも書かない）、受付には打ち切ったと知らせる。期限の 1 ミリ秒前に立った依頼は止める処理で書く", async () => {
   const deps = createFakeDeps();
   const file = memoryFile();
   const logs: string[] = [];
   const journal = await RequestJournal.open(deps, file, { log: (line) => logs.push(line) });
   const chB: ChannelSetting = { id: "C0B", repo: "o/b", mode: "local", workdir: "/w/o-b" };
+  const chC: ChannelSetting = { id: "C0C", repo: "o/c", mode: "local", workdir: "/w/o-c" };
   const inTime: AcceptedRequest = { ...followUp("課題に書いた"), ts: PARENT_TS, threadTs: undefined };
   const atDeadline: AcceptedRequest = { ...followUp("課題に書いた"), channel: chB, ts: FOLLOW_TS, threadTs: undefined, issue: { number: 8, url: "https://github.com/o/b/issues/8" } };
+  const after: AcceptedRequest = { ...followUp("課題に書いた"), channel: chC, ts: "1767225600.000003", threadTs: undefined, issue: { number: 9, url: "https://github.com/o/c/issues/9" } };
   const aborted: AcceptedRequest[] = [];
-  const stopping = journal.stop((r) => aborted.push(r), new Date(deps.clock.now().getTime() + 10_000));
+  const stopping = journal.stop((r) => aborted.push(r), deps.clock.now().getTime() + 10_000); // FakeClock は monotonic を持たない: 壁の時計で数える
   await deps.clock.sleep(9_999);
   await journal.working(inTime); // 期限の 1 ミリ秒前に課題が立った
   await deps.clock.sleep(1);
   await journal.working(atDeadline); // ちょうど期限に課題が立った
+  await deps.clock.sleep(1);
+  await journal.working(after); // 期限の後に課題が立った
   await stopping;
   await journal.flushAborted();
-  assert.deepEqual(aborted, [inTime, atDeadline], "どちらも受付には打ち切ったと知らせる（対応を頼まない）");
+  assert.deepEqual(aborted, [inTime, atDeadline, after], "どれも受付には打ち切ったと知らせる（対応を頼まない）");
   const comments = () => deps.proc.calls.filter((c) => c.command === "gh" && c.args[1] === "comment").map((c) => c.args[c.args.indexOf("--repo") + 1]);
   assert.deepEqual(deps.slack.posted.map((m) => m.channel), ["C0A"], "止める処理で書くのは期限より前に立った依頼だけ");
   assert.deepEqual(comments(), ["o/a"]);
-  assert.ok(logs.some((l) => l.includes("待つ期限を過ぎて課題が立った") && l.includes("C0B")), logs.join("\n"));
-  assert.deepEqual(journal.entries().map((e) => [e.channel, e.state, e.thread, e.issueComment]), [["C0B", "打ち切った", "まだ", "まだ"]], "記録に残す");
+  assert.equal(logs.filter((l) => l.includes("待つ期限（かそれより後）に課題が立った")).length, 2, logs.join("\n"));
+  assert.deepEqual(journal.entries(), [], "期限（かそれより後）に立った依頼は記録に残さない");
   const again = await RequestJournal.open(deps, file, { log: () => undefined });
   await again.recover();
-  assert.deepEqual(deps.slack.posted.map((m) => m.channel), ["C0A", "C0B"], "次の起動で書く");
-  assert.deepEqual(comments(), ["o/a", "o/b"]);
+  assert.deepEqual(deps.slack.posted.map((m) => m.channel), ["C0A"], "次の起動でも書かない");
+  assert.deepEqual(comments(), ["o/a"]);
 });

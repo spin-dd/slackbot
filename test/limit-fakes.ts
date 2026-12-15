@@ -53,6 +53,11 @@ export class ManualClock implements Clock {
     await settle();
   }
 
+  /** 単調時計の読み（sleep と同じ時計。sleepPC では進まない）。 */
+  monotonic(): number {
+    return this.mono;
+  }
+
   /** PC のスリープ: 壁の時計だけが ms 飛ぶ。単調時計は進まないので、待ちは起きない（戻った後に advance で進めると起きる）。 */
   async sleepPC(ms: number): Promise<void> {
     this.t += ms;
