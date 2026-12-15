@@ -1,6 +1,93 @@
 # slackbot
 Slack の依頼を、チャンネルごとの GitHub リポジトリの課題にして Claude Code に実行させる汎用の bot
 
+bot は依頼を課題に変えて Claude Code に渡すだけで、作業の中身を持たない。作業のしかたと許す操作は、作業のリポジトリのハーネス（`CLAUDE.md`・スキル・権限の設定）で決まる。
+
+bot には 2 つの形がある。どちらか、または両方を使う（別々の Slack のアプリにする）。
+
+- **PC の形**: bot を自分の PC で動かす。Slack とは Socket Mode でつなぎ、公開の URL は要らない。PC が止まっている間は依頼を受けない。
+- **クラウドの形**: 受付を Cloudflare Workers、作業を作業のリポジトリの GitHub Actions（claude-code-action）に分け、PC を起動しておかなくても依頼を受ける。
+
+## 目次
+
+- [用語](#用語)
+- [入れ方](#入れ方)
+- [設定の欄](#設定の欄)
+- [PC の形の導入](#pc-の形の導入)
+- [クラウドの形の導入](#クラウドの形の導入)
+- [チャンネルの設定](#チャンネルの設定)
+- [ハーネスの書き方の例](#ハーネスの書き方の例)
+- [PC の形とクラウドの形の違い](#pc-の形とクラウドの形の違い)
+- [注意](#注意)
+- [危ないことの確かめ](#危ないことの確かめ)
+
+## 用語
+
+この README の言葉は次の意味で使う（仕様の用語集 `docs/v1/shared/glossary.csv` と同じ）。
+
+| 用語 | 意味 |
+| --- | --- |
+| 依頼 | 設定したチャンネルで、スレッドの外で bot にメンションした発言（Q-R-013） |
+| 続きの依頼 | 依頼のスレッドで bot にメンションした発言。同じ課題に続きの依頼としてコメントする（Q-R-006） |
+| 課題 | bot が Slack の依頼から立てた GitHub の Issue。人が立てた Issue は含まない（Q-R-011） |
+| 結果のコメント | bot が Claude Code に対応を頼むときに指定した印を付けた、課題のコメント。作業の途中の確認事項を含む（Q-R-015・Q-R-020）。クラウドの形では、作業（claude-code-action）が書いたコメントに限り、ほかの人が同じ印を付けたコメントは含まない（Q-S-067） |
+| 作業のリポジトリ | チャンネルに対応する GitHub のリポジトリ |
+| ハーネス | 作業のリポジトリに置き、作業のしかたを決めるもの（CLAUDE.md・スキル・権限の設定）。bot のコードは作業の中身を持たない。PC の形とクラウドの形で同じものを使う（Q-R-025） |
+| チャンネルの設定 | チャンネルの ID ごとに、作業のリポジトリ（owner/name）・実行の方法・PC の形の作業フォルダを書いた設定ファイル（例: channels.yml）。クラウドの形では実行の方法と作業フォルダを書かない（Q-R-018） |
+| 実行の方法 | PC の形で、Claude Code に課題を対応させる方法。cloud（claude --cloud で Claude Code on the web のセッションを作る）か local（作業フォルダで claude -p を実行する）のどちらか。クラウドの形では書かない（Q-R-018） |
+| 作業フォルダ | PC の形で claude -p か claude --cloud を実行するフォルダ（Q-S-029）。作業のリポジトリを clone したフォルダに限る（Q-R-014） |
+| 許可リスト | 依頼できる人の Slack のメンバー ID の一覧。全チャンネルで共通の 1 つで、載っていない人の依頼には反応しない（Q-R-007）。channels.yml の先頭に書く（Q-S-010） |
+| 時間の上限 | Claude Code に対応を頼んだときから数え、超えたら依頼を打ち切る時間（Q-R-016）。PC の形では .env の 1 つの値で、クラウドの形では作業のリポジトリの workflow に書く（Q-R-021） |
+| PC の形 | bot を利用者の PC で動かす形（Issue #1）。Slack とは Socket Mode でつなぎ、実行の方法（cloud か local）で Claude Code に対応を頼む。PC が止まっている間は依頼を受けない |
+| クラウドの形 | 受付を Cloudflare Workers、作業を作業のリポジトリの GitHub Actions に分けて、PC を起動しておかなくても依頼を受ける形（Issue #2） |
+| 確認事項 | Claude Code が作業の途中で課題にコメントする、利用者の返事（承認など）を待つ事柄。スレッドの返信で答える（Issue #2・Q-R-020） |
+
+Slack と GitHub の画面で出てくる言葉:
+
+| 言葉 | 意味 |
+| --- | --- |
+| メンバー ID | Slack の人ごとの ID（`U` で始まる）。表示名ではない。プロフィールの「︙」→「メンバー ID をコピー」で取る |
+| チャンネルの ID | Slack のチャンネルごとの ID（`C` で始まる）。チャンネルの名前（`#…`）ではない。チャンネルの詳細の一番下で取る |
+| メンション | 発言の中で `@spin-slackbot` のように bot を呼ぶこと。bot はメンションされた発言だけを受ける |
+| スレッド | Slack の発言への返信の並び。bot は依頼の発言のスレッドに返す |
+| bot のトークン | Slack のアプリが bot として発言・読み取りをするための値（`xoxb-` で始まる）。`SLACK_BOT_TOKEN` |
+| アプリのトークン | Slack のアプリが Socket Mode でつなぐための値（`xapp-` で始まる）。PC の形の `SLACK_APP_TOKEN` |
+| 署名の鍵 | Slack から届いた知らせが本物かを確かめる値（Signing Secret）。クラウドの形の `SLACK_SIGNING_SECRET` |
+| manifest | Slack のアプリの設定（名前・権限・受ける知らせ）を書いたファイル。貼るとその設定のアプリができる |
+| Socket Mode | Slack と bot が、bot の側からつないだ線でやり取りする形。公開の URL が要らない（PC の形） |
+| 送信先の URL | Slack が知らせを送る先の URL（Request URL）。クラウドの形の受付の URL |
+| 個人のアクセストークン | GitHub の人ごとのトークン（fine-grained）。クラウドの形の受付が課題を立て・コメントするのに使う。`GITHUB_TOKEN` |
+| webhook | GitHub が作業のリポジトリの出来事（作業の終わり `workflow_run`）を、受付の URL に知らせる仕組み |
+| workflow | 作業のリポジトリの GitHub Actions の設定のファイル（`.github/workflows/` の下）。クラウドの形の作業を動かす |
+
+## 入れ方
+
+前提:
+
+- Node.js 22 以上
+- git
+- PC の形では `gh`（GitHub CLI）。GitHub には `gh auth login` のログインで入る
+- PC の形では Claude Code（`claude`）とそのログイン
+- クラウドの形では Cloudflare のアカウントと `wrangler` 4.74.0 以上（`spin-slackbot cloud deploy` が使う）
+
+GitHub を指定して npm で入れる。版はタグで固定する（`<タグ>` には [リリースのタグ](https://github.com/spin-dd/slackbot/tags)、たとえば `v0.1.1` を書く）:
+
+```bash
+npm install -g github:spin-dd/slackbot#<タグ>
+spin-slackbot --help
+```
+
+入れずに動かすときは `npx` を使う（既定のブランチの今の中身を取ってビルドする）:
+
+```bash
+npx github:spin-dd/slackbot --help
+npx github:spin-dd/slackbot init
+```
+
+- コマンド名は `spin-slackbot` である。
+- `npx` で取得したものでは、PC で常に動かす設定（`spin-slackbot service install`）は作れない（取得した場所が消えうるため）。常駐させるなら `npm install -g` で入れる。
+- 入れ直すときも同じコマンドを打つ。設定（`~/.config/slackbot/`）は入れた先のフォルダに置かないので、入れ直しても残る。
+
 ## 設定の欄
 
 設定と秘密は `~/.config/slackbot/`（クラウドの形は `~/.config/slackbot/cloud/`）に置き、入れた先のフォルダには置かない。
@@ -47,3 +134,209 @@ Slack の依頼を、チャンネルごとの GitHub リポジトリの課題に
 | `channels` | チャンネルの設定の並び。チャンネルの ID ごとに 1 項目 |
 | `id` | チャンネルの ID（名前ではなく ID） |
 | `repo` | 作業のリポジトリ（`owner/name`） |
+
+## PC の形の導入
+
+### 1. Slack のアプリを作る（Slack の画面）
+
+1. <https://api.slack.com/apps> を開き、「Create New App」→「From an app manifest」を選ぶ。
+2. 使うワークスペースを選び、「YAML」のタブにリポジトリの [`slack-manifest.yml`](slack-manifest.yml) の中身を貼って「Next」→「Create」を押す。
+   Socket Mode で `app_mention`（bot へのメンション）を受け、bot の権限が `app_mentions:read`・`chat:write`・`channels:read`・`groups:read` だけのアプリができる。
+3. アプリのトークンを取る: 左の「Basic Information」→「App-Level Tokens」→「Generate Token and Scopes」で、名前を付け、スコープに `connections:write` を足して「Generate」を押す。
+   出た `xapp-` で始まる値を、`~/.config/slackbot/.env` の `SLACK_APP_TOKEN` に書く。
+4. bot のトークンを取る: 左の「Install App」→「Install to <ワークスペース>」→「許可する」を押す。
+   出た「Bot User OAuth Token」（`xoxb-` で始まる）を、`.env` の `SLACK_BOT_TOKEN` に書く。
+5. 許可リストのメンバー ID を取る: Slack で依頼する人（自分）のプロフィールを開き、「︙」→「メンバー ID をコピー」を押す。`channels.yml` の `allowed_users` に書く。
+6. チャンネルの ID を取る: 依頼を受けるチャンネルの名前を押し、開いた詳細の一番下の「チャンネル ID」をコピーする。`channels.yml` の `channels` の `id` に書く。
+7. bot をチャンネルに加える: そのチャンネルで `/invite @spin-slackbot` と送る（bot は加わっていないチャンネルのメンションを受けない）。
+
+### 2. 設定を書いて動かす（PC）
+
+1. `spin-slackbot init` で `~/.config/slackbot/` に `.env` と `channels.yml` の雛形を作る（既にあるファイルは上書きしない）。
+2. `.env` と `channels.yml` に、上の Slack の画面で取った値と、[チャンネルの設定](#チャンネルの設定) を書く。欄の意味は [設定の欄](#設定の欄)。
+3. 作業のリポジトリを作業フォルダに clone する（`gh repo clone owner/name <作業フォルダ>`）。
+4. `gh auth login` で GitHub にログインし、`claude` で Claude Code にログインする（実行の方法 `cloud` を使うなら claude.ai のアカウントでログインする）。
+5. 作業のリポジトリにハーネスを置く（[ハーネスの書き方の例](#ハーネスの書き方の例)）。
+6. `spin-slackbot check` で設定を 1 項目ずつ確かめる（足りないもの・誤りを用語の説明つきで知らせる）。
+7. `spin-slackbot start` で bot を動かす（止めるときは Ctrl-C）。
+8. 常に動かすなら（macOS）、`spin-slackbot service install` で常駐の設定を作る。消すときは `spin-slackbot service uninstall`。
+
+## クラウドの形の導入
+
+### 1. Cloudflare と wrangler を用意する
+
+1. Cloudflare のアカウントを作り、`npm install -g wrangler` で `wrangler`（4.74.0 以上）を入れて、`wrangler login` でログインする。
+2. Cloudflare の画面の「Workers & Pages」で、自分の workers.dev のサブドメインを確かめる。受付の URL は `https://spin-slackbot.<workers.dev のサブドメイン>.workers.dev/` になる。
+3. `spin-slackbot init --cloud` で `~/.config/slackbot/cloud/` に `.env` と `channels.yml` の雛形を作る。
+
+### 2. Slack のアプリを作る（Slack の画面）
+
+PC の形とは別のアプリ（別の名前の bot）にする。
+
+1. リポジトリの [`cloud/slack-manifest.yml`](cloud/slack-manifest.yml) の `request_url` の `YOUR_SUBDOMAIN` を、上で確かめたサブドメインに書き換える。
+2. <https://api.slack.com/apps> の「Create New App」→「From an app manifest」でワークスペースを選び、書き換えた manifest を「YAML」のタブに貼って作る。
+   送信先の URL で `app_mention` を受け、bot の権限が `app_mentions:read`・`chat:write`・`channels:read`・`groups:read` だけのアプリができる（送信先の URL は受付を deploy した後に確かめさせる。下の 4）。
+3. 署名の鍵を取る: 左の「Basic Information」→「App Credentials」の「Signing Secret」の「Show」を押し、値を `~/.config/slackbot/cloud/.env` の `SLACK_SIGNING_SECRET` に書く。
+4. bot のトークンを取る: 左の「Install App」→「Install to <ワークスペース>」で、「Bot User OAuth Token」（`xoxb-` で始まる）を `.env` の `SLACK_BOT_TOKEN` に書く。
+5. メンバー ID とチャンネルの ID は PC の形と同じ取り方で取り、`channels.yml` に書く（クラウドの形の `channels.yml` には実行の方法と作業フォルダを書かない）。
+6. bot をチャンネルに加える: そのチャンネルで `/invite @spin-slackbot-cloud` と送る。
+
+### 3. GitHub の個人のアクセストークンを作る（GitHub の画面）
+
+受付が作業のリポジトリに課題を立て・コメントするのに使う。作業のリポジトリの課題の読み書きの権限だけを許す。
+
+1. GitHub の右上のアイコン →「Settings」→「Developer settings」→「Personal access tokens」→「Fine-grained tokens」→「Generate new token」を押す。
+2. 「Repository access」で「Only select repositories」を選び、作業のリポジトリだけを選ぶ。
+3. 「Permissions」の「Repository permissions」で、「Issues」だけを「Read and write」にする（ほかは足さない）。
+4. 「Generate token」を押し、出た値を `.env` の `GITHUB_TOKEN` に書く。
+5. webhook の鍵を決める: `openssl rand -hex 32` などで作った値を `.env` の `GITHUB_WEBHOOK_SECRET` に書く（下の webhook の Secret にも同じ値を書く）。
+
+### 4. 受付を deploy する
+
+1. `spin-slackbot check --cloud` で設定を確かめる。
+2. `spin-slackbot cloud deploy` で、設定と秘密を受付（Cloudflare Workers）に載せて deploy する。終わると、Slack と GitHub に登録する受付の URL を知らせる。
+3. Slack のアプリの画面の「App Manifest」（か「Event Subscriptions」）で、Request URL を確かめさせ（「Verified」と出るまで）、保存する。
+
+### 5. 作業のリポジトリを用意する（GitHub の画面）
+
+1. Claude の GitHub アプリを作業のリポジトリに入れる: <https://github.com/apps/claude> を開いて「Install」を押し、「Only select repositories」で作業のリポジトリを選ぶ。
+   作業のコメントはこのアプリ（`claude[bot]`）が書く。
+2. Claude Code のトークンを登録する: 手元で `claude setup-token` を走らせて出たトークンを、作業のリポジトリの「Settings」→「Secrets and variables」→「Actions」→「New repository secret」で、名前 `CLAUDE_CODE_OAUTH_TOKEN` として登録する。
+3. GitHub の webhook を登録する: 作業のリポジトリの「Settings」→「Webhooks」→「Add webhook」で次を書いて「Add webhook」を押す。
+   - Payload URL: 受付の URL（`spin-slackbot cloud deploy` が知らせたもの）
+   - Content type: `application/json`
+   - Secret: `.env` の `GITHUB_WEBHOOK_SECRET` と同じ値
+   - Which events: 「Let me select individual events」を選び、「Workflow runs」（`workflow_run`）だけに印を付ける（「Pushes」の印は外す）
+4. workflow の雛形を置く: リポジトリの [`cloud/workflow/slackbot.yml`](cloud/workflow/slackbot.yml) を、作業のリポジトリの `.github/workflows/slackbot.yml` に写す（この名前と場所でないと、受付が作業の終わりを引かない）。
+5. 雛形の `YOUR_GITHUB_USERNAME` を、利用者本人の GitHub のユーザー名に書き換える（作業は利用者本人が付けたコメントのときだけ走る。受付は利用者のトークンでコメントを付けるので、作業を頼むコメントの書き手は本人になる）。
+6. workflow を作業のリポジトリの既定のブランチ（`main` など）にコミットして push する。`issue_comment` で動くのは既定のブランチの workflow だけである。
+7. 作業のリポジトリにハーネスを置く（[ハーネスの書き方の例](#ハーネスの書き方の例)。PC の形と同じものを使う）。
+
+雛形は次の形になっている（書き換えるのは本人のユーザー名と、要るなら時間の上限だけ）:
+
+- `@claude` を付けた課題へのコメントで起動する（課題の本文・題では起動しない）。
+- 時間の上限は 30 分（`timeout-minutes`）。変えるときも 60 分より短くする（[注意](#注意)）。
+- 作業のリポジトリの権限の設定に無い操作を拒み、ファイルの編集だけを許す（`--permission-mode acceptEdits`）。許す道具を足す指定は書かない。
+- claude-code-action に `github_token` を渡さない（作業のコメントを `claude[bot]` が書く）。
+- `run-name` に課題の番号と作業を頼むコメントの ID が入り、受付が作業の終わりの知らせからどの依頼の作業かを引く。
+
+## チャンネルの設定
+
+`channels.yml` の例（PC の形）:
+
+```yaml
+allowed_users: [U0123456789]
+channels:
+  - id: C0123456789
+    repo: octo-org/octo-repo
+    mode: local
+    workdir: /Users/you/work/octo-repo
+  - id: C0987654321
+    repo: octo-org/another-repo
+    mode: cloud
+    workdir: /Users/you/work/another-repo
+```
+
+クラウドの形では `mode` と `workdir` を書かない:
+
+```yaml
+allowed_users: [U0123456789]
+channels:
+  - id: C0123456789
+    repo: octo-org/octo-repo
+```
+
+- 許可リスト（`allowed_users`）は全チャンネルで共通の 1 つ。載っていない人の依頼には反応しない（Slack には何も返さず、bot のログにだけ理由を残す）。
+- チャンネルの ID と作業のリポジトリを 1 対 1 で書く。2 つのチャンネルに同じ作業フォルダは書けない。
+- 作業フォルダは作業のリポジトリを clone したフォルダに限る（remote の `origin` が作業のリポジトリを指す）。実行の方法 `cloud` のチャンネルにも書く。
+
+## ハーネスの書き方の例
+
+作業のしかたと許す操作は、作業のリポジトリに置いたハーネスで決まる。bot は権限を広げる指定を渡さない。
+
+`CLAUDE.md` の例:
+
+```markdown
+# 作業の決まり
+
+- 課題の依頼に答えるときは、変更を課題の番号の付いたブランチに push し、PR を作る。
+- main に直接 push しない。
+- 結果のコメントは日本語で書き、変更した点と確かめた方法を書く。
+- 秘密（`.env`・トークン）を読まない・課題に書かない。
+```
+
+`.claude/settings.json`（権限の設定）の例:
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "Bash(gh issue view:*)",
+      "Bash(gh issue comment:*)",
+      "Bash(npm test)",
+      "Bash(git status)",
+      "Bash(git diff:*)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Bash(curl:*)",
+      "Bash(git push --force:*)"
+    ]
+  }
+}
+```
+
+- 実行の方法 `local` では、結果のコメントが付くために、課題へのコメント（`gh issue comment`）を「許す」に書いておく。
+- 実行の方法 `cloud` とクラウドの形での効き方の違いは [注意](#注意) の「実行の方法ごとの違い」を見る。
+
+## PC の形とクラウドの形の違い
+
+| | PC の形 | クラウドの形 |
+| --- | --- | --- |
+| bot が動く場所 | 自分の PC（`spin-slackbot start`・常駐） | Cloudflare Workers（`spin-slackbot cloud deploy`） |
+| Slack とのつなぎ方 | Socket Mode（公開の URL は要らない） | 送信先の URL（Events API） |
+| 作業する Claude Code | 実行の方法 `local`（`claude -p`）か `cloud`（`claude --cloud`） | 作業のリポジトリの GitHub Actions の claude-code-action |
+| 設定の置き場所 | `~/.config/slackbot/` | `~/.config/slackbot/cloud/`（deploy で受付に載せる） |
+| `channels.yml` | 実行の方法と作業フォルダを書く | 実行の方法と作業フォルダを書かない |
+| 時間の上限 | `.env` の `TIME_LIMIT_MINUTES` | 作業のリポジトリの workflow の `timeout-minutes`（雛形は 30 分） |
+| 同時の依頼 | 同じチャンネルで 1 件ずつ | 同じ課題で 1 件ずつ（別の課題は並べて動く） |
+| 途中で止める | 手段が無い（bot を止めるか時間の上限まで待つ） | GitHub の画面で作業を取り消せる |
+| PC が止まっているとき | 依頼を受けない | 依頼を受ける |
+| PC のコネクタが要る仕事（freee・Gmail など） | 扱える | 扱わない（PC の形で扱う） |
+
+## 注意
+
+この節の「依頼」は、とくに分けて書かない限り続きの依頼を含む。
+
+- **作業のリポジトリは private にする。** 依頼と結果が課題に残る。
+- **Pro・Max のログインでは、依頼できる人を本人 1 人にし、本人のために使う範囲にとどめる。** 許可リストには自分のメンバー ID だけを書く（bot は許可リストの人数を確かめない）。
+- **チームで使うなら、API キーかチームの契約を使う。**
+- **月額契約のトークン（`CLAUDE_CODE_OAUTH_TOKEN`）を GitHub に登録するときも同じ**で、依頼できる人を本人 1 人にし、本人のために使う範囲にとどめる。
+- **結果の要約で伏せられるのは、bot が知っている値（bot の設定のトークン・鍵など）だけである。** 作業のリポジトリやほかの場所の秘密は、bot が知らないので伏せられない。秘密を課題に書かせないよう、ハーネスで決めておく。
+- **確認事項への返事や続きの依頼は、スレッドで bot にメンションして書く。** メンションの無い発言は何も起こさない。
+- **bot が止まっている間の依頼は拾わない。** 動かし直した後に、もう一度依頼し直す。
+- **同じチャンネル（クラウドの形では同じ課題）で依頼が動いているあいだの依頼は断られる。** 終わってから依頼し直す。
+- **workflow の時間の上限は 60 分より短くする。** 受付は作業を頼んでから 60 分で作業の終わりを待つのをやめ、失敗にする。
+- **PC の形では、受け付けた依頼を途中で止める手段は無い。** 止めたいときは bot を止める（受け付けていた依頼は「打ち切った」で終わる）か、時間の上限まで待つ。
+  **クラウドの形では、GitHub の画面（作業のリポジトリの Actions）で作業を取り消せる**（スレッドと課題に「打ち切った」が書かれる）。
+- **実行の方法 `cloud` のセッションは bot から止められない。** 時間の上限で打ち切った後もセッションは動き続けることがあり、打ち切った後に付いた結果のコメントはスレッドに返らず、課題にだけ残る。
+
+### 実行の方法ごとの違い
+
+PC の形の実行の方法 `local` と `cloud` では、許す操作の効き方と作業の始まり方が違う。`cloud` の行は Anthropic が用意する環境のときのもので、Claude の GitHub アプリを作業のリポジトリに入れたかどうかで分かれる。
+
+| 違い | `local` | `cloud`（Claude の GitHub アプリを入れた作業のリポジトリ） | `cloud`（アプリを入れていない作業のリポジトリ） |
+| --- | --- | --- | --- |
+| コメントを許す決まりの効き方 | ハーネスが課題へのコメント（`gh` での書き込み）を許している必要がある。権限の設定の「許す」「確かめる」「拒む」が効く | 権限の設定の「許す」の決まりが効かない（「拒む」「確かめる」は効く）。コメントを付けられるかは、クラウドのセッションの GitHub へのつなぎ方で決まる | 左と同じ（「許す」の決まりが効かない。コメントを付けられるかはクラウドのセッションの GitHub へのつなぎ方で決まる） |
+| 作業が始まる内容 | 作業フォルダの今の内容（コミットしていない変更を含む） | 作業フォルダの今のブランチの push 済みの内容から始まる。手元の push していない変更は使われない | Claude Code が手元のリポジトリを束ねて送ることがあり、そのときはコミットしていない変更も送られる |
+| ログイン | `claude` のログイン（API キーでもよい） | claude.ai のアカウントのログインが要り、API キーのログインでは使えない | 左と同じ（API キーのログインでは使えない） |
+| 確かめずに実行される操作 | 権限の設定の「許す」に無い操作は実行されない（`claude -p` は確かめを求められないので拒まれる） | 確かめずに実行される操作がありうる | 左と同じ（確かめずに実行される操作がありうる） |
+| `gh` のコマンド | ハーネスが許せば使える | セッションの中では `gh issue`・`gh pr` が拒まれる（GraphQL を使うサブコマンドは GitHub のつなぎ役が拒む）。課題へのコメントはセッションに組み込みの GitHub の道具か `gh api` で付く | 左と同じ（`gh issue`・`gh pr` が拒まれる） |
+
+- 資料: Claude Code の公式の資料の cloud-environments と claude-code-on-the-web のページ。
+- 危ないことの確かめは、実行の方法ごとに `safety/` に記録する。
+
+## 危ないことの確かめ
+
+危ないこと（設定に無い人・チャンネルの依頼、書かれた指示に従わないこと、秘密が出ないこと、打ち切りと同時の依頼、許す操作を広げられないこと）を本物の Slack で試した記録と、受け入れの条件のうち人が試す確かめの記録を [`safety/`](safety/README.md) に置く。
