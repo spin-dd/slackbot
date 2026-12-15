@@ -172,6 +172,40 @@ test("C3-8: Linux・時間の上限が 0 で install すると、対応してい
   assert.deepEqual(s.otherCalls, [], "設定を確かめていない");
 });
 
+test("C3-25: Linux・npx で取得した slackbot で install すると、対応していないことだけを知らせて 0 以外で終わり、npm install -g は案内せず、常駐の設定はできない", async (t) => {
+  // 設定が正しいときも、時間の上限が 0（設定の誤り）のときも、OS が先に当たる
+  for (const env of [ENV_OK, ENV_LIMIT_0]) {
+    const { s } = setup(t, env);
+    s.platform = "linux";
+    s.scriptPath = "/home/someone/.npm/_npx/0a1b2c3d4e5f/node_modules/slackbot/dist/bin.js";
+    const r = await s.service("install");
+    assert.notEqual(r.code, 0);
+    assert.match(r.text, /macOS だけに対応/);
+    assert.ok(!r.text.includes("npm install -g"), r.text);
+    assert.ok(!r.text.includes("npx"), r.text);
+    assert.ok(!r.text.includes("時間の上限"), r.text);
+    assert.equal(s.plist(), undefined);
+    assert.deepEqual(s.launchd.calls, []);
+    assert.equal(s.launchd.spawned, 0);
+    assert.deepEqual(s.otherCalls, [], "設定を確かめていない");
+  }
+});
+
+test("C3-26: macOS・npx で取得した slackbot・時間の上限が 0 で install すると、npx で取得したことだけを知らせて 0 以外で終わり、設定の誤りは知らせず、常駐の設定はできない", async (t) => {
+  const { s } = setup(t, ENV_LIMIT_0);
+  s.scriptPath = "/Users/someone/.npm/_npx/0a1b2c3d4e5f/node_modules/slackbot/dist/bin.js";
+  const r = await s.service("install");
+  assert.notEqual(r.code, 0);
+  assert.ok(r.text.includes("npm install -g github:spin-dd/slackbot#<タグ>"), r.text);
+  assert.ok(!r.text.includes("時間の上限"), r.text);
+  assert.doesNotMatch(r.text, /\[誤り\]/);
+  assert.doesNotMatch(r.text, /macOS だけに対応/);
+  assert.equal(s.plist(), undefined);
+  assert.deepEqual(s.launchd.calls, []);
+  assert.equal(s.launchd.spawned, 0);
+  assert.deepEqual(s.otherCalls, [], "設定を確かめていない");
+});
+
 test("C3-9: 常駐あり・bot が異常終了すると、起動し直される", async (t) => {
   const { s, job, child } = await installed(t);
   child.crash();
