@@ -105,6 +105,9 @@ CI（`.github/workflows/ci.yml`）も同じ形で回す: PR と main への push
   受付の処理（G1）は `worker/src/reception.ts` の `Receptionist`。チャンネルの設定と許可リストは Worker の平文の変数 `SLACKBOT_SETTINGS`（JSON `{"allowed_users":[…],"channels":[{"id":…,"repo":…}]}`。読む口は `worker/src/settings.ts`）。受付のログは秘密の値を伏せてから書く（`worker/src/log.ts`）。
   依頼文・題・本文の作り方（`worker/src/text.ts`）は PC の形の `src/accept.ts` の写し（受付は node の型を持てないので読み込まない）——片方を直したらもう片方も直す。同じ値を返すことは `test/worker/text.test.ts` が見る。
   `worker/src/` から `worker/src/` の外を読み込まない（配る物には `worker/src` だけを含める。C5）。直の呼び出しの走査は、ほかのオブジェクトのメソッドの `stub.fetch(…)` を見ない。
+- **作業の終わり（G2）は GitHub の `workflow_run` の `completed` の知らせで受ける**（`Receptionist.workflowRunCompleted`。読み方は `worker/src/workflow.ts`）。どの依頼の作業かは、workflow の雛形の `run-name`（`workflow.ts` の `WORK_RUN_NAME`。課題の番号と作業を頼むコメントの ID）を評価した `workflow_run.display_title` で引く——**雛形（D1）はこの文字列をそのまま写す**。
+  作業を頼むコメントの ID は依頼の記録（`workCommentId`）に残す。知らせへの応答は先に返し、課題のコメントを読むのは応答の後（`after`）。見回りは `作業中` の依頼も、作業を頼むコメントの時刻（無ければ `作業中` に進めた時刻）から待つ時間を数えて失敗にする。
+  結果のコメントは、印を含み、作業のアカウント（`WORK_ACCOUNT_LOGIN`）が書き、作業を頼むコメントでないもの。G2 は結果のコメントへのリンクだけを返す（要約・伏せ方・送り直しは G3）。取り消し・時間切れは G5 が受ける。
 - **本物の Cloudflare に繋がない。** `wrangler deploy`・`wrangler dev --remote`・本物のトークンでの API の呼び出しを、テストでも手元の確かめでもしない（deploy は利用者が `spin-slackbot cloud deploy` で行う）。
 - **秘密（`SLACK_BOT_TOKEN`・`SLACK_SIGNING_SECRET`・`GITHUB_TOKEN`・`GITHUB_WEBHOOK_SECRET`）は Worker の secrets で渡し、受付のコードと `wrangler` の設定ファイルに書かない。** 読む口は `worker/src/env.ts` の `readSecrets`。`wrangler` の設定ファイル（`wrangler.toml`・`wrangler.json`・`wrangler.jsonc`。`worker/wrangler.json` を含む）に秘密の名前の値かトークンの形の値があると `test/worker/secrets.test.ts` が落ちる。wrangler の手元の秘密のファイル（`.dev.vars`）は `.gitignore` に入れてある。
 
