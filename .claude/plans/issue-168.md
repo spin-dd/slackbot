@@ -137,7 +137,9 @@ base: 2deab21f39c79b35f97ddcab800d732a02ec6e72
 - `/code-review` 1 パス目: 済み・指摘 6 件（報告 `/private/tmp/claude-503/s/886683306439/scratchpad/gate-168-code-review-1-20261215T092732Z.md`）。採否は下の「1 パス目の指摘の採否」。
 - 1 パス目の指摘対応: 済み（`test/worker/g3.test.ts` に受付の経路のテスト・計画の記録）。`npm run verify` 緑（654 件・fail 0。C3-20 の 1 回の赤は上の「不安定なテスト」に記録）。
 - 0 行の判定: 起点 `057eaf9` から計画ファイルを除いた差分は `test/worker/g3.test.ts` の 1 ファイル——0 行ではない。**手順 5 の当て直し（Verifier 2 パス目）と `/code-review` 2 パス目の両方が残る。**
-- 次: 割り目 2（AskUserQuestion）→ Verifier 2 パス目・`/code-review` 2 パス目。
+- 割り目 2: 訊いた → 「このまま続ける」（2026-12-15）。G3-2 のテスト名の空白の取りこぼしを直した（edb78c9）。
+- Verifier 2 パス目: 起動。報告 `/private/tmp/claude-503/s/478013143020/scratchpad/gate-168-verifier-2-20261215T095622Z.md`
+- `/code-review` 2 パス目: 報告 `/private/tmp/claude-503/s/478013143020/scratchpad/gate-168-code-review-2-20261215T095622Z.md`
 
 ## 1 パス目の指摘の採否
 
