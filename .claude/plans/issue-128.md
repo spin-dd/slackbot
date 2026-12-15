@@ -109,6 +109,7 @@
 - 狭いパスの指摘の振り分け（台帳の線 `マージ前の判断 = 推奨で決めて起票（後退・未達を含む）`）: R1 は CR2-3 の直しが持ち込んだ後退で、利用者が A の条件を逆に読む誤り（128-2・128-3）→ 推奨「直してからマージする」で直した。R2 は引用の形の誤りで、同じ 1 行にあり直すのが安い → 同じく直した。直しの起点 da6f05a → 終点 5331dc0fa120c3b49bf21a879a3d5aeb6ad1a7dc。直す前に赤・直した後に緑の対照: `/private/tmp/claude-503/s/682501019404/scratchpad/check-128-narrow.py`（da6f05a で赤 5 行・rc=1、5331dc0 で緑・rc=0）。`check-128-pass2.sh` は CR2-3 の照合語を R1 の直しに合わせて「未確認の 3 が無く」に替えて緑。
 - 当て直し（R1・R2 の直しだけに 1 回）: `dev-loop:dev-loop-verifier`・sonnet、報告 `/private/tmp/claude-503/s/682501019404/scratchpad/gate-128-redo-1-20261215T075136Z.md`。結果: 反証 0 件（副次の観察: 行が 1319 → 1381 字に 62 字伸びた。PPTX は描いていない——CR1-12 の延長）。
 - PR #153（Fixes #128・Refs #113 #114）。確認の Issue #154。
+- main（0a66afd・PR #155 の Q-S-068 と Q-D-101/102 の書き換え）を取り込んだ。qa.csv の末尾でぶつかった——main の行をそのまま採り、Q-D-103 を末尾に足した。Q-D の番号はぶつからない（main の最大は Q-D-102）。取り込んだ後も `check-qa-csv.py` OK（113 行）・`check-128-narrow.py` 緑・`npm run verify` exit 0（650 pass）。
 - 最後の `npm run verify`（run-serial 越し）: 5331dc0 の木で exit 0（tests 650 / pass 650 / fail 0、smoke:pack・smoke:git 緑）。
 
 ## 既知の限界・決着済みの論点
