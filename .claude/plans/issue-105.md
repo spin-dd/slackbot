@@ -87,14 +87,22 @@
 - 生成物: なし（`dist/` は commit しない。`npm run build` は verify の中で走る）。
 - 必須要件の掛け算: 受入基準を Verifier と /code-review の両方に、1 パス目・2 パス目（あれば）に渡す（4 つの受け渡し）。
 
+- 形式検査: `formal-sync.py touched a15c199…` は「触れたモデルは無い」（cloud-flow・decision-table・pc-flow は対応の無いモデル。G3 の行為の対応はモデルの記録に無いので、この周では書かない——PR コメントで渡す）。
+- 著者の変異（交絡を潰した手順。worktree で入れて `npm test`、戻した。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/105mut/`）:
+  m1 断りでリンクだけにしない → G3-14 赤 / m2 伏せない → G3-11 赤 / m3 10000 ちょうどを不合格 → G3-12 赤 / m4 GitHub の応答を 3000 で測る → G3-12 赤 / m5 event の照合を外す → G2-8 赤（N1 を直した） / m6b 読み直さない → G3-17・G3-18 赤 / m7 12,000 ちょうどをリンクだけ → G3-15 赤 / m8 429 を断りに数える → G3-9 赤 / m9 送り直さない → G3-9 の 2 本が赤 / m10b 読み出しを期限で打ち切らない → G3-17・G3-18 が 10 秒の時間切れで赤（最初はハングしたので、テストに時間切れを付けた） / m11 `markdown_text` でなく `text` で送る → 19 本赤。
+  戻した後の `npm run verify` は緑（591 pass）。
+
 ## 未解決の判断・確認待ち
 
-- 仕様の穴（線 `仕様の穴 = 推奨で決めて起票` で推奨により決めた）: Q-D-102（下の「既知の限界・決着済みの論点」の穴の記録）。確認の Issue は起票後に番号を書く。
+- 仕様の穴（線 `仕様の穴 = 推奨で決めて起票` で推奨により決めた）: Q-D-102（`docs/v1/shared/qa.csv` に起票。spec-loop の `check-qa-csv.py` で OK。下の「既知の限界・決着済みの論点」の穴の記録）。確認の Issue は PR を作った後に立て、番号を書く。
 - 範囲の外として決めたもの: 打ち切り（G5・#107）、続きの依頼の受け付けの返信（G4・#106。「続きの依頼を受け付けたときの返信が届いていなければ課題へのリンクを添える」は G4 が記録に残す値で、この周は G1 の `createdNoticeDelivered` だけを見る）。
 
 ## 関門の進捗（再開点）
 
 - 周の在り処: ブランチ `issue/105-g3-result`・worktree `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-105`・起点 0083926・切った元の参照 `origin/main`（refs/remotes/origin/HEAD）・base `0083926e386bb02de493252b055d6ec0422d7c2d`
+  - main の取り込み（2026-12-15、実装のコミット 0fc65e4 の後・関門の前）: origin/main（a15c199。#135 Q-S-067 の回答・#136 Q-D-101 の反映）を merge（f900eea）。衝突なし。同じ名前の見回り: Q&A の番号（main の最大は Q-D-101 のまま。この周が Q-D-102 を足す）・テストの番号（main は G3 のテストを足していない）・ファイル名（`worker/src/result.ts`・`test/worker/g3.test.ts` は main に無い）——ぶつかりなし。
+  - 式を当て直した base（関門に渡す）: `git merge-base origin/main HEAD` = `a15c199c8e5b4109ba80ee18caf394328723d0f9`
+- 並行の周 #109（D1）の worktree は `docs/v1/shared/qa.csv` の Q-S-067・Q-D-101 の行と `CLAUDE.md` の受付の節の後ろを触っている（2026-12-15 時点の #109 のブランチ）。この周は qa.csv の末尾に Q-D-102 を足し、CLAUDE.md の G2 の項の末尾を書き換える——後からマージする側で隣り合う行の衝突がありうる（番号はぶつからない）。
 - 割り目（手順 4・手順 6）: 割らない（cruise の周）
 
 ## 既知の限界・決着済みの論点
