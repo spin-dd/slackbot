@@ -71,6 +71,7 @@ test("I13: 署名の時刻の差の境目（乱数の 2000 例。300 秒ちょ�
 const SUMMARY_PIECES = [
   "[slackbot-summary]", " [slackbot-summary] ", "[slackbot-summary]x", "\n", "\r\n", "\n\n", " ", "\t", "　", "#", "## 見出し", "**太字**",
   "<", "&", "\\", "\\<", "<!channel>", "&amp;", "a", "結果", "😀", "𠮷", "- 箇条", "`code`", "[x](y)",
+  "<!here>", "<@U1>", "<#C1>", "!", "@", "\\!", "`",
 ];
 
 function randomBody(maxPieces: number): string {
@@ -86,7 +87,13 @@ test("G3: 受付の返信の文（要約の 3 行・逃がし方・1 行目・�
     const lines = wkr.summaryLines(body);
     assert.deepEqual(lines, pcr.summaryLines(body), JSON.stringify(body));
     assert.ok(lines.length <= wkr.SUMMARY_LINES);
-    for (const line of lines) assert.equal(wkr.escapeSummaryLine(line), pcr.escapeSummaryLine(line), JSON.stringify(line));
+    for (const line of lines) {
+      const escaped = pcr.escapeSummaryLine(line);
+      assert.equal(wkr.escapeSummaryLine(line), escaped, JSON.stringify(line));
+      // 逃がした行には、逃がしていない `<`・`&` と、逃がした `<` の直後の逃がしていない `!`・`@`・`#` が無い（F3-23・#168）。
+      assert.ok(![...escaped.matchAll(/(\\*)[<&]/g)].some((m) => m[1]!.length % 2 === 0), JSON.stringify(escaped));
+      assert.ok(![...escaped.matchAll(/(\\*)<([!@#])/g)].some((m) => m[1]!.length % 2 === 1), JSON.stringify(escaped));
+    }
     const url = `https://github.com/o/r/issues/1#issuecomment-${i}`;
     const issue = i % 2 === 0 ? { number: i + 1, url: `https://github.com/o/r/issues/${i + 1}` } : undefined;
     const head = wkr.resultHeadline(url, issue);
