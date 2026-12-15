@@ -291,6 +291,18 @@ export class Receptionist {
     });
   }
 
+  /** 見回りが課題の無いまま `失敗した` にした依頼に、後から立った課題を記録する（終わりの状態は変えない）。 */
+  private adoptOrphanIssue(key: string, issue: { number: number; url: string }): Promise<RequestRecord | undefined> {
+    return this.serial(async () => {
+      const r = await this.deps.storage.get<MessageRecord>(key);
+      if (r === undefined || r.kind !== "request" || r.state !== "失敗した" || r.issue !== undefined) return undefined;
+      r.issue = issue;
+      r.createFailed = false;
+      await this.deps.storage.put<MessageRecord>(key, r);
+      return r;
+    });
+  }
+
   /** スレッドに返す。届かなければログに残して false（送り直さない）。 */
   private async reply(channel: string, threadTs: string, text: string): Promise<boolean> {
     try {
@@ -372,7 +384,11 @@ export class Receptionist {
       return true;
     });
     if (written === undefined) {
-      this.log(`課題 #${issue.number} を立てたが、依頼は既に終わっていた: channel=${first.channel} ts=${first.ts}`);
+      // 課題を立てている間に見回りが `失敗した` にした（応答の後の処理が待つ時間を超えた）。失敗の文はスレッドに 1 回返してあるので
+      // スレッドには書かず、立った課題を記録に残し（同じ発言が届いても課題を立て直さない）、課題に失敗の文を書く（作業は頼まない）。
+      const orphan = await this.adoptOrphanIssue(key, issue);
+      this.log(`課題 #${issue.number} を立てたが、依頼は既に終わっていた（課題に失敗の文を書く）: channel=${first.channel} ts=${first.ts}`);
+      if (orphan !== undefined) await this.commentOnIssue(orphan, issue.number, failedText(issue), "失敗の文");
       return;
     }
     this.log(`課題を立てた: channel=${written.channel} ts=${written.ts} repo=${written.repo} issue=#${issue.number}`);

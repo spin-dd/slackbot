@@ -427,6 +427,34 @@ test("G1-19: 受け付けた後、課題を立てる前に止まった依頼は�
   assert.equal((await requestRecord(s)).state, "失敗した", "陽性対照: 3601 秒で失敗にする");
 });
 
+test("G1-24: 課題を立てている間に見回りが失敗にした依頼は、後から課題が立っても作業を頼まず、課題に失敗の文を書き、送り直しで課題を立て直さない（CR2-1）", async () => {
+  const s = setup();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const original = s.deps.github.respond;
+  s.deps.github.respond = async (call) => {
+    if (/\/issues$/.test(call.path)) await gate;
+    return original(call);
+  };
+  const h = await s.receptionist.handle(await slackRequest(mentionPayload()));
+  const after = h.after!();
+  s.deps.clock.advance(3601 * 1000);
+  await s.receptionist.patrol(scheduledTick(s.deps.clock));
+  assert.equal((await requestRecord(s)).state, "失敗した");
+  release();
+  await after;
+  const r = await requestRecord(s);
+  assert.equal(r.state, "失敗した");
+  assert.equal(r.issue?.number, 101, "立った課題を記録に残す");
+  assert.equal(posts(s).length, 1, "失敗の文はスレッドに 1 回だけ");
+  const cs = comments(s);
+  assert.equal(cs.length, 1);
+  assert.ok(!bodyOf(cs[0]!)["body"]!.includes("@claude"), "作業を頼まない");
+  assert.match(bodyOf(cs[0]!)["body"]!, /課題 #101 の作業を頼めませんでした/);
+  await deliver(s, await slackRequest(mentionPayload()));
+  assert.equal(issueCreates(s).length, 1, "送り直しで課題を立て直さない");
+});
+
 test("G1-20: 課題 #N を立てた後に GitHub が作業を頼むコメントを拒むと、「課題を作りました」の後に失敗とリンクが 1 回返り、依頼が失敗した になる", async () => {
   const s = track(setup());
   const original = s.deps.github.respond;
