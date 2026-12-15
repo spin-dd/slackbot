@@ -36,6 +36,23 @@ python3 tools/style-review-pptx.py build/req-loop/qa-review.pptx
 - `tools/style-review-pptx.py` は配色・見出しの帯・ページ番号・フォントだけを変え、質問・選択肢・推奨の文は変えない。
 - 出力先は既定のまま `build/req-loop/qa-review.pptx`（commit しない）。
 
+## autopilot の速度・待ちの記録
+
+autopilot の速度・待ち・費用の課題を扱う（調べる・起票する）ときは、次を先に読む。指示が無くても読む:
+
+- 外側のループの起動の記録 `.claude/plans/spec-autopilot-v1-loop/`（stream-json の `written_at` から段ごとの時間を出す）
+- 判定役の記録の表 `spec-review/v1-judges.csv`（`python3 <spec-loop の根>/scripts/judge-runs.py summary spec-review` で判定役 × モデルごとに数える。`summary` は秒を出さないので、時間は表の `秒` の列を回・レビューごとに足す）
+- 形式検査の記録 `docs/v1/spec/formal/*/README.md` の `検査の重さ` と、対象ごとの `.cfg` の本数
+- 起動の記録の中の `キャッシュから` の件数と `permission_denied` の件数（拒まれたコマンドの形も）
+
+`<spec-loop の根>` は `~/.claude/plugins/cache/claude-code-setup/spec-loop/` の下の最新の版のディレクトリ（`tools/autopilot/run.sh` と同じ選び方）。
+
+速度改善の案を hdknr/claude-code-setup に起票するときは:
+
+- 数字ごとに、どの記録から測ったかを書き、推定と実測を分ける
+- #1980・#1981 で扱った案（判定役の並列・TLC のキャッシュの既定・時間切れの状態遷移図・Bash の形・--wait の区切り・TLC の作業ディレクトリ）は、効いたか・残ったかとして書き、同じ案を新しく出さない
+- 起票の前に本文を見せて確認を取る
+
 ## 実装（TypeScript の npm パッケージ）
 
 - ソースは `src/`、テストは `test/`。Node.js 22 以上（`package.json` の `engines`）。
