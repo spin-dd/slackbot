@@ -84,7 +84,7 @@
 
 - 実装: 済み。`npm run verify` 緑（テスト 653 件・fail 0）。陽性対照: `src/result.ts` の新しい逃がしを外すと F3-23 の 3 件と G3 の乱数のテストが落ちる（649 pass / 4 fail）ことを見て戻した。
 - 実機（新しいコードの `dist/` の `resultReplyText` で組み立て、テスト用のチャンネルに `markdown_text` で送り `blocks` を読んだ）: F3-20 `a < b && 太字{bold}`・`Map<K, V>{code}`・`\<x` ／ F3-23 3 行に分かれ `<!channel> に知らせる` が text ／ refs `<!here>`・`<!everyone>`・`<!channel|channel>`・`<@U…>`・`<#C…>`・コードの中の `<!channel>` が text、コードの中の `<@U1>` は `<\@U1>`。3 つとも要素の種類は `link`・`text` だけ（`broadcast`・`user`・`channel` 無し）。
-- 割り目 1（実装の後）: 未（訊く前）
+- 割り目 1（実装の後）: 訊いた → 「ここで割る」（2026-12-15）。再開は worktree の中で `/clear` → `/dev-loop:dev-loop 168` → 手順 5（Verifier 1 パス目）から。実装のコミットは d5827dd。
 - Verifier 1 パス目: 未
 - `/code-review` 1 パス目: 未
 - 交絡を潰した手順: 実験あり（手順 2 の逃がし方の調べ）。陽性対照: 今の形 `\<!channel>`・`\<@U…>` で `broadcast`・`user` が出ることを同じ観測点で見た。観測窓: 送った直後（2 秒後）の `conversations.replies`。
