@@ -86,7 +86,7 @@ export function workPrompt(item: WorkItem): string {
 
 /** 依頼が `失敗した` で終わったときの文（P-2・Q-S-059）。スレッドには課題へのリンクを足し、課題にはリンクを除いて書く。 */
 export function workFailedText(issueNumber: number): string {
-  return `Claude Code に課題 #${issueNumber} の対応を頼めませんでした。\`slackbot check\` で設定を確かめ、課題を確かめてから、もう一度依頼してください`;
+  return `Claude Code に課題 #${issueNumber} の対応を頼めませんでした。\`spin-slackbot check\` で設定を確かめ、課題を確かめてから、もう一度依頼してください`;
 }
 
 /** start が何をしたか（テストとログのため）。 */

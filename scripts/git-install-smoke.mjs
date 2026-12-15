@@ -134,13 +134,13 @@ function check(repo, sha) {
   if (!existsSync(placed) || lstatSync(placed).isSymbolicLink() || !existsSync(join(placed, "dist", "bin.js"))) {
     throw new SmokeError(`入れた先 ${placed} が実体のフォルダでないか、dist/bin.js が無い（npm の下ごしらえが走って壊れた形）`);
   }
-  const bin = join(prefix, "bin", "slackbot");
+  const bin = join(prefix, "bin", "spin-slackbot");
   const help = run(bin, ["--help"], { cwd: work });
-  if (help.status !== 0 || !help.stdout.includes("使い方: slackbot")) {
-    throw new SmokeError(`slackbot --help が ${help.status ?? help.signal} で終わった\n--- stdout\n${help.stdout}\n--- stderr\n${help.stderr}`);
+  if (help.status !== 0 || !help.stdout.includes("使い方: spin-slackbot")) {
+    throw new SmokeError(`spin-slackbot --help が ${help.status ?? help.signal} で終わった\n--- stdout\n${help.stdout}\n--- stderr\n${help.stderr}`);
   }
   const bad = run(bin, ["--no-such-option"], { cwd: work });
-  if (bad.status === 0) throw new SmokeError("slackbot --no-such-option が 0 で終わった");
+  if (bad.status === 0) throw new SmokeError("spin-slackbot --no-such-option が 0 で終わった");
   return { files: committed.length };
 }
 
@@ -151,7 +151,7 @@ try {
     : releaseFromWorkingTree();
   const { files } = check(repo, sha);
   console.log(
-    `git-install-smoke: 緑（${arg ? `${arg}（${sha.slice(0, 12)}）` : "作業ツリーから作ったリリースの commit"} を git+file から -g --prefix で入れて slackbot --help が 0 で終わった。dist ${files} 件が src のビルドと同じ）`,
+    `git-install-smoke: 緑（${arg ? `${arg}（${sha.slice(0, 12)}）` : "作業ツリーから作ったリリースの commit"} を git+file から -g --prefix で入れて spin-slackbot --help が 0 で終わった。dist ${files} 件が src のビルドと同じ）`,
   );
 } catch (error) {
   if (!(error instanceof SmokeError)) throw error;

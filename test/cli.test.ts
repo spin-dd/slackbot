@@ -29,7 +29,7 @@ test("知らないサブコマンドと指定は、使い方を出して 0 以�
   for (const arg of ["nope", "--nope"]) {
     const result = run([arg]);
     assert.equal(result.code, EXIT_USAGE);
-    assert.match(result.stderr, /使い方: slackbot/);
+    assert.match(result.stderr, /使い方: spin-slackbot/);
     assert.match(result.stderr, new RegExp(arg));
   }
 });
@@ -42,7 +42,7 @@ test("init に知らない指定を付けたら、使い方を出して 0 以外
     const code = main(argv, { stdout: () => {}, stderr: (s) => (stderr += s) }, { home });
     const result = { code, stderr };
     assert.equal(result.code, EXIT_USAGE);
-    assert.match(result.stderr, /使い方: slackbot/);
+    assert.match(result.stderr, /使い方: spin-slackbot/);
     assert.deepEqual(readdirSync(home), []);
   }
 });
@@ -52,6 +52,6 @@ test("check に知らない指定を付けたら、使い方を出して 0 以�
     let stderr = "";
     const code = await main(argv, { stdout: () => {}, stderr: (s) => (stderr += s) });
     assert.equal(code, EXIT_USAGE);
-    assert.match(stderr, /使い方: slackbot/);
+    assert.match(stderr, /使い方: spin-slackbot/);
   }
 });

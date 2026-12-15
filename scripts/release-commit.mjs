@@ -63,7 +63,7 @@ const build = npmCli
   ? run(process.execPath, [npmCli, "run", "build"], { stdio: "inherit" })
   : run("npm", ["run", "build"], { stdio: "inherit", shell: process.platform === "win32" });
 if (build.status !== 0) fail("npm run build");
-const binPath = pkg.bin?.slackbot;
+const binPath = pkg.bin?.["spin-slackbot"];
 if (typeof binPath !== "string" || !existsSync(join(root, binPath))) fail(`ビルドの後に bin（${binPath}）が無い`);
 
 const released = { ...pkg, scripts: { ...pkg.scripts } };
@@ -87,7 +87,7 @@ try {
   const commit = git(["commit-tree", tree, "-p", head], { input: `${message}\n` }).trim();
   console.log(`release-commit: ${commit}`);
   console.log(`（${head.slice(0, 7)} を親にして dist/ を含めた。外した scripts: ${removed.join("・") || "なし"}。ブランチは動かしていない）`);
-  console.log(`次に: git tag -a <タグ> ${commit.slice(0, 12)} -m "slackbot <タグ>" を打ち、npm run smoke:git -- <タグ> で確かめる（赤なら git tag -d <タグ>。push は緑のときだけ）`);
+  console.log(`次に: git tag -a <タグ> ${commit.slice(0, 12)} -m "spin-slackbot <タグ>" を打ち、npm run smoke:git -- <タグ> で確かめる（赤なら git tag -d <タグ>。push は緑のときだけ）`);
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

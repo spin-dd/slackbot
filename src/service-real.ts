@@ -56,7 +56,7 @@ export function createRealBotSpawner(nodePath: string, scriptPath: string, env: 
       const child = spawn(nodePath, [scriptPath, "service", "bot"], { stdio: "inherit", shell: false });
       const exited = new Promise<number>((resolve) => {
         child.on("error", (error) => {
-          process.stderr.write(`slackbot service: bot を起こせなかった（${error.message}）\n`);
+          process.stderr.write(`spin-slackbot service: bot を起こせなかった（${error.message}）\n`);
           resolve(127);
         });
         child.on("exit", (code, signal) => resolve(exitCodeOf(code, signal)));
@@ -85,7 +85,7 @@ export function installRealCrashExit(env: Env = process.env): void {
   };
   const crash = (what: string, error: unknown) => {
     try {
-      process.stderr.write(`slackbot service: bot が異常終了した（${what}: ${describe(error)}）\n`);
+      process.stderr.write(`spin-slackbot service: bot が異常終了した（${what}: ${describe(error)}）\n`);
     } finally {
       process.exit(EXIT_CRASH);
     }

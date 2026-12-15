@@ -198,7 +198,7 @@ test("C2-12: cloud のチャンネルに作業フォルダが無ければ、そ�
   assert.equal(r.w.sockets.length, 0);
 });
 
-test("C2-13: .env が無ければ .env と slackbot init を知らせて 1、Slack のトークン・時間の上限を名指さない", async (t) => {
+test("C2-13: .env が無ければ .env と spin-slackbot init を知らせて 1、Slack のトークン・時間の上限を名指さない", async (t) => {
   const r = await startFails(t, undefined, CHANNELS_OK);
   assert.equal(r.code, EXIT_FAILURE);
   assert.match(lineOf(r.text, "設定のファイル"), /\.config\/slackbot\/\.env/);
@@ -278,7 +278,7 @@ test("C2-20: 同じ設定で 2 つを同時に起こすと、依頼を待つの�
   assert.equal(await winner.stop(), 0);
 });
 
-test("C2-21: slackbot strat・slackbot start --foo・slackbot は使い方を出して 0 以外", async (t) => {
+test("C2-21: spin-slackbot strat・spin-slackbot start --foo・spin-slackbot は使い方を出して 0 以外", async (t) => {
   const w = new World(t);
   w.config(ENV_OK, CHANNELS_OK);
   for (const argv of [["strat"], ["start", "--foo"], []]) {
@@ -286,7 +286,7 @@ test("C2-21: slackbot strat・slackbot start --foo・slackbot は使い方を出
     const code = await bot.start(argv);
     assert.notEqual(code, 0, argv.join(" "));
     assert.equal(code, EXIT_USAGE, argv.join(" "));
-    assert.match(bot.err, /使い方: slackbot/);
+    assert.match(bot.err, /使い方: spin-slackbot/);
     assert.match(bot.err, /start/);
   }
   assert.deepEqual(w.httpCalls, []);
@@ -396,7 +396,7 @@ test("C2-31: channels.yml が読めず時間の上限も無ければ、channels.
   assert.equal(r.w.sockets.length, 0);
 });
 
-test("C2-32: channels.yml が無ければ、それと slackbot init を知らせて 1、channels.yml の項目を名指さず、WebSocket を開かない", async (t) => {
+test("C2-32: channels.yml が無ければ、それと spin-slackbot init を知らせて 1、channels.yml の項目を名指さず、WebSocket を開かない", async (t) => {
   const r = await startFails(t, ENV_OK, undefined);
   assert.equal(r.code, EXIT_FAILURE);
   assert.match(lineOf(r.text, "設定のファイル"), /channels\.yml/);
@@ -625,7 +625,7 @@ test("F7-18: チャンネル A を設定から消して起動し、残った実�
 
 // ---- F4（#34）への結線: 受付に課題を立てたスレッドの記録を渡し、続きの依頼を F2・F3 の写し（src/followup.ts）で渡す ----
 
-test("F4-4: （slackbot start から）bot を止めて起動し直した後、課題 #1 のスレッドで続きを頼むと、課題 #1 に続きの依頼のコメントが付き、対応を頼む", async (t) => {
+test("F4-4: （spin-slackbot start から）bot を止めて起動し直した後、課題 #1 のスレッドで続きを頼むと、課題 #1 に続きの依頼のコメントが付き、対応を頼む", async (t) => {
   const { w, bot } = await startRunning(t);
   await request(w, bot, A, 1, 1);
   assert.equal(await bot.stop(), 0);
@@ -642,7 +642,7 @@ test("F4-4: （slackbot start から）bot を止めて起動し直した後、�
   assert.equal(await again.stop(), 0);
 });
 
-test("F4-2: （slackbot start から）課題 #1 のスレッドにメンションせずに書いた発言（message）には何もしない", async (t) => {
+test("F4-2: （spin-slackbot start から）課題 #1 のスレッドにメンションせずに書いた発言（message）には何もしない", async (t) => {
   const { w, bot } = await startRunning(t);
   await request(w, bot, A, 1, 1);
   const before = { posts: w.posts.length, comments: w.comments.length, issues: w.issues.length };

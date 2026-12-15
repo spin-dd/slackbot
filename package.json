@@ -6,7 +6,7 @@
   "license": "MIT",
   "type": "module",
   "bin": {
-    "slackbot": "dist/bin.js"
+    "spin-slackbot": "dist/bin.js"
   },
   "files": [
     "dist"

@@ -249,7 +249,7 @@ test("F4-7: 課題 #N が GitHub で消されていると、失敗したこと�
   const reply = t.slack.posted.at(-1)!;
   assert.equal(reply.threadTs, PARENT);
   assert.equal(reply.text, REPLIES.followUpFailed(N, `https://github.com/o/a/issues/${N}`));
-  assert.ok(reply.text.includes("書けませんでした") && reply.text.includes("slackbot check") && reply.text.includes("課題を確かめて"));
+  assert.ok(reply.text.includes("書けませんでした") && reply.text.includes("spin-slackbot check") && reply.text.includes("課題を確かめて"));
   assert.ok(!reply.text.includes("Could not resolve"), "理由の細部は返さない");
   assert.ok(t.logs.some((l) => l.includes("Could not resolve")), "理由の細部はログに残す");
   assert.equal(t.slack.posted.filter((m) => m.text === reply.text).length, 1, "1 回だけ返す");
