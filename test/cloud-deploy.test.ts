@@ -32,6 +32,10 @@ interface WorkerVersion {
 }
 
 interface World {
+  /** deploy の最中に届く止める知らせ（Ctrl-C は前面の wrangler にも届き、wrangler は 130 で終わる）。 */
+  interruptDeploy?: "SIGINT" | "SIGTERM";
+  /** 止める知らせの受け手（cloud deploy が置いたもの）。 */
+  signalHandlers: ((signal: "SIGINT" | "SIGTERM" | "SIGHUP") => void)[];
   slack: "ok" | "down";
   github: "ok" | "down";
   /** 作られた Slack の発言・GitHub の課題・コメント・webhook の数（増えてはならない）。 */
@@ -45,6 +49,7 @@ interface World {
 
 function newWorld(): World {
   return {
+    signalHandlers: [],
     slack: "ok",
     github: "ok",
     created: 0,
@@ -110,6 +115,10 @@ function fakeWrangler(world: World): FakeProcessRunner {
         configMode: statSync(configPath).mode & 0o777,
         dir: String(call.options?.cwd ?? ""),
       });
+      if (world.interruptDeploy !== undefined) {
+        for (const h of [...world.signalHandlers]) h(world.interruptDeploy);
+        return { code: 130, stdout: "", stderr: "" };
+      }
       if (!w.loggedIn) return { code: 1, stdout: "", stderr: "✘ [ERROR] Not logged in." };
       if (w.failDeploy) return { code: 1, stdout: "Uploading...", stderr: "✘ [ERROR] A request to the Cloudflare API failed. (network)" };
       // 秘密は前の版に足し合わせる（wrangler の --secrets-file: 載せない秘密は消えない）。
@@ -199,8 +208,21 @@ async function deploy(t: T, home: string, world: World, options: { worker?: stri
   let stderr = "";
   const code = await main(options.argv ?? ["cloud", "deploy"], { stdout: (s) => (stdout += s), stderr: (s) => (stderr += s) }, {
     home,
-    cloud: { http, proc, realpath: async (p: string) => p, tmpRoot, workerDir: options.worker ?? workerDir(t), ...(options.fs ? { fs: options.fs } : {}) },
+    cloud: {
+      http,
+      proc,
+      realpath: async (p: string) => p,
+      tmpRoot,
+      workerDir: options.worker ?? workerDir(t),
+      signals: (handler) => {
+        world.signalHandlers.push(handler);
+        return () => world.signalHandlers.splice(world.signalHandlers.indexOf(handler), 1);
+      },
+      ...(options.fs ? { fs: options.fs } : {}),
+    },
   });
+  // 止める知らせの受け手は、終わったら外す（node の既定の止め方に戻す）。
+  assert.equal(world.signalHandlers.length, 0, "止める知らせの受け手が残った");
   // 原則 P-1: どの終わり方でも、出力に秘密の値を出さない。
   for (const s of SECRET_VALUES) assert.ok(!stdout.includes(s) && !stderr.includes(s), `秘密の値が出た: ${s}\n${stdout}${stderr}`);
   return { code, stdout, stderr, http, proc, tmpRoot };
@@ -285,6 +307,21 @@ test("C5-3: deploy に失敗しても、秘密を書いた一時のフォルダ�
   assert.ok(!existsSync(world.deployed[0]!.dir));
   assert.deepEqual(readdirSync(r.tmpRoot), []);
 });
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  test(`C5-3: deploy の最中に止める知らせ（${signal}）が届いても、秘密を書いた一時のフォルダを消してから 0 以外で終わる`, async (t) => {
+    const world = newWorld();
+    world.interruptDeploy = signal;
+    const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+    const r = await deploy(t, home, world);
+    assert.notEqual(r.code, 0);
+    assert.match(r.stderr, new RegExp(`止める知らせ（${signal}）を受けたので、一時のフォルダ（秘密を含む）を消してから止まった`));
+    assert.equal(world.deployed.length, 1);
+    assert.ok(!existsSync(world.deployed[0]!.dir));
+    assert.deepEqual(readdirSync(r.tmpRoot), []);
+    assert.equal(world.current, undefined);
+  });
+}
 
 test("C5-4: wrangler が Cloudflare にログインしていなければ、知らせて 0 以外で終わり、deploy しない", async (t) => {
   const world = newWorld();

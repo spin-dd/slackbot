@@ -10,6 +10,7 @@ import { formatLine, parseChannels, parseEnv, runCheck, trimSpace, type CheckDep
 import { EXIT_FAILURE, type CliIo } from "./cli.js";
 import type { ProcessRunner, RunResult } from "./deps.js";
 import { redact } from "./redact.js";
+import type { StopSignals } from "./start.js";
 
 /** 受付が env から読む秘密の名前（worker/src/env.ts の SECRET_NAMES と同じ。test/cloud-deploy.test.ts が一致を見る）。 */
 export const DEPLOY_SECRET_NAMES = ["SLACK_BOT_TOKEN", "SLACK_SIGNING_SECRET", "GITHUB_TOKEN", "GITHUB_WEBHOOK_SECRET"] as const;
@@ -45,6 +46,11 @@ export interface CloudDeployDeps extends CheckDeps {
   tmpRoot: string;
   /** 配った受付のソースのフォルダ（入れた先の worker/）の絶対パス。 */
   workerDir: string;
+  /**
+   * 止める知らせ（Ctrl-C の SIGINT・SIGTERM・SIGHUP）を受ける口。一時のフォルダ（秘密を含む）を書いてから消すまでのあいだだけ受け、
+   * node の既定の止め方（すぐ終わり、後片付けをしない）をさせない。Ctrl-C は前面の wrangler にも届くので、wrangler が終わってから消して止まる。
+   */
+  signals: StopSignals;
 }
 
 function join(dir: string, name: string): string {
@@ -218,6 +224,10 @@ export async function runCloudDeploy(io: CliIo, deps: CloudDeployDeps): Promise<
   let deploy: RunResult | { notFound: string } | undefined;
   let prepareError: string | undefined;
   let leftover: string | undefined;
+  let stopped: string | undefined;
+  const unsubscribe = deps.signals((signal) => {
+    stopped = signal;
+  });
   try {
     const configPath = join(dir, "wrangler.json");
     const secretsPath = join(dir, "secrets.json");
@@ -232,7 +242,9 @@ export async function runCloudDeploy(io: CliIo, deps: CloudDeployDeps): Promise<
     } catch (error) {
       leftover = `一時のフォルダ（秘密を含む）を消せなかった。手で消す: ${dir}（${errorText(error)}）\n`;
     }
+    unsubscribe();
   }
+  if (stopped !== undefined) err(`止める知らせ（${stopped}）を受けたので、一時のフォルダ（秘密を含む）を消してから止まった。\n`);
   if (leftover !== undefined) err(leftover);
   if (deploy === undefined) {
     err(`載せる設定を一時のフォルダに書けないので、何も載せずに止まった（${prepareError ?? "分からない"}）。\n`);

@@ -317,6 +317,7 @@ async function cloudDeploy(io: CliIo, env: CliEnv): Promise<number> {
       tmpRoot: c.tmpRoot ?? tmpdir(),
       // 入れた先の dist/cli.js から見た worker/（package.json の files に入れてある）。
       workerDir: c.workerDir ?? fileURLToPath(new URL("../worker", import.meta.url)),
+      signals: c.signals ?? createRealStopSignals(),
     };
     return await runCloudDeploy(io, deps);
   } catch (error) {
