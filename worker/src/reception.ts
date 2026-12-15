@@ -112,6 +112,8 @@ function str(v: unknown): string | undefined {
 export class Receptionist {
   /** 発言の判定と記録の書き込みを 1 件ずつ決める順番待ち（同時に届いた同じ発言でも、課題は 1 件）。 */
   private chain: Promise<unknown> = Promise.resolve();
+  /** 応答の後の処理が動いている発言の鍵。動いている間に届いた送り直しは、前に失敗した発言でも受け付け直さない（課題を 2 件立てない）。 */
+  private readonly inFlight = new Set<string>();
 
   constructor(
     private readonly deps: WorkerDeps,
@@ -213,7 +215,7 @@ export class Receptionist {
     const key = messageKey(channel, ts);
     const storage = this.deps.storage;
     const previous = await storage.get<MessageRecord>(key);
-    if (previous !== undefined && !(previous.kind === "request" && previous.createFailed)) {
+    if (previous !== undefined && !(previous.kind === "request" && previous.createFailed && !this.inFlight.has(key))) {
       this.log(`同じ発言なので何も書かない: ${where}`);
       return undefined;
     }
@@ -364,6 +366,15 @@ export class Receptionist {
 
   /** 応答の後の処理: 課題を立て、「課題を作りました」を返し、作業を頼むコメントを付ける。 */
   async proceed(key: string): Promise<void> {
+    this.inFlight.add(key);
+    try {
+      await this.proceedOnce(key);
+    } finally {
+      this.inFlight.delete(key);
+    }
+  }
+
+  private async proceedOnce(key: string): Promise<void> {
     const first = await this.deps.storage.get<MessageRecord>(key);
     if (first === undefined || first.kind !== "request" || first.state !== "受け付けた") return;
     const issue = await this.createIssue(first);

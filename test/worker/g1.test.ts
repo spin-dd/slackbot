@@ -451,8 +451,34 @@ test("G1-24: 課題を立てている間に見回りが失敗にした依頼は�
   assert.equal(cs.length, 1);
   assert.ok(!bodyOf(cs[0]!)["body"]!.includes("@claude"), "作業を頼まない");
   assert.match(bodyOf(cs[0]!)["body"]!, /課題 #101 の作業を頼めませんでした/);
-  await deliver(s, await slackRequest(mentionPayload()));
+  const resend = await deliver(s, await slackRequest(mentionPayload(), { timestamp: String(Math.floor(s.deps.clock.now().getTime() / 1000)) }));
+  assert.equal(resend.response.status, 200, "送り直しは受付に届く（署名の時刻は今の時計）");
   assert.equal(issueCreates(s).length, 1, "送り直しで課題を立て直さない");
+});
+
+test("G1-24: 課題を立てている間に見回りが失敗にし、課題が立つ前に同じ発言が送り直されても、課題は 1 件（狭いパスの R2）", async () => {
+  const s = setup();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const original = s.deps.github.respond;
+  let first = true;
+  s.deps.github.respond = async (call) => {
+    if (/\/issues$/.test(call.path) && first) {
+      first = false;
+      await gate;
+    }
+    return original(call);
+  };
+  const h = await s.receptionist.handle(await slackRequest(mentionPayload()));
+  const after = h.after!();
+  s.deps.clock.advance(3601 * 1000);
+  await s.receptionist.patrol(scheduledTick(s.deps.clock));
+  const resend = await deliver(s, await slackRequest(mentionPayload(), { timestamp: String(Math.floor(s.deps.clock.now().getTime() / 1000)) }));
+  assert.equal(resend.response.status, 200);
+  release();
+  await after;
+  assert.equal(issueCreates(s).length, 1, "課題は 1 件");
+  assert.equal((await requestRecord(s)).issue?.number, 101);
 });
 
 test("G1-20: 課題 #N を立てた後に GitHub が作業を頼むコメントを拒むと、「課題を作りました」の後に失敗とリンクが 1 回返り、依頼が失敗した になる", async () => {
