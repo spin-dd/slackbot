@@ -319,7 +319,7 @@ test("C4-4: 届かなかったときの文にも、= の無い行の名指しに
   await assert.rejects(new FakeHttp(world).request({ method: "POST", url: "https://slack.com/api/auth.test", headers: { Authorization: "Bearer xoxb-secret-bot" } }), /xoxb-secret-bot/);
 });
 
-test("C4-5: 設定のファイルが無ければ slackbot init を走らせるよう知らせる", async (t) => {
+test("C4-5: 設定のファイルが無ければ spin-slackbot init を走らせるよう知らせる", async (t) => {
   const r = await check(tempHome(t, {}), newWorld());
   assert.notEqual(r.code, 0);
   const l = line(r, "設定のファイル");
@@ -329,7 +329,7 @@ test("C4-5: 設定のファイルが無ければ slackbot init を走らせる�
   assert.match(l!.text, /channels\.yml/);
 });
 
-test("C4-19: check --cloud で cloud/ に設定のファイルが無ければ slackbot init --cloud を案内し、slackbot init とは案内しない", async (t) => {
+test("C4-19: check --cloud で cloud/ に設定のファイルが無ければ spin-slackbot init --cloud を案内し、spin-slackbot init とは案内しない", async (t) => {
   // PC の形の設定はあるが、cloud/ には無い
   const r = await check(tempHome(t, { ".env": PC_ENV, "channels.yml": PC_CHANNELS }), newWorld(), ["check", "--cloud"]);
   assert.notEqual(r.code, 0);

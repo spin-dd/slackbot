@@ -15,6 +15,8 @@ export interface RunOptions {
   input?: string;
   /** 親の環境から外して子に渡す環境変数の名前（無ければ親の環境をそのまま渡す）。 */
   unsetEnv?: readonly string[];
+  /** 止める指定（F5）。止める指定が出たら子を止める。止まったかは run の終わりで分かる。 */
+  signal?: AbortSignal;
 }
 
 export interface RunResult {
@@ -52,6 +54,8 @@ export interface ClaudePrintOptions {
   cwd?: string;
   /** -p の後ろに足す指定。 */
   args?: readonly string[];
+  /** 止める指定（F5 の時間の上限）。 */
+  signal?: AbortSignal;
 }
 
 export interface ClaudeCloudOptions {
@@ -96,6 +100,7 @@ export function createClaude(proc: ProcessRunner): ClaudeCode {
     print(prompt, options = {}) {
       const runOptions: RunOptions = { input: prompt, unsetEnv: CLAUDE_UNSET_ENV };
       if (options.cwd !== undefined) runOptions.cwd = options.cwd;
+      if (options.signal !== undefined) runOptions.signal = options.signal;
       return proc.run("claude", ["-p", ...(options.args ?? [])], runOptions);
     },
     cloud(prompt, options = {}) {
@@ -104,4 +109,51 @@ export function createClaude(proc: ProcessRunner): ClaudeCode {
       return proc.run("claude", ["--cloud", prompt], runOptions);
     },
   };
+}
+
+// ---- F3 結果を返す（#33）が足す口の決まり。並行の周の変更と重ならないよう、上の塊を書き換えずに末尾に別の塊で置く。----
+
+/**
+ * 上の SlackMessage に足す項目（同じ名前の interface は 1 つに合わさる）。
+ * format が "markdown" なら、本物の口は text を chat.postMessage の markdown_text として渡し、text の引数は渡さない
+ * （markdown_text は text・blocks と一緒に使えない。F3 の入出力・Q-S-048）。無ければ今までどおり text で渡す。
+ */
+export interface SlackMessage {
+  format?: "markdown";
+}
+
+/**
+ * Slack が応答を返して返信を断った（chat.postMessage の ok: false）。本物の口が投げる。
+ * status は HTTP の状態、error は Slack のエラーの名前（invalid_arguments・ratelimited など）。
+ * 応答が届かなかった（つながらない・時間切れ）ときは、これでない例外を投げる。
+ */
+export class SlackApiError extends Error {
+  constructor(
+    readonly error: string,
+    readonly status: number,
+  ) {
+    super(`Slack が断った: ${error}（${status}）`);
+    this.name = "SlackApiError";
+  }
+}
+
+/**
+ * Slack が通信の失敗・混雑でない理由で断ったか（F3 のエラー・Q-S-053）。
+ * 通信の失敗・混雑は、応答が届かないこと（SlackApiError でない例外）と、混雑を理由に断ること（状態が 429）である。
+ */
+export function isSlackRefusal(error: unknown): boolean {
+  return error instanceof SlackApiError && error.status !== 429;
+}
+
+// ---- C2 slackbot start（#36）が足す口の決まり。並行の周の変更と重ならないよう、上の塊を書き換えずに末尾に別の塊で置く。----
+
+/**
+ * 上の RunOptions に足す項目（同じ名前の interface は 1 つに合わさる）。
+ * processGroup が真なら、本物の口は子を別のプロセスグループで起こし（子がグループの先頭になる）、止める指定ではグループごと止める
+ * ——claude -p が起こした子（ツールの実行。孫）まで止める（仕様の穴 Q-D-070 で推奨の A に決めた）。
+ * onSpawn は子を起こした直後に、その pid（processGroup ならグループの番号と同じ）を受ける。起こせなかったときは呼ばない。
+ */
+export interface RunOptions {
+  onSpawn?: (pid: number) => void;
+  processGroup?: boolean;
 }

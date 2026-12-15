@@ -27,8 +27,13 @@ export type Delivery = "まだ" | "書いた" | "諦めた";
 export interface JournalEntry {
   /** チャンネルの ID。 */
   channel: string;
-  /** 依頼の発言の時刻（スレッドの親）。 */
+  /** 依頼の発言の時刻（記録の照合の印）。続きの依頼（F4）ならスレッドの中の返信の時刻。 */
   ts: string;
+  /**
+   * 続きの依頼（F4）だけ: 「打ち切った」を返すスレッドの親の時刻（F4・F3 の返す先と同じ）。
+   * 無ければ（スレッドの外の依頼・前の版が書いた記録）ts に返す。
+   */
+  threadTs?: string;
   /** 作業のリポジトリ（owner/name）。 */
   repo: string;
   issue: { number: number; url: string };
@@ -76,6 +81,11 @@ export function createJournalFile(path: string): JournalFile {
   };
 }
 
+/** 記録に残す返す先: 続きの依頼ならスレッドの親の時刻、スレッドの外の依頼なら何も足さない（ts がスレッドの親）。 */
+function threadOf(request: AcceptedRequest): Pick<JournalEntry, "threadTs"> {
+  return request.threadTs === undefined ? {} : { threadTs: request.threadTs };
+}
+
 function keyOf(channel: string, ts: string): string {
   return `${channel.toLowerCase()}:${ts}`;
 }
@@ -96,6 +106,7 @@ function isEntry(x: unknown): x is JournalEntry {
   return (
     typeof e["channel"] === "string" &&
     typeof e["ts"] === "string" &&
+    (e["threadTs"] === undefined || typeof e["threadTs"] === "string") &&
     typeof e["repo"] === "string" &&
     typeof issue === "object" &&
     issue !== null &&
@@ -122,6 +133,8 @@ export class RequestJournal {
   /** stop が呼ばれた（その後の working は記録しない）。 */
   private stopped = false;
   private stopRun: Promise<void> | undefined;
+  /** 止めはじめた後に working が足した打ち切りのうち、まだ書きに行っていないもの（flushAborted が書く）。 */
+  private readonly lateAborted = new Set<JournalEntry>();
   private onAbort: ((request: AcceptedRequest) => void) | undefined;
 
   /** 打ち切った依頼を受付に知らせる（stop に渡された口）。口が投げてもログに残して続ける。 */
@@ -202,15 +215,18 @@ export class RequestJournal {
       // 止まりはじめた後に課題が立った依頼（課題を作っている途中で止まった）: `打ち切った` で残し、受付にも知らせる。
       // 書き先は「まだ」のまま——止まるときの書き込みが済んでいれば、次の起動で書く。
       if (found !== undefined) return;
-      this.list.push({
+      const late: JournalEntry = {
         channel: request.channel.id,
         ts: request.ts,
+        ...threadOf(request),
         repo: request.channel.repo,
         issue: { number: request.issue.number, url: request.issue.url },
         state: "打ち切った",
         thread: "まだ",
         issueComment: "まだ",
-      });
+      };
+      this.list.push(late);
+      this.lateAborted.add(late);
       this.notifyAbort([request]);
       await this.save();
       return;
@@ -222,6 +238,7 @@ export class RequestJournal {
       this.list.push({
         channel: request.channel.id,
         ts: request.ts,
+        ...threadOf(request),
         repo: request.channel.repo,
         issue: { number: request.issue.number, url: request.issue.url },
         state: request.state,
@@ -256,12 +273,17 @@ export class RequestJournal {
     return aborted;
   }
 
+  /** 「打ち切った」を返すスレッド（親の発言の時刻）。 */
+  private threadTsOf(e: JournalEntry): string {
+    return e.threadTs ?? e.ts;
+  }
+
   private async writeThread(e: JournalEntry): Promise<boolean> {
     try {
-      await this.deps.slack.postMessage({ channel: e.channel, threadTs: e.ts, text: abortedReply(e.issue.number, e.issue.url) });
+      await this.deps.slack.postMessage({ channel: e.channel, threadTs: this.threadTsOf(e), text: abortedReply(e.issue.number, e.issue.url) });
       return true;
     } catch (error) {
-      this.log(`打ち切りをスレッドに書けなかった: channel=${e.channel} thread=${e.ts}（${errorText(error)}）`);
+      this.log(`打ち切りをスレッドに書けなかった: channel=${e.channel} thread=${this.threadTsOf(e)}（${errorText(error)}）`);
       return false;
     }
   }
@@ -282,14 +304,16 @@ export class RequestJournal {
   }
 
   /** 「まだ」の書き先に 1 回ずつ書く。書けなかった先は、giveUp なら「諦めた」にし、そうでなければ「まだ」のまま残す。 */
-  private async deliver(giveUp: boolean): Promise<void> {
+  private async deliver(giveUp: boolean, only?: (e: JournalEntry) => boolean): Promise<void> {
     for (const e of this.list) {
       if (e.state !== "打ち切った") continue;
+      if (only !== undefined && !only(e)) continue;
+      this.lateAborted.delete(e); // 書きに行った: flushAborted でもう一度書かない
       if (e.thread === "まだ") {
         if (await this.writeThread(e)) e.thread = "書いた";
         else if (giveUp) {
           e.thread = "諦めた";
-          this.log(`打ち切りをスレッドに書けなかったので、もう書き直さない: channel=${e.channel} thread=${e.ts}`);
+          this.log(`打ち切りをスレッドに書けなかったので、もう書き直さない: channel=${e.channel} thread=${this.threadTsOf(e)}`);
         }
         await this.save();
       }
@@ -334,6 +358,18 @@ export class RequestJournal {
       await this.deliver(false);
     })();
     return this.stopRun;
+  }
+
+  /**
+   * 止めはじめた後に足した打ち切り（課題を作っている途中で止まった依頼。working の止まった後の分岐）のうち、止める処理の書き込みがまだ書きに行っていないものを書く（#78）。
+   * 止める処理が書きに行って書けなかった先は、ここでは書き直さない（1 回の止める処理で同じ先に 2 回書きに行かない）。書けなかった先は「まだ」のまま残し、次の起動で書く。
+   * 止めはじめていなければ何もしない。
+   */
+  async flushAborted(): Promise<void> {
+    if (this.stopRun === undefined) return;
+    await this.stopRun;
+    if (this.lateAborted.size === 0) return;
+    await this.deliver(false, (e) => this.lateAborted.has(e));
   }
 
   /**

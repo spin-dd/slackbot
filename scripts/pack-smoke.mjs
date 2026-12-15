@@ -34,9 +34,9 @@ function initAcrossReinstall({ prefix, bin, tarball }) {
   const env = { ...process.env, HOME: home, USERPROFILE: home };
   const config = join(home, ".config", "slackbot");
   const first = run(bin, ["init"], { cwd, env });
-  if (first.status !== 0) return { message: "slackbot init", result: first };
+  if (first.status !== 0) return { message: "spin-slackbot init", result: first };
   if (!existsSync(join(config, ".env")) || !existsSync(join(config, "channels.yml"))) {
-    return { message: `slackbot init が ${config} に雛形を作らなかった`, result: first };
+    return { message: `spin-slackbot init が ${config} に雛形を作らなかった`, result: first };
   }
   const secret = "SLACK_BOT_TOKEN=xoxb-pack-smoke\n";
   writeFileSync(join(config, ".env"), secret);
@@ -47,7 +47,7 @@ function initAcrossReinstall({ prefix, bin, tarball }) {
   );
   if (reinstall.status !== 0) return { message: "入れ直し（npm install -g --prefix）", result: reinstall };
   const again = run(bin, ["init"], { cwd, env });
-  if (again.status !== 0) return { message: "入れ直した後の slackbot init", result: again };
+  if (again.status !== 0) return { message: "入れ直した後の spin-slackbot init", result: again };
   if (readFileSync(join(config, ".env"), "utf8") !== secret) return { message: "入れ直した後の init が .env を書き換えた", result: again };
   if (!again.stdout.includes("残した")) return { message: "入れ直した後の init が、残したことを表示しない", result: again };
   const placed = listTree(prefix).filter((p) => /(^|[\\/])(\.env|channels\.yml)$/.test(p));
@@ -76,16 +76,16 @@ try {
       if (install.status !== 0) {
         fail("npm install -g --prefix", install);
       } else {
-        const bin = join(prefix, "bin", "slackbot");
+        const bin = join(prefix, "bin", "spin-slackbot");
         const help = run(bin, ["--help"], { cwd: work });
         const bad = run(bin, ["--no-such-option"], { cwd: work });
-        if (help.status !== 0 || !help.stdout.includes("使い方: slackbot")) fail("slackbot --help", help);
+        if (help.status !== 0 || !help.stdout.includes("使い方: spin-slackbot")) fail("spin-slackbot --help", help);
         else if (bad.status === 0) fail("知らない指定で 0 で終わった", bad);
         else {
           // C1-4: 入れた物で slackbot init を走らせ、入れ直した後も設定がホームに残り、入れた先のフォルダに何も置かれないかを見る。
           const problem = initAcrossReinstall({ prefix, bin, tarball: join(work, info.filename) });
           if (problem) fail(problem.message, problem.result);
-          else console.log(`pack-smoke: 緑（${info.filename} を入れて slackbot --help と、入れ直しを挟んだ slackbot init が動いた。files ${files.length} 件）`);
+          else console.log(`pack-smoke: 緑（${info.filename} を入れて spin-slackbot --help と、入れ直しを挟んだ spin-slackbot init が動いた。files ${files.length} 件）`);
         }
       }
     }

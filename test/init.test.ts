@@ -102,7 +102,7 @@ test("C1-4: 入れ直した後も、設定は ~/.config/slackbot/ に残り、�
     const dest = join(work, "installed");
     rmSync(dest, { recursive: true, force: true });
     mkdirSync(dest);
-    writeFileSync(join(dest, "package.json"), JSON.stringify({ name: "slackbot", type: "module", bin: { slackbot: "dist/bin.js" } }));
+    writeFileSync(join(dest, "package.json"), JSON.stringify({ name: "slackbot", type: "module", bin: { "spin-slackbot": "dist/bin.js" } }));
     cpSync(built, join(dest, "dist"), { recursive: true });
     return dest;
   };
@@ -133,7 +133,7 @@ test("C1-4: 入れ直した後も、設定は ~/.config/slackbot/ に残り、�
   assert.deepEqual(listTree(cwd), [], "cwd に何かが置かれた");
 });
 
-test("C1-5: slackbot init --cloud は cloud/ に .env・channels.yml を作り、channels.yml に実行の方法の欄が無い", (t) => {
+test("C1-5: spin-slackbot init --cloud は cloud/ に .env・channels.yml を作り、channels.yml に実行の方法の欄が無い", (t) => {
   const home = tempHome(t);
   const result = run(["init", "--cloud"], home);
   assert.equal(result.code, 0);

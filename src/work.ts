@@ -2,18 +2,27 @@
 // 課題に書いた依頼を、チャンネルの実行の方法（cloud なら claude --cloud、local なら claude -p）で、作業フォルダから Claude Code に頼む。
 // 起動できなければ・local で結果のコメントを付けずに終わったと分かれば、依頼を `失敗した` にしてスレッドと課題に書く。
 // 結果のコメントを読んでスレッドに返すのは F3、時間の上限と残った実行は F5、F2 を F1 につなぐのは C2 の周。
+import { createHmac, randomBytes } from "node:crypto";
 import { TERMINAL_STATES, type AcceptedRequest, type ChannelSetting, type Logger, type RequestState } from "./accept.js";
 import type { Deps, RunResult } from "./deps.js";
 
 /** 要約の目印。どの依頼でも同じ文字列（共通「結果のコメントの印」・Q-S-039）。 */
 export const SUMMARY_MARK = "[slackbot-summary]";
 
+/** 印の推測できない値を作る鍵。プロセスごとに乱数で作り、どこにも書かない（Q-D-060）。 */
+const MARKER_KEY = randomBytes(16);
+
 /**
- * 結果のコメントの印。依頼ごとに別の値（チャンネルの ID と依頼の発言の時刻の組）で、画面に見える文字列にする
+ * 結果のコメントの印。依頼ごとに別の値（チャンネルの ID と依頼の発言の時刻の組）に、bot だけが作れる推測できない値
+ * （プロセスごとの鍵の HMAC。16 進 32 文字）を足し、画面に見える文字列にする
  * （HTML コメント・見えない文字を使わない。共通「結果のコメントの印」・Q-S-039）。
+ * 課題の本文から読めるチャンネルの ID と時刻だけでは組み立てられないので、課題にコメントできる第三者が印を真似られない（Q-D-060）。
+ * 印は頼み文にだけ書き、課題には書かない。F2 と F3 はこの関数で同じ印を作る。
  */
 export function resultMarker(channelId: string, ts: string): string {
-  return `[slackbot-request: ${channelId}-${ts}]`;
+  const id = `${channelId}-${ts}`;
+  const secret = createHmac("sha256", MARKER_KEY).update(id).digest("hex").slice(0, 32);
+  return `[slackbot-request: ${id}-${secret}]`;
 }
 
 /** F2 に渡す依頼（新しい依頼か、続きの依頼）。 */
@@ -30,6 +39,8 @@ export interface WorkItem {
   state(): RequestState;
   /** 依頼を終わりの状態に進める（終わりの状態からは戻さない）。 */
   finish(state: RequestState): void;
+  /** local の claude -p を止める指定（F5 の時間の上限。src/limit.ts が渡す）。 */
+  readonly signal?: AbortSignal | undefined;
 }
 
 /** F1 が受け付けた依頼（課題を立てて `対応中` にしたもの）を、F2 の依頼に写す。 */
@@ -75,7 +86,7 @@ export function workPrompt(item: WorkItem): string {
 
 /** 依頼が `失敗した` で終わったときの文（P-2・Q-S-059）。スレッドには課題へのリンクを足し、課題にはリンクを除いて書く。 */
 export function workFailedText(issueNumber: number): string {
-  return `Claude Code に課題 #${issueNumber} の対応を頼めませんでした。\`slackbot check\` で設定を確かめ、課題を確かめてから、もう一度依頼してください`;
+  return `Claude Code に課題 #${issueNumber} の対応を頼めませんでした。\`spin-slackbot check\` で設定を確かめ、課題を確かめてから、もう一度依頼してください`;
 }
 
 /** start が何をしたか（テストとログのため）。 */
@@ -125,7 +136,7 @@ export class Worker {
       result =
         item.channel.mode === "cloud"
           ? await this.deps.claude.cloud(prompt, { cwd: item.channel.workdir })
-          : await this.deps.claude.print(prompt, { cwd: item.channel.workdir });
+          : await this.deps.claude.print(prompt, item.signal === undefined ? { cwd: item.channel.workdir } : { cwd: item.channel.workdir, signal: item.signal });
     } catch (error) {
       return this.fail(item, `Claude Code を起動できない（${errorText(error)}）: ${where}`);
     }

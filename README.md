@@ -4,7 +4,7 @@ Slack の依頼を、チャンネルごとの GitHub リポジトリの課題に
 ## 設定の欄
 
 設定と秘密は `~/.config/slackbot/`（クラウドの形は `~/.config/slackbot/cloud/`）に置き、入れた先のフォルダには置かない。
-`slackbot init`（クラウドの形は `slackbot init --cloud`）が、そのフォルダに `.env` と `channels.yml` の雛形を作る。既にあるファイルは上書きしない。
+`spin-slackbot init`（クラウドの形は `spin-slackbot init --cloud`）が、そのフォルダに `.env` と `channels.yml` の雛形を作る。既にあるファイルは上書きしない。
 欄の名前は、雛形と、リポジトリの `.env.example`（クラウドの形は `cloud/.env.example`）と同じである。
 
 ### PC の形
