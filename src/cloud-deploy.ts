@@ -50,6 +50,7 @@ export interface CloudDeployDeps extends CheckDeps {
    * 止める知らせ（Ctrl-C の SIGINT・SIGTERM・SIGHUP）を受ける口。runCloudDeploy の始めから終わりまで受け、node の既定の止め方（すぐ終わり、後片付けをしない）をさせない。
    * wrangler deploy を呼ぶ前に受けたら、呼ばずに何も載せずに止まる。呼んだ後に受けたら、deploy の結果に依らず成功として終えない（cli.md C5「エラー」・Q-D-104）。
    * Ctrl-C は前面の wrangler にも届くので、wrangler が終わってから一時のフォルダ（秘密を含む）を消して止まる。
+   * 起動の検査（Slack・GitHub への問い合わせ）の最中に受けたら、問い合わせを打ち切り、返るのを待たずに止まる（#174）。
    */
   signals: StopSignals;
 }
@@ -142,17 +143,20 @@ function failedLines(lines: readonly CheckLine[]): CheckLine[] {
  */
 export async function runCloudDeploy(io: CliIo, deps: CloudDeployDeps): Promise<number> {
   let stopped: string | undefined;
+  // 受けたら起動の検査の問い合わせも打ち切る——返らない問い合わせ（届かないネットワーク）を待たずに止まる（#174）。
+  const abort = new AbortController();
   const unsubscribe = deps.signals((signal) => {
     stopped = signal;
+    abort.abort();
   });
   try {
-    return await deployOnce(io, deps, () => stopped);
+    return await deployOnce(io, deps, () => stopped, abort.signal);
   } finally {
     unsubscribe();
   }
 }
 
-async function deployOnce(io: CliIo, deps: CloudDeployDeps, stoppedBy: () => string | undefined): Promise<number> {
+async function deployOnce(io: CliIo, deps: CloudDeployDeps, stoppedBy: () => string | undefined, stopSignal: AbortSignal): Promise<number> {
   const secretsOf = (envText: string): string[] => {
     const env = parseEnv(envText);
     return DEPLOY_SECRET_NAMES.map((n) => env.values.get(n) ?? "").filter((v) => v !== "");
@@ -168,7 +172,7 @@ async function deployOnce(io: CliIo, deps: CloudDeployDeps, stoppedBy: () => str
   };
 
   // 1. 起動の検査（cli.md「共通」の「設定の検査の項目」の「起動の検査 ○」）。通らなければ何も載せない。
-  const result = await runCheck("cloud", deps, { startupOnly: true });
+  const result = await runCheck("cloud", deps, { startupOnly: true, signal: stopSignal });
   if (halted()) return EXIT_FAILURE;
   if (!result.ok) {
     const bad = failedLines(result.lines);

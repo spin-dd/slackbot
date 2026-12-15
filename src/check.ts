@@ -18,6 +18,8 @@ export interface HttpRequest {
   url: string;
   headers: Readonly<Record<string, string>>;
   body?: string;
+  /** 打ち切りの合図。立ったら問い合わせを打ち切って投げる（C5 の止める知らせ。#174）。無ければ時間の上限だけで打ち切る。 */
+  signal?: AbortSignal;
 }
 
 export interface HttpResponse {
@@ -311,10 +313,36 @@ export interface CheckOptions {
    * チャンネルへの参加と、GitHub・Claude Code のログイン（とログインの種類）を確かめない（呼びもしない）。
    */
   startupOnly?: boolean;
+  /**
+   * 打ち切りの合図（C5 の止める知らせ。#174）。立ったら、出ている問い合わせを待たずに届かなかったものとして扱い、新しい問い合わせを始めない
+   * （呼ぶ側は合図を見て止まる）。HTTP の口が合図を見なくても待たない。
+   */
+  signal?: AbortSignal;
+}
+
+/** 合図が立ったら待たずに投げる HTTP の口。合図は本物の口にも渡す（fetch を打ち切る）。 */
+function abortable(http: HttpClient, signal: AbortSignal): HttpClient {
+  return {
+    request(req) {
+      if (signal.aborted) return Promise.reject(new Error("打ち切った"));
+      let onAbort: (() => void) | undefined;
+      const aborted = new Promise<never>((_, reject) => {
+        onAbort = () => reject(new Error("打ち切った"));
+        signal.addEventListener("abort", onAbort, { once: true });
+      });
+      return Promise.race([http.request({ ...req, signal }), aborted]).finally(() => {
+        if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
+      });
+    },
+  };
 }
 
 /** 設定を確かめる。lines の順は項目の表の順。 */
-export async function runCheck(form: CheckForm, deps: CheckDeps, options: CheckOptions = {}): Promise<CheckResult> {
+export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: CheckOptions = {}): Promise<CheckResult> {
+  const deps: CheckDeps =
+    options.signal === undefined
+      ? checkDeps
+      : { store: checkDeps.store, proc: checkDeps.proc, http: abortable(checkDeps.http, options.signal), realpath: (path) => checkDeps.realpath(path) };
   const startupOnly = options.startupOnly === true;
   const lines: CheckLine[] = [];
   const pass = (item: string) => lines.push({ status: "通った", item, detail: "", fix: "" });

@@ -41,6 +41,11 @@ interface World {
    * --version・whoami は wrangler の版とログインの確かめのとき。
    */
   interruptBefore?: { at: "auth.test" | "--version" | "whoami"; signal: "SIGINT" | "SIGTERM" };
+  /**
+   * 起動の検査の問い合わせ（Slack の auth.test・GitHub の課題の GET・POST）を返さないまま、問い合わせが出た後に止める知らせを届ける（#174）。
+   * 返さない問い合わせは打ち切りの合図も見ない（届かないネットワークで fetch が返らない形）——待たずに終わるかは cloud deploy の側で決まる。
+   */
+  hangAt?: { at: "auth.test" | "GET issues" | "POST issues"; signal: "SIGINT" | "SIGTERM" };
   /** 止める知らせの受け手（cloud deploy が置いたもの）。 */
   signalHandlers: ((signal: "SIGINT" | "SIGTERM" | "SIGHUP") => void)[];
   slack: "ok" | "down";
@@ -84,6 +89,15 @@ class FakeHttp implements HttpClient {
   async request(req: HttpRequest): Promise<HttpResponse> {
     this.calls.push(req);
     const w = this.world;
+    if (w.hangAt !== undefined) {
+      const at = req.url.startsWith("https://slack.com/api/") ? req.url.slice("https://slack.com/api/".length) : /\/issues(?:\?.*)?$/.test(req.url) ? `${req.method} issues` : "";
+      if (at === w.hangAt.at) {
+        const signal = w.hangAt.signal;
+        // 問い合わせが出た後（返る前）に知らせが届く。
+        setImmediate(() => interrupt(w, signal));
+        return new Promise<HttpResponse>(() => undefined);
+      }
+    }
     const json = (status: number, body: unknown): HttpResponse => ({ status, body: JSON.stringify(body) });
     if (req.url.startsWith("https://slack.com/api/")) {
       if (w.slack === "down") throw new Error("fetch failed");
@@ -578,6 +592,34 @@ for (const stage of BEFORE_STAGES) {
     assert.doesNotMatch(r.stderr, UNSURE);
     assert.doesNotMatch(r.stdout, SUCCESS);
     if (made !== undefined) assert.ok(!existsSync(made), "一時のフォルダが残った");
+    assert.deepEqual(readdirSync(r.tmpRoot), []);
+  });
+}
+
+const HANG_STAGES: { name: string; at: "auth.test" | "GET issues" | "POST issues"; signal: "SIGINT" | "SIGTERM"; url: string }[] = [
+  { name: "Slack の auth.test", at: "auth.test", signal: "SIGINT", url: "POST https://slack.com/api/auth.test" },
+  { name: "GitHub の課題を読む", at: "GET issues", signal: "SIGTERM", url: "GET https://api.github.com/repos/octo/one/issues" },
+  { name: "GitHub の課題を書けるか", at: "POST issues", signal: "SIGINT", url: "POST https://api.github.com/repos/octo/one/issues" },
+];
+
+for (const stage of HANG_STAGES) {
+  test(`C5-16: 起動の検査の問い合わせ（${stage.name}）が返らないまま止める知らせ（${stage.signal}）を受けると、問い合わせを待たずに、wrangler deploy を呼ばず、何も載せずに止まったと知らせて 0 以外で終わる（#174）`, { timeout: 5_000 }, async (t) => {
+    const { world, home, before } = await withRunningWorker(t);
+    // 作業のリポジトリを 2 つにする——知らせの後に、2 つ目のリポジトリへの問い合わせを始めないかも見る。
+    writeConfig(home, { "cloud/channels.yml": `${CLOUD_CHANNELS}  - id: C0000000002\n    repo: octo/two\n` });
+    world.hangAt = { at: stage.at, signal: stage.signal };
+    const r = await deploy(t, home, world);
+    assert.notEqual(r.code, 0);
+    assertNothingDeployed(r, world, before);
+    assert.match(r.stderr, HALTED(stage.signal));
+    assert.doesNotMatch(r.stderr, UNSURE);
+    assert.doesNotMatch(r.stdout, SUCCESS);
+    // 返らない問い合わせが最後で、知らせの後に新しい問い合わせを始めていない。
+    const touched = r.http.calls.map((c) => `${c.method} ${c.url.replace(/\?.*$/, "")}`);
+    assert.equal(touched.at(-1), stage.url);
+    assert.equal(touched.filter((u) => u === stage.url).length, 1);
+    assert.ok(!touched.some((u) => u.includes("octo/two")), `知らせの後に問い合わせた: ${touched.join(", ")}`);
+    assert.deepEqual(wranglerCalls(r), []);
     assert.deepEqual(readdirSync(r.tmpRoot), []);
   });
 }
