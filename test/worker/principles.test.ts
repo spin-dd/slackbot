@@ -24,7 +24,8 @@ test("受付の決まり: 陽性対照——fetch・Date.now・引数の無い n
 });
 
 test("受付の決まり: worker/src の本物（real.ts）でないファイルは、外の世界を直に呼ばない", () => {
-  const files = readdirSync(workerSrc, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts"));
+  // tsc が拾う拡張子（.ts・.mts・.cts・.tsx）を全部見る。
+  const files = readdirSync(workerSrc, { recursive: true, encoding: "utf8" }).filter((f) => /\.[cm]?tsx?$/.test(f));
   assert.ok(files.includes("deps.ts"), "worker/src のファイルを読めている");
   for (const file of files.filter((f) => f !== "real.ts")) {
     assert.deepEqual(directCalls(readFileSync(join(workerSrc, file), "utf8")), [], file);
