@@ -38,6 +38,11 @@ export interface RequestRecord {
   commentedAt?: number;
   /** 課題を作れずに `失敗した` で終わった（同じ発言がもう一度届いたら受け付け直す）。 */
   createFailed: boolean;
+  /**
+   * 同じ発言を受け付けた回（1 から。受け付け直すたびに 1 つ増やす。この版より前の記録には無く、1 と読む）。
+   * 応答の後の処理は、自分の回の記録だけを書き換える（受け付け直した後に前の回の処理が戻っても、新しい回の依頼を変えない）。
+   */
+  attempt?: number;
   /** 結果のコメントの印。 */
   marker: string;
 }
@@ -56,6 +61,11 @@ export function messageKey(channel: string, ts: string): string {
 }
 
 export const MESSAGE_PREFIX = "msg:";
+
+/** 記録の受け付けた回（無ければ 1）。 */
+export function attemptOf(record: Pick<RequestRecord, "attempt">): number {
+  return record.attempt ?? 1;
+}
 
 /** 署名の時刻の差の上限（秒）。G1 の「境界の細部」。 */
 export const SIGNATURE_MAX_AGE_SECONDS = 300;
@@ -112,8 +122,6 @@ function str(v: unknown): string | undefined {
 export class Receptionist {
   /** 発言の判定と記録の書き込みを 1 件ずつ決める順番待ち（同時に届いた同じ発言でも、課題は 1 件）。 */
   private chain: Promise<unknown> = Promise.resolve();
-  /** 応答の後の処理が動いている発言の鍵。動いている間に届いた送り直しは、前に失敗した発言でも受け付け直さない（課題を 2 件立てない）。 */
-  private readonly inFlight = new Set<string>();
 
   constructor(
     private readonly deps: WorkerDeps,
@@ -215,7 +223,9 @@ export class Receptionist {
     const key = messageKey(channel, ts);
     const storage = this.deps.storage;
     const previous = await storage.get<MessageRecord>(key);
-    if (previous !== undefined && !(previous.kind === "request" && previous.createFailed && !this.inFlight.has(key))) {
+    // 課題を作れずに `失敗した` で終わった発言は、前の回の応答の後の処理がまだ戻っていなくても受け付け直す（G1「エラー」・#119）。
+    // 前の回の処理は自分の回でない記録を書き換えず、後から課題が立ったらその課題に失敗の文だけを書く（Q-D-101）。
+    if (previous !== undefined && !(previous.kind === "request" && previous.createFailed)) {
       this.log(`同じ発言なので何も書かない: ${where}`);
       return undefined;
     }
@@ -275,6 +285,7 @@ export class Receptionist {
       acceptedAt: this.deps.clock.now().getTime(),
       createdNoticeDelivered: false,
       createFailed: false,
+      attempt: previous !== undefined && previous.kind === "request" ? attemptOf(previous) + 1 : 1,
       marker: resultMarker(channel, ts),
     };
     await storage.put<MessageRecord>(key, record);
@@ -282,27 +293,49 @@ export class Receptionist {
     return () => this.proceed(key);
   }
 
-  /** 記録を読み、終わりの状態でなければ fn で書き換えて保存する。書き換えたら新しい記録を返す。 */
-  private update(key: string, fn: (r: RequestRecord) => boolean): Promise<RequestRecord | undefined> {
+  /**
+   * 記録を読み、終わりの状態でなければ fn で書き換えて保存する。書き換えたら新しい記録を返す。
+   * attempt を渡したら、その回の記録のときだけ書き換える（応答の後の処理が、受け付け直した後の回の依頼を変えない）。
+   */
+  private update(key: string, fn: (r: RequestRecord) => boolean, attempt?: number): Promise<RequestRecord | undefined> {
     return this.serial(async () => {
       const r = await this.deps.storage.get<MessageRecord>(key);
       if (r === undefined || r.kind !== "request" || TERMINAL_STATES.has(r.state)) return undefined;
+      if (attempt !== undefined && attemptOf(r) !== attempt) return undefined;
       if (!fn(r)) return undefined;
       await this.deps.storage.put<MessageRecord>(key, r);
       return r;
     });
   }
 
-  /** 見回りが課題の無いまま `失敗した` にした依頼に、後から立った課題を記録する（終わりの状態は変えない）。 */
-  private adoptOrphanIssue(key: string, issue: { number: number; url: string }): Promise<RequestRecord | undefined> {
+  /**
+   * 立った課題を記録に当てる（順番待ちの中で 1 回で決める）。
+   * - written: 自分の回の `受け付けた` の依頼に課題を記録し、`課題に書いた` に進めた。
+   * - adopted: 課題を立てている間に見回りが自分の回の依頼を課題の無いまま `失敗した` にしていた。立った課題を記録に残す（終わりの状態は変えない。同じ発言が届いても課題を立て直さない）。
+   * - superseded: 記録が自分の回でない（受け付け直した）か、記録に課題が既にある。立った課題は記録しない（Q-D-101）。
+   */
+  private settleIssue(key: string, attempt: number, issue: { number: number; url: string }): Promise<{ kind: "written" | "adopted"; record: RequestRecord } | { kind: "superseded" }> {
     return this.serial(async () => {
       const r = await this.deps.storage.get<MessageRecord>(key);
-      if (r === undefined || r.kind !== "request" || r.state !== "失敗した" || r.issue !== undefined) return undefined;
+      if (r === undefined || r.kind !== "request" || attemptOf(r) !== attempt || r.issue !== undefined) return { kind: "superseded" as const };
+      if (r.state === "受け付けた") {
+        r.issue = issue;
+        r.state = "課題に書いた";
+        await this.deps.storage.put<MessageRecord>(key, r);
+        return { kind: "written" as const, record: r };
+      }
+      if (r.state !== "失敗した") return { kind: "superseded" as const };
       r.issue = issue;
       r.createFailed = false;
       await this.deps.storage.put<MessageRecord>(key, r);
-      return r;
+      return { kind: "adopted" as const, record: r };
     });
+  }
+
+  /** 記録がまだ自分の回の `受け付けた` か（課題を立てる直前に確かめる。見回りが失敗にした・受け付け直した後なら立てない）。 */
+  private async stillMine(key: string, attempt: number): Promise<boolean> {
+    const r = await this.deps.storage.get<MessageRecord>(key);
+    return r !== undefined && r.kind === "request" && attemptOf(r) === attempt && r.state === "受け付けた";
   }
 
   /** スレッドに返す。届かなければログに残して false（送り直さない）。 */
@@ -330,10 +363,12 @@ export class Receptionist {
     return undefined;
   }
 
-  private async createIssue(r: RequestRecord): Promise<{ number: number; url: string } | undefined> {
+  /** 課題を立てる。立てる直前に記録が自分の回の `受け付けた` でなくなっていたら、立てずに "stale" を返す。 */
+  private async createIssue(key: string, r: RequestRecord): Promise<{ number: number; url: string } | undefined | "stale"> {
     const where = `channel=${r.channel} ts=${r.ts} repo=${r.repo}`;
     const link = await this.permalink(r);
     if (link === undefined) return undefined;
+    if (!(await this.stillMine(key, attemptOf(r)))) return "stale";
     try {
       const res = await this.deps.github.request("POST", `/repos/${r.repo}/issues`, { title: issueTitle(r.text), body: issueBody(r.text, link) });
       const body = res.body as Record<string, unknown> | null;
@@ -364,68 +399,81 @@ export class Receptionist {
     if (r.issue !== undefined) await this.commentOnIssue(r, r.issue.number, failedText(r.issue), "失敗の文");
   }
 
-  /** 応答の後の処理: 課題を立て、「課題を作りました」を返し、作業を頼むコメントを付ける。 */
+  /** 応答の後の処理: 課題を立て、「課題を作りました」を返し、作業を頼むコメントを付ける。受け付けた回の記録だけを書き換える。 */
   async proceed(key: string): Promise<void> {
-    this.inFlight.add(key);
-    try {
-      await this.proceedOnce(key);
-    } finally {
-      this.inFlight.delete(key);
-    }
-  }
-
-  private async proceedOnce(key: string): Promise<void> {
     const first = await this.deps.storage.get<MessageRecord>(key);
     if (first === undefined || first.kind !== "request" || first.state !== "受け付けた") return;
-    const issue = await this.createIssue(first);
+    const attempt = attemptOf(first);
+    const where = `channel=${first.channel} ts=${first.ts}`;
+    const issue = await this.createIssue(key, first);
+    if (issue === "stale") {
+      this.log(`課題を立てない（見回りが失敗にしたか、同じ発言を受け付け直した後）: ${where}`);
+      return;
+    }
     if (issue === undefined) {
-      const failed = await this.update(key, (r) => {
-        if (r.state !== "受け付けた") return false;
-        r.state = "失敗した";
-        r.createFailed = true;
-        return true;
-      });
+      // 失敗が決まった時点で記録は `createFailed` になり、失敗の返信を送っている最中に届いた送り直しも受け付け直す（F1）。
+      const failed = await this.update(
+        key,
+        (r) => {
+          if (r.state !== "受け付けた") return false;
+          r.state = "失敗した";
+          r.createFailed = true;
+          return true;
+        },
+        attempt,
+      );
       if (failed !== undefined) await this.reportFailure(failed);
       return;
     }
-    const written = await this.update(key, (r) => {
-      if (r.state !== "受け付けた") return false;
-      r.issue = issue;
-      r.state = "課題に書いた";
-      return true;
-    });
-    if (written === undefined) {
-      // 課題を立てている間に見回りが `失敗した` にした（応答の後の処理が待つ時間を超えた）。失敗の文はスレッドに 1 回返してあるので
-      // スレッドには書かず、立った課題を記録に残し（同じ発言が届いても課題を立て直さない）、課題に失敗の文を書く（作業は頼まない）。
-      const orphan = await this.adoptOrphanIssue(key, issue);
-      this.log(`課題 #${issue.number} を立てたが、依頼は既に終わっていた（課題に失敗の文を書く）: channel=${first.channel} ts=${first.ts}`);
-      if (orphan !== undefined) await this.commentOnIssue(orphan, issue.number, failedText(issue), "失敗の文");
+    const settled = await this.settleIssue(key, attempt, issue);
+    if (settled.kind !== "written") {
+      // 課題を立てている間に見回りが `失敗した` にした（adopted）か、同じ発言を受け付け直した後（superseded）。失敗の文はスレッドに 1 回返してあるので
+      // スレッドには書かず、立った課題に失敗の文を書く（作業は頼まない）。superseded の課題は記録しない（記録の課題は 1 件。Q-D-101）。
+      this.log(
+        settled.kind === "adopted"
+          ? `課題 #${issue.number} を立てたが、依頼は既に終わっていた（課題に失敗の文を書く）: ${where}`
+          : `課題 #${issue.number} を立てたが、同じ発言は受け付け直した後だった（記録せず、課題に失敗の文を書く）: ${where}`,
+      );
+      await this.commentOnIssue(settled.kind === "adopted" ? settled.record : first, issue.number, failedText(issue), "失敗の文");
       return;
     }
+    const written = settled.record;
     this.log(`課題を立てた: channel=${written.channel} ts=${written.ts} repo=${written.repo} issue=#${issue.number}`);
     const delivered = await this.reply(written.channel, written.threadTs, REPLIES.created(issue.number, issue.url));
-    const working = await this.update(key, (r) => {
-      if (r.state !== "課題に書いた") return false;
-      r.createdNoticeDelivered = delivered;
-      r.state = "作業中";
-      r.workingAt = this.deps.clock.now().getTime();
-      return true;
-    });
+    const working = await this.update(
+      key,
+      (r) => {
+        if (r.state !== "課題に書いた") return false;
+        r.createdNoticeDelivered = delivered;
+        r.state = "作業中";
+        r.workingAt = this.deps.clock.now().getTime();
+        return true;
+      },
+      attempt,
+    );
     if (working === undefined) return;
     const commented = await this.commentOnIssue(working, issue.number, workComment(issue.number, working.marker), "作業を頼むコメント");
     if (commented) {
-      await this.update(key, (r) => {
-        r.commentedAt = this.deps.clock.now().getTime();
-        return true;
-      });
+      await this.update(
+        key,
+        (r) => {
+          r.commentedAt = this.deps.clock.now().getTime();
+          return true;
+        },
+        attempt,
+      );
       this.log(`作業を頼んだ: channel=${working.channel} ts=${working.ts} issue=#${issue.number}`);
       return;
     }
-    const failed = await this.update(key, (r) => {
-      if (r.state !== "作業中") return false;
-      r.state = "失敗した";
-      return true;
-    });
+    const failed = await this.update(
+      key,
+      (r) => {
+        if (r.state !== "作業中") return false;
+        r.state = "失敗した";
+        return true;
+      },
+      attempt,
+    );
     if (failed !== undefined) await this.reportFailure(failed);
   }
 
