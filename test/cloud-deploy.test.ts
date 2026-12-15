@@ -32,7 +32,7 @@ interface WorkerVersion {
 }
 
 interface World {
-  /** deploy の最中に届く止める知らせ（Ctrl-C は前面の wrangler にも届き、wrangler は 130 で終わる）。 */
+  /** deploy の最中に届く止める知らせ（Ctrl-C は前面の wrangler にも届き、wrangler は 130 で終わる。deploySpawnFails と一緒なら、知らせを受けた後に起動できない）。 */
   interruptDeploy?: "SIGINT" | "SIGTERM";
   /** 止める知らせの受け手（cloud deploy が置いたもの）。 */
   signalHandlers: ((signal: "SIGINT" | "SIGTERM" | "SIGHUP") => void)[];
@@ -46,7 +46,7 @@ interface World {
    * 動いている受付は新しい版になる。
    */
   failDeployWith?: { stdout: string; stderr: string; switched: boolean };
-  /** deploy のときだけ wrangler を起動できない（--version と whoami は通る）。 */
+  /** deploy のときだけ wrangler を起動できない（--version と whoami は通る。interruptDeploy があれば、その知らせを受け手に渡してから起動できない）。 */
   deploySpawnFails?: boolean;
   /** いま動いている受付（無ければ undefined）。 */
   current: WorkerVersion | undefined;
@@ -111,7 +111,11 @@ function fakeWrangler(world: World): FakeProcessRunner {
       return w.loggedIn ? { code: 0, stdout: JSON.stringify({ loggedIn: true, authType: "OAuth Token", email: "x@example.com" }), stderr: "" } : { code: 1, stdout: JSON.stringify({ loggedIn: false }), stderr: "" };
     }
     if (a[0] === "deploy") {
-      if (world.deploySpawnFails === true) throw Object.assign(new Error("spawn wrangler ENOENT"), { code: "ENOENT" });
+      if (world.deploySpawnFails === true) {
+        // 止める知らせも届く形は、起動を試みる前（一時のフォルダを書いている間など）に cloud deploy が知らせを受け、その後に起動できない（起動できなかった wrangler には届かない）。
+        if (world.interruptDeploy !== undefined) for (const h of [...world.signalHandlers]) h(world.interruptDeploy);
+        throw Object.assign(new Error("spawn wrangler ENOENT"), { code: "ENOENT" });
+      }
       const configPath = String(a[a.indexOf("--config") + 1]);
       const secretsPath = String(a[a.indexOf("--secrets-file") + 1]);
       const configText = readFileSync(configPath, "utf8");
@@ -451,6 +455,21 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     world.interruptDeploy = signal;
     const r = await deploy(t, home, world);
     assert.notEqual(r.code, 0);
+    assert.match(r.stderr, UNSURE);
+    assert.match(r.stderr, LIST);
+    assert.doesNotMatch(r.stderr, KEPT);
+  });
+
+  test(`C5-13: 止める知らせ（${signal}）を受けた後に deploy の wrangler を起動できなくても、前のままと言い切らず、wrangler deployments list で確かめるよう知らせる`, async (t) => {
+    const { world, home } = await withRunningWorker(t);
+    world.interruptDeploy = signal;
+    world.deploySpawnFails = true;
+    const r = await deploy(t, home, world);
+    assert.notEqual(r.code, 0);
+    // 場面が作れている: 止める知らせを cloud deploy が受け、その後に deploy の wrangler を起動しようとして失敗した。
+    assert.equal(deployCalls(r).length, 1);
+    assert.match(r.stderr, new RegExp(`止める知らせ（${signal}）を受けた`));
+    assert.match(r.stderr, /wrangler deploy に失敗した/);
     assert.match(r.stderr, UNSURE);
     assert.match(r.stderr, LIST);
     assert.doesNotMatch(r.stderr, KEPT);
