@@ -54,9 +54,48 @@
 
 - 周の在り処: ブランチ `issue/146-g5-2-resume-after-cut`・worktree `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-146`・起点 48f5a69・切った元の参照 `origin/main`（refs/remotes/origin/HEAD）・base `48f5a69ff8d63b1bb4de9705019edd0e212e2533`
 - 割り目（手順 4・手順 6）: 割らない（cruise の周）。手順 4 の割り目: このまま続ける（cruise の周なので訊かない）。
+- 関門の 1 パス目（起点 = 1 パス目の関門に渡した HEAD: 929ceb15d22cda52bc57634ed9302f55d44c2a32）:
+  - Verifier 1 パス目（dev-loop:dev-loop-verifier・opus。実装は sonnet）: 反証 0 件。報告 `/private/tmp/claude-503/-Users-hdknr-Projects-spin-slackbot/9f7c6541-8b92-45a4-8f0c-23fa0891168a/scratchpad/gate-146-verifier-1-20261215T063643Z.md`。変異 5 本（著者の 1 本の再現・親の state で断る・cancelled だけを cut・作業を頼むコメントを付けない・activeRequestFor が常に undefined）が赤、素通り 0
+  - /code-review 1 パス目（high）: 指摘 2 件（nit。CR-1・CR-2）。報告 `/private/tmp/claude-503/-Users-hdknr-Projects-spin-slackbot/9f7c6541-8b92-45a4-8f0c-23fa0891168a/scratchpad/gate-146-code-review-1-20261215T063643Z.md`
+  - 手順 4 への差し戻し: なし（直すの行 0 件）
+- 2 パス目: 該当なし（1 パス目の指摘対応の差分 0 行。起点 929ceb15d22cda52bc57634ed9302f55d44c2a32。`git diff <起点> -- ':(top)' ':(top,exclude).claude/plans/issue-146.md'` と `git status --porcelain` に計画ファイル以外が出ない）。狭いパス: 該当なし。
+- 交絡を潰した手順: 実験は変異の当て直しだけ。陽性対照は変異で旧い挙動（続きが断られる・コメントが付かない）が実際に再現することを Verifier の M1〜M4 とテストの assert（止まる前の続きは `断った`）で確かめた。
+- 不安定なテスト: なし（g5 を各回複数回走らせて落ちず）
+- 外部レビュー: 該当なし（`.claude/dev-loop.md` に `外部レビュー:` の宣言が無い）
 - 実装: 28fa7fb（直す前に赤だったかは別——本体は変えず、テストだけの追加。変異で赤・戻して緑を確かめた。`npm run verify` 緑）
+
+```dev-loop-gates
+周の base: 48f5a69ff8d63b1bb4de9705019edd0e212e2533
+関門: Verifier 1 929ceb15d22cda52bc57634ed9302f55d44c2a32 反証=0
+関門: /code-review 1 929ceb15d22cda52bc57634ed9302f55d44c2a32 指摘=2
+関門: 2 パス目 該当なし 929ceb15d22cda52bc57634ed9302f55d44c2a32
+関門: 狭いパス 該当なし
+受入基準: 146-A1 満たす
+受入基準: 146-A2 満たす
+受入基準: 146-A3 満たす
+受入基準: 146-A4 満たす
+受入基準: 146-A5 満たす
+マージの反映: なし
+```
 
 ## 既知の限界・決着済みの論点
 
 - 既存の G5-2 のテスト（部品のテスト）は残す。通しのテストが「断られずにコメントが付く」を見るので重なるが、部品のテストは `activeRequestFor` が空になることを直に見て、通しのテストの失敗の位置を絞れる。決着の理由が誤っていると判断したなら、それは新しい反証である。
 - 通しのテストは 1 本の中で `cancelled`・`timed_out` を回す（G5-8・G5-9 と同じ。1 本に番号は 1 つ）。決着の理由が誤っていると判断したなら、それは新しい反証である。
+
+### 1 パス目の採否の表
+
+| 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- |
+| CR-1（nit）: 通しのテストは親の依頼の打ち切りだけで、続きの依頼の作業が止まった後の続きは見ない | 示せない（レビューが使い捨てのテストで本体が正しく動くことを確かめた。失敗する本体が無い） | 無し | 残課題 |
+| CR-2（nit）: 続きの依頼の発言のリンクをテストに直に書き、g4.test.ts の `permalinkOf` と重なる | 示せない（実害の場面が将来の偽物の変更だけ） | 無し | 残課題 |
+
+## 手順 8
+
+- 受入基準の判定: 146-A1〜A5 を満たす（A4 は `npm run verify` 緑と PR の CI）。
+- 切り分けの層: 戻す学びなし（#145 が #106 より先に入ったことによる通しの確かめの繰り越しで、依存の順で回せば起きない。台帳の順の問題で、親 Issue の依存の書き方は既に足されている）。
+- 焼き戻す学び: なし。
+- 振り分け（found-lines。直す線: 既定）: 直すの行 0 件。記録だけ: CR-1・CR-2（PR コメント）。
+- 形式検査: `formal-sync.py` は「触れたモデルは無い」。仕様の穴: なし。依存の追加・更新: なし。仕様への戻し: `変えない`。
+- この周の起票: 0 件
+- 効いた行: なし
