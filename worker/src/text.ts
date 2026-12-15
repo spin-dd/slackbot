@@ -64,23 +64,42 @@ export function resultMarker(channelId: string, ts: string): string {
 }
 
 /**
- * 作業を頼むコメント。`@claude`・課題の番号・その依頼の印・3 行の要約の書き方・対応する範囲を限る文だけで組み、依頼文を含めない
+ * 作業を頼むコメント。`@claude`・課題の番号・その依頼の印・3 行の要約の書き方・続きの依頼のコメントへのリンク・対応する範囲を限る文だけで組み、依頼文を含めない
  * （共通「許す操作」・Q-S-042。PC の形の頼み文と同じ文）。`@claude` はこのコメントの先頭の 1 つだけ。
  */
-export function workComment(issueNumber: number, marker: string): string {
+export function workComment(issueNumber: number, marker: string, followUpCommentUrl?: string): string {
   const n = issueNumber;
+  // 続きの依頼（G4）なら、対応する範囲をその続きの依頼のコメントに限る（G4-19。PC の形の src/work.ts の頼み文と同じ文）。
+  const scope =
+    followUpCommentUrl === undefined
+      ? [
+          `@claude 課題 #${n} を対応して、結果を課題にコメントしてください。`,
+          `対応する範囲は、課題 #${n} の本文の依頼だけです。この後に課題に付いた別の依頼のコメントには対応しないでください。`,
+        ]
+      : [
+          `@claude 課題 #${n} に付いた続きの依頼のコメント ${followUpCommentUrl} を対応して、結果を課題にコメントしてください。`,
+          `対応する範囲は、この続きの依頼のコメントだけです。この後に課題に付いた別の依頼のコメントには対応しないでください。`,
+        ];
   return [
-    `@claude 課題 #${n} を対応して、結果を課題にコメントしてください。`,
-    `対応する範囲は、課題 #${n} の本文の依頼だけです。この後に課題に付いた別の依頼のコメントには対応しないでください。`,
+    ...scope,
     `結果のコメントには、この依頼の印 ${marker} をそのまま書いてください。`,
     `結果のコメントには、前後の空白を除くと ${SUMMARY_MARK} だけの行を書き、その次の行から結果の要約を 3 行で書いてください。`,
     "",
   ].join("\n");
 }
 
+/** 続きの依頼のコメントの本文: 依頼文と、その発言へのリンク（G4 の入出力。PC の形の src/accept.ts の followUpBody と同じ）。 */
+export function followUpBody(text: string, messageLink: string): string {
+  return `${text}\n\nSlack の発言: ${messageLink}\n`;
+}
+
 /** スレッドに返す文（cloud.md の「返す文」＝ request.md の「共通」の「返す文」）。 */
 export const REPLIES = {
   created: (n: number, url: string) => `課題 #${n} を作りました <${url}>`,
+  /** 続きの依頼を受け付けた（G4）。 */
+  followUpWritten: (n: number, commentUrl: string) => `課題 #${n} に続きの依頼を書きました <${commentUrl}>`,
+  /** 同じ課題に動いている依頼がある（G4・Q-S-058）。 */
+  refused: "前の依頼が動いています。終わってから、もう一度依頼してください",
   empty: "依頼の内容を書いて、もう一度メンションしてください",
   noIssueThread: "スレッドの外で依頼してください",
 } as const;

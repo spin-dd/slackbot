@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as pc from "../../src/accept.js";
 import * as pcr from "../../src/result.js";
+import * as pcw from "../../src/work.js";
 import { slackTimestampFresh } from "../../worker/src/reception.js";
 import * as wkr from "../../worker/src/result.js";
 import * as wk from "../../worker/src/text.js";
@@ -95,4 +96,19 @@ test("G3: 受付の返信の文（要約の 3 行・逃がし方・1 行目・�
   }
   assert.equal(wkr.RESULT_REPLY_LIMIT, pcr.RESULT_REPLY_LIMIT);
   assert.equal(wkr.SUMMARY_LINES, pcr.SUMMARY_LINES);
+});
+
+test("G4 の文: 「断った」「続きの依頼を書きました」・続きの依頼のコメントの本文・続きの依頼の作業を頼む文は PC の形と同じ", () => {
+  assert.equal(wk.REPLIES.refused, pc.REPLIES.refused);
+  assert.equal(wk.REPLIES.followUpWritten(12, "https://github.com/o/r/issues/12#issuecomment-3"), pc.REPLIES.followUpWritten(12, "https://github.com/o/r/issues/12#issuecomment-3"));
+  for (const text of ["", " 続き", "a\nb", "@ claude"]) assert.equal(wk.followUpBody(text, "https://x.slack.com/p1"), pc.followUpBody(text, "https://x.slack.com/p1"));
+  // 作業を頼むコメント（受付）は PC の形の頼み文から「作業のリポジトリ <repo> の」を除き、先頭に @claude を置いた文（共通「許す操作」）。
+  const url = "https://github.com/o/r/issues/12#issuecomment-3";
+  const marker = wk.resultMarker("C1", "1.2");
+  const prompt = pcw.workPrompt({ channel: { id: "C1", repo: "o/r" }, ts: "1.2", issue: { number: 12, url: "https://github.com/o/r/issues/12" }, followUpCommentUrl: url } as Parameters<typeof pcw.workPrompt>[0]);
+  const lines = wk.workComment(12, marker, url).split("\n");
+  const pcLines = prompt.split("\n");
+  assert.equal(lines[0], `@claude ${pcLines[0]!.replace("作業のリポジトリ o/r の", "")}`);
+  assert.equal(lines[1], pcLines[1]);
+  assert.equal(lines.length, pcLines.length);
 });
