@@ -78,7 +78,7 @@
 - 狭いパス（dev-loop:dev-loop-verifier・sonnet）: 反証 1 件（N-1）。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-137-narrow-1-20261215T054856Z.md`。値 `/private/tmp/claude-503/s/700913095005/scratchpad/137-narrow-1-values.md`。素通りした変異: M1（start.ts の stopWaiting の呼び出しを消す）・M2（flushAborted の後ろへ動かす）——どちらも既存のスイートでは緑、Verifier の独自テストでは赤（陽性対照あり）。M5（等価変異）・R5（壁の時計を定数でずらす。未証明の範囲）
 - 交絡を潰した手順: 「直す前から満たしていた」（F7-21〜24・26・F7-7）の主張は、同じテストが直す前の実装（4aaed1b の前の src）で緑・F7-25 だけ赤だったことと、Verifier・code-review の変異（waitAccepting を外すと F7-21〜26 が赤、2 度目の exit を外すと F7-26 が赤、待つ sleep を −1ms にすると F7-23〜25 が赤）で、テストが秒の振る舞いを判別していることを確かめた。
 - 不安定なテスト: なし（Verifier 1 パス目 6 回・2 パス目 8 回＋4 並列・狭いパス 7〜10 回くり返して fail 0）
-- 外部レビュー: （PR の後に書く）
+- 外部レビュー: 該当なし（`.claude/dev-loop.md` に `外部レビュー:` の宣言が無い。external-reviews.py が 3）。PR #143・CI（verify 2 本）緑
   - /code-review 1 パス目（high）: 指摘 7 件（important 3・nit 4）。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-137-code-review-1-20261215T052802Z.md`
   - 手順 4 への差し戻し: あり（直すの行 4 件）
 
