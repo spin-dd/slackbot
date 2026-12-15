@@ -6,7 +6,7 @@ EXTENDS cf
 SetM12 == { M1, M2 }
 SetM14 == { M1, M4 }
 CoreStep(r) == Deliver(r) \/Redeliver(r) \/Write(r) \/Start(r) \/BeginRun(r) \/PostC(r) \/EndRun(r)
-               \/HandleEnd(r) \/Expire(r) \/Patrol(r) \/Fake(r)
+               \/HandleEnd(r) \/Expire(r) \/Patrol(r) \/Fake(r) \/Oth(r)
 NextCore == Quiet \/(\E r \in Msgs : CoreStep(r))
 SpecCore == Init /\[][NextCore]_vars /\Fair
 
@@ -35,12 +35,16 @@ NoEndReply == ~(\E m \in Msgs : endN[m] = 1)
 NoPatrolEnd == ~(\E m \in Msgs : endBy[m] = PATROL)
 (* G1-17・G4-11: 課題か続きの依頼のコメントを作れずに失敗した発言の再送が受け付け直される歩（TerminalStable の例外の歩）。時相の性質で書く *)
 NoReacceptStep == [][~(\E m \in Msgs : (st[m] = FAIL) /\(why[m] = ISSUE) /\(st'[m] \in { ACC, REF }))]_vars
-(* G2-6（cloud.md:259）: 見回りが待つ時間を過ぎた依頼を失敗にした後に届いた終わりの知らせを、受付が受けて読み捨てる歩（失われたのではなく、受けた歩）。時相の性質で書く *)
+(* G2-6（cloud.md:261）: 見回りが待つ時間を過ぎた依頼を失敗にした後に届いた終わりの知らせを、受付が受けて読み捨てる歩（失われたのではなく、受けた歩）。時相の性質で書く *)
 NoPatrolLateStep == [][~(\E m \in Msgs : (endBy[m] = PATROL) /\(evt[m] # NONE) /\(evt'[m] = NONE) /\(lost' = lost))]_vars
-(* scope.md:77: 待つ時間を過ぎた後・見回りの前に届いた成功の知らせで、結果を返した（この順がモデルに含まれる） *)
+(* scope.md:78: 待つ時間を過ぎた後・見回りの前に届いた成功の知らせで、結果を返した（この順がモデルに含まれる） *)
 NoWaitDone == ~(\E m \in Msgs : (st[m] = DONE) /\waited[m])
-(* G3-19（cloud.md:65-67・Q-S-067）: 第三者の印の付いたコメントがあるのに、作業の結果のコメントを返した（作業のコメントが第三者のコメントより後に付いた） *)
+(* G3-19（cloud.md:66-68・Q-S-067）: 第三者の印の付いたコメントがあるのに、作業の結果のコメントを返した（作業のコメントが第三者のコメントより後に付いた） *)
 NoFakeDone == ~(\E m \in Msgs : fake[m] /\(st[m] = DONE))
-(* G3-19・G3-7（cloud.md:65-67・Q-S-067）: 第三者の印の付いたコメントだけがあり、作業の結果のコメントが無いまま成功の知らせを受けて、失敗した *)
+(* G3-19・G3-7（cloud.md:66-68・Q-S-067）: 第三者の印の付いたコメントだけがあり、作業の結果のコメントが無いまま成功の知らせを受けて、失敗した *)
 NoFakeFail == ~(\E m \in Msgs : fake[m] /\(endBy[m] = KOK) /\(~cmSeen[m]) /\(st[m] = FAIL))
+(* G3-21（cloud.md:66-68・Q-D-102）: 同じ課題の別の依頼の印のコメントがあるのに、その依頼自身の印の付いた結果のコメントを返した（別の依頼の印のコメントが後から付いた） *)
+NoOthDone == ~(\E m \in Msgs : oth[m] /\(st[m] = DONE))
+(* G3-21・G3-7（cloud.md:66-68・Q-D-102）: 同じ課題の別の依頼の印のコメントだけがあり、その依頼自身の結果のコメントが無いまま成功の知らせを受けて、失敗した *)
+NoOthFail == ~(\E m \in Msgs : oth[m] /\(endBy[m] = KOK) /\(~cmSeen[m]) /\(st[m] = FAIL))
 ====
