@@ -76,6 +76,18 @@
 
 未証明: なし。実機の確かめ（1・2・4・6）はテスト用の Slack のアプリとチャンネルで、新しい `escapeSummaryLine` が組み立てた文を送って `blocks` を読む（#126 で使った形）。全員へのメンションが飛ばないことは `blocks` に `broadcast` が無いことで見る（受け取る側の通知の画面は見ない——`broadcast` の要素が無ければ通知の元が無い）。
 
+## プロパティテスト
+
+計画の `プロパティテスト: あり` の行（手順 3 で書いた）が述べていたものを、`references/property-tests.md` の表の形に写す（2026-12-15。再開の周で表が無いことに気づいて足した。行の中身は手順 3 の行のまま——基準は変えていない）。
+
+| 不変条件の番号 | 型 | 性質（任意の要約の本文について） | テストの名前 | ライブラリ | 生成の設定 |
+| --- | --- | --- | --- | --- | --- |
+| 5 | 等価性 | 受付の `escapeSummaryLine`・`summaryLines` が PC の形と同じ値を返す | `test/worker/text.test.ts` の `G3: …`（乱数の 2000 例） | 無い（下） | 例の数 2000・seed 固定なし（`Math.random`）・生成器は `SUMMARY_PIECES` の片を 0〜40（10 回に 1 回 0〜200）個つなぐ |
+| 1・2・3 | 数値の境界でも往復でもないが入力が広い | 逃がした行に、逃がしていない `<`・`&` が無く、逃がした `<` の直後に逃がしていない `!`・`@`・`#` が無い（直前の `\` の数の偶奇で読む） | 同上 | 無い（下） | 同上 |
+
+ライブラリ: 無い（TypeScript の fast-check が `package.json` にも `package-lock.json` にも無い）／代替: リポジトリに既にある片をつなぐ乱数の生成（上のテスト。fast-check の縮小は無い）／理由: Issue も利用者も依存の追加を頼んでいない（`依存の追加・更新: なし`）。
+落とした主張: 生成器は `SUMMARY_PIECES` の片の組み合わせだけを覆う（片に無い文字の並びは確かめていない）。反例の縮小が無い。PR コメントにも名指しする。
+
 ## 未解決の判断
 
 なし。
@@ -85,8 +97,9 @@
 - 実装: 済み。`npm run verify` 緑（テスト 653 件・fail 0）。陽性対照: `src/result.ts` の新しい逃がしを外すと F3-23 の 3 件と G3 の乱数のテストが落ちる（649 pass / 4 fail）ことを見て戻した。
 - 実機（新しいコードの `dist/` の `resultReplyText` で組み立て、テスト用のチャンネルに `markdown_text` で送り `blocks` を読んだ）: F3-20 `a < b && 太字{bold}`・`Map<K, V>{code}`・`\<x` ／ F3-23 3 行に分かれ `<!channel> に知らせる` が text ／ refs `<!here>`・`<!everyone>`・`<!channel|channel>`・`<@U…>`・`<#C…>`・コードの中の `<!channel>` が text、コードの中の `<@U1>` は `<\@U1>`。3 つとも要素の種類は `link`・`text` だけ（`broadcast`・`user`・`channel` 無し）。
 - 割り目 1（実装の後）: 訊いた → 「ここで割る」（2026-12-15）。再開は worktree の中で `/clear` → `/dev-loop:dev-loop 168` → 手順 5（Verifier 1 パス目）から。実装のコミットは d5827dd。
-- Verifier 1 パス目: 未
-- `/code-review` 1 パス目: 未
+- 1 パス目の起点（指摘対応の 0 行の判定）: このコミットの直後の HEAD（下の行に SHA を書く）
+- Verifier 1 パス目: 起動（dev-loop:dev-loop-verifier・sonnet）。報告のファイル `/private/tmp/claude-503/s/886683306439/scratchpad/gate-168-verifier-1-20261215T092732Z.md`
+- `/code-review` 1 パス目: 報告のファイル `/private/tmp/claude-503/s/886683306439/scratchpad/gate-168-code-review-1-20261215T092732Z.md`
 - 交絡を潰した手順: 実験あり（手順 2 の逃がし方の調べ）。陽性対照: 今の形 `\<!channel>`・`\<@U…>` で `broadcast`・`user` が出ることを同じ観測点で見た。観測窓: 送った直後（2 秒後）の `conversations.replies`。
 
 ```dev-loop-gates
