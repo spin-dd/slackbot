@@ -113,7 +113,9 @@ export function createRealHttp(env: Env = process.env): HttpClient {
   assertRealAllowed(env, "HTTP の口");
   return {
     async request(req) {
-      const init: RequestInit = { method: req.method, headers: { ...req.headers }, signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) };
+      // 時間の上限と、呼ぶ側の打ち切りの合図（C5 の止める知らせ。#174）の、先に立ったほうで打ち切る。
+      const timeout = AbortSignal.timeout(HTTP_TIMEOUT_MS);
+      const init: RequestInit = { method: req.method, headers: { ...req.headers }, signal: req.signal === undefined ? timeout : AbortSignal.any([timeout, req.signal]) };
       if (req.body !== undefined) init.body = req.body;
       const res = await fetch(req.url, init);
       return { status: res.status, body: await res.text() };
