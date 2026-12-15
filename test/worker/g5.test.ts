@@ -4,11 +4,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AFTER_BUDGET_MS, type RequestRecord } from "../../worker/src/reception.js";
-import { cutReply, cutText } from "../../worker/src/text.js";
+import { cutReply, cutText, followUpBody, REPLIES } from "../../worker/src/text.js";
 import { WORK_ACCOUNT_LOGIN, WORK_RUN_NAME, WORK_WORKFLOW_PATH } from "../../worker/src/workflow.js";
 import * as pc from "../../src/journal.js";
 import { scheduledTick } from "./fakes.js";
-import { bodyOf, comments, deliver, githubRequest, mentionPayload, posts, REPO, requestRecord, setup, slackBehavior, slackRequest, type Setup } from "./g1-helpers.js";
+import { BOT, bodyOf, comments, deliver, githubRequest, mentionPayload, posts, REPO, requestRecord, setup, slackBehavior, slackRequest, type Setup } from "./g1-helpers.js";
 
 const TS = "1700000000.000100";
 
@@ -103,6 +103,47 @@ test("G5-2: 上限で止まった知らせで打ち切った課題には、動�
   await runCompleted(s, r, "cancelled");
   assert.equal((await requestRecord(s)).state, "打ち切った");
   assert.equal(await s.receptionist.activeRequestFor(REPO, r.issue!.number), undefined, "続きの依頼を断る理由が残らない（G4 はこれで断るかを決める）");
+});
+
+test("G5-2: 上限で止まった（`cancelled`・`timed_out`）課題のスレッドで続きを頼むと、断られずに続きの依頼のコメントと作業を頼むコメントが付き、スレッドに受け付けたことが返る", async () => {
+  for (const conclusion of ["cancelled", "timed_out"]) {
+    const s = setup();
+    const r = await working(s);
+    const n = r.issue!.number;
+    const F1 = "1700000000.000200";
+    const F2 = "1700000000.000300";
+    // 陽性対照: 止まった知らせが届く前の続きの依頼は、同じ課題に動いている依頼があるので断られる（コメントも作業も付かない）。
+    const beforeRefused = { c: comments(s).length, p: posts(s).length };
+    await deliver(s, await slackRequest(mentionPayload({ ts: F1, thread_ts: TS, text: `<@${BOT}> 続きをして` })));
+    assert.equal((await requestRecord(s, F1)).state, "断った", conclusion);
+    assert.equal(comments(s).length, beforeRefused.c, `${conclusion}: 断った依頼にはコメントを付けない`);
+    assert.ok(posts(s).slice(beforeRefused.p).some((p) => p["text"] === REPLIES.refused), `${conclusion}: 止まる前は断られる`);
+
+    await runCompleted(s, r, conclusion);
+    assert.equal((await requestRecord(s)).state, "打ち切った", conclusion);
+
+    const before = { c: comments(s).length, p: posts(s).length };
+    const h = await deliver(s, await slackRequest(mentionPayload({ ts: F2, thread_ts: TS, text: `<@${BOT}> 続きをして` })));
+    assert.equal(h.response.status, 200, conclusion);
+    const added = comments(s).slice(before.c);
+    assert.equal(added.length, 2, `${conclusion}: 続きの依頼のコメントと作業を頼むコメント`);
+    for (const c of added) assert.equal(c.path, `/repos/${REPO}/issues/${n}/comments`, conclusion);
+    const permalink = `https://example.slack.com/archives/${String(r.channel)}/p${F2.replace(".", "")}`;
+    assert.equal(bodyOf(added[0]!)["body"], followUpBody(" 続きをして", permalink), conclusion);
+    assert.match(bodyOf(added[1]!)["body"]!, /^@claude /, `${conclusion}: 作業を頼むコメント`);
+    const next = await requestRecord(s, F2);
+    assert.equal(next.state, "作業中", conclusion);
+    assert.equal(next.threadTs, TS, conclusion);
+    assert.deepEqual(next.issue, r.issue, conclusion);
+    assert.equal(next.workCommentId, s.github.comments.get(n)!.at(-1)!.id, conclusion);
+    const texts = posts(s)
+      .slice(before.p)
+      .map((p) => String(p["text"] ?? p["markdown_text"]));
+    assert.ok(!texts.includes(REPLIES.refused), `${conclusion}: 断られない`);
+    assert.equal(texts.length, 1, conclusion);
+    assert.match(texts[0]!, new RegExp(`^課題 #${n} に続きの依頼を書きました <https://`), conclusion);
+    assert.equal(s.deps.github.calls.filter((c) => c.method === "POST" && /\/issues$/.test(c.path)).length, 1, `${conclusion}: 課題は立て直さない`);
+  }
 });
 
 test("G5-3: 結果を返した依頼に止まった知らせが届いても何もしない", async () => {
