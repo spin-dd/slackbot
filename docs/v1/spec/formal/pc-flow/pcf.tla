@@ -10,6 +10,8 @@
    （時間の上限の打ち切りは 1 回だけ試み、止まるときの打ち切りは届かなかったときだけ次の起動で 1 回試みる）。
    CutIssueOwed は、止まるときに課題へ書けなかった打ち切りを、次の起動で試みたことを見る形に直した（試みの回数 cutIA で見る）。
    性質の根拠の行を、周 13 の 1 回目のあとの request.md（fix1 の直しで行がずれた）に合わせ直した（動きは変えていない）。
+   周 14 の 1 回目で足した: 終わりの状態の依頼に後から付いた結果のコメントはスレッドに返さない（NoReplyAfterEnd。request.md:84）。
+   CutIssueOwed のコメントを定義に合わせ直し、止めようとした試みを状態の遷移に入れない理由を書き直した（動きは変えていない）。
    根拠: request.md「共通」の「依頼の状態」（30-73 行）・F1〜F5 の「状態遷移」・F5 の「エラー」「測る値」・決定表 3〜7・13・15 行目。
    状態: none 届いていない・acc 受け付けた・wrote 課題に書いた・run 対応中・done 結果を返した・cut 打ち切った・fail 失敗した・ref 断った・
    lost 課題を立てる前に bot が止まり拾わない（Q-S-003）。返す文の違いはモデルにしない（Q-S-060）。
@@ -249,9 +251,11 @@ AliveAlways == TRUE
 (* 結果を返す: 上限までに付いた結果のコメントを見つけた（F3・F5「測る値」）。返した回数を数える。
    見つけたのが上限の後でもよい（request.md:413・:630・F5-11・F5-13）。
    結果のコメントを後からもう 1 度見つけても（F3-5）、依頼がもう「対応中」でなければ返さない。
-   cfg で ReplyAgain <- ReplyAgainAlways と置き換えた形（結果を返した依頼にも、見つけるたびに返す）を陽性対照にする *)
+   cfg で ReplyAgain <- ReplyAgainAlways と置き換えた形（結果を返した依頼にも、見つけるたびに返す。ReplyOnce が見る）と、
+   ReplyAgain <- ReplyAgainCut と置き換えた形（打ち切った依頼に後から付いた結果のコメントも返す。request.md:84・F5-18。NoReplyAfterEnd が見る）を陽性対照にする *)
 ReplyAgain(s) == FALSE
 ReplyAgainAlways(s) == s = DONE
+ReplyAgainCut(s) == s = CUT
 Result(r) ==
   /\Alive
   /\posted[r]
@@ -293,7 +297,7 @@ Cut(r) ==
   /\UNCHANGED <<posted, onTime, exp, why, dup, issueN, comN, busyAt, up, stops, runN, replyN, cutDue, cutIDue, ev>>
 
 (* 結果を返した後も動く local の実行を、上限を過ぎた時点で止める（止められなければこの 1 歩は起きない。request.md:594・決定表 15 行目）。
-   止めようとしたかは、止められなかったときと状態が同じで区別できないので、性質にしない（置いた前提の「モデルの外」） *)
+   止めようとした試みは状態の遷移に入れず、モデルは状態の遷移だけを見る（Q-S-060）。試みはテスト F5-16・F5-17・F7-10・F7-19 で見る（置いた前提の「モデルの外」） *)
 Reap(r) ==
   /\up
   /\Local(Chan(r))
@@ -313,7 +317,7 @@ Die(r) ==
 (* bot が止まる（1 回まで）。課題に書いた・対応中は打ち切った、受け付けたは拾わない（request.md:51・:215）。
    課題を作っている途中の受け付けたは 10 秒まで課題が立つのを待つ（:53-56・Q-D-090）——待つ間に課題が立てば課題に書いたに進んで打ち切るので、
    「課題に書いた」にする歩（Write）が Stop の前に起きる実行順で表し、Stop の歩そのものは受け付けたを拾わない。
-   local の実行は止めようとし、異常終了では残りうる（request.md:59-65）。止めようとしたかは状態から区別できない（置いた前提の「モデルの外」）。
+   local の実行は止めようとし、異常終了では残りうる（request.md:59-65）。止めようとした試みは状態の遷移に入れず（Q-S-060）、テスト F5-16・F5-17・F7-10・F7-19 で見る（置いた前提の「モデルの外」）。
    止まるときにスレッドへ返せた依頼にはそのとき「打ち切った」を返し、返せなかった依頼は次の起動で返す（request.md:68-69）。試みは cutA を 1 増やす（届いたかに依らない）。
    課題にも同じ時点で「打ち切った」を書き、書けなかった依頼は次の起動で書く（:70-71）。書けたかはスレッドと別に選ぶ（IssueIndep が真のとき）。試みは cutIA を 1 増やす。
    cfg で StopSt を置き換えた形（止まるときの結果を壊す）・StopClears <- StopClearsNo（返せた・書けた依頼も次の起動で返す・書く約束を残す）・
@@ -340,7 +344,7 @@ Stop ==
   /\cutKind' = [m \in Msgs |-> IF (st[m] # CUT) /\(StopSt(st[m]) = CUT) THEN STOPC ELSE cutKind[m]]
   /\UNCHANGED <<posted, onTime, exp, why, dup, issueN, comN, busyAt, runN, replyN, ev>>
 
-(* bot を起動し直す。残った local の実行を止めようとし、止められないこともある（request.md:63-65。止めようとしたかは状態から区別できない）。
+(* bot を起動し直す。残った local の実行を止めようとし、止められないこともある（request.md:63-65。止めようとした試みは状態の遷移に入れず、テストで見る。Q-S-060）。
    止まるときに返せなかった「打ち切った」を、次の起動で 1 度返そうとする（課題に書けなかった依頼も同じ）。返せなくても、もう書き直さない（request.md:69-72）。
    試みは cutA・cutIA を 1 増やす（届いたかに依らない）。cutKind は、止まるときに打ち切った依頼（stopc）だけを stopt にする（上限で打ち切った依頼の理由は変えない）。
    cfg で BootOwes <- BootOwesAllCut（打ち切った依頼を全部、起動し直しで返し直す。request.md:130）・
@@ -424,8 +428,8 @@ CutIssueOnce == \A m \in Msgs : cutIN[m] <= 1
    2 回目の試みは、止まるときに打ち切って課題へ書けなかった依頼に、次の起動の 1 回だけ。上限で打ち切った依頼にも、書けた依頼にも、起動し直しで書き直さない *)
 CutIssueTry == [][\A m \in Msgs : (cutIA'[m] > cutIA[m]) => ((cutIA[m] = 0) \/((cutKind[m] = STOPC) /\(cutIN[m] = 0) /\(~up) /\up'))]_vars
 (* CutIssueOwed（request.md:71-72・F7-6・F7-7）: 止まるときに打ち切った依頼は、課題に書けたか、書けなければ次の起動で書こうとした。
-   起動し直した後に、止まるときに打ち切った依頼で、課題に書けておらず次の起動でも書こうとしていない（試みが 1 回で、約束が残っていない）ものは無い。
-   次の起動でも書けなければ、もう書き直さない（:72）。止まるときに約束を残さない作り（書けなかったのに次の起動で書かない）も、約束を消し忘れる作りも見る *)
+   起動し直した後に、止まるときに打ち切った依頼で、課題に書けておらず（cutIN が 1 でなく）、次の起動での試みも無い（cutIA が 2 でない）ものは無い。
+   見るのは、止まるときに約束を残さない作り（pcf_c_cutissuelost）と、次の起動で書かない作り（pcf_c_cutissueowed）である。約束を消し忘れて書き直す作りは CutIssueOnce・CutIssueTry が見る *)
 CutIssueOwed == \A m \in Msgs : ((cutKind[m] \in { STOPC, STOPT }) /\up) => ((cutIN[m] = 1) \/(cutIA[m] = 2))
 (* F2「エラー」request.md:304-305・F2-5: local では、結果のコメントを付けずに終わったと分かったら、すぐ失敗にする *)
 LocalNoResultFails == \A m \in Msgs : ((ev[m] = EVNORES) /\Local(Chan(m))) => (st[m] = FAIL)
@@ -450,4 +454,7 @@ DownQuiet == [][(~up) => (st' = st)]_vars
 CutOnTime == [][\A m \in Msgs : ((st[m] # CUT) /\(st'[m] = CUT)) => (exp[m] \/(up /\(~up')))]_vars
 (* 必ず終わる（request.md:35-36） *)
 Termination == \A m \in Msgs : (st[m] \in Active) ~> (st[m] \in Ends)
+(* NoReplyAfterEnd（request.md:84・:413・F3-6・F5-18）: 終わりの状態の依頼に後から付いた結果のコメントは、見つけてもスレッドに返さない。
+   結果を返すのは対応中の依頼が結果を返したに進む 1 歩だけで、結果を返したことのある依頼は結果を返したの状態にいる（打ち切った・失敗した・断ったの依頼には返していない） *)
+NoReplyAfterEnd == \A m \in Msgs : (replyN[m] >= 1) => (st[m] = DONE)
 ====

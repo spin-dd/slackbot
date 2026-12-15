@@ -1,11 +1,12 @@
 ---- MODULE cf ----
 (* クラウドの形の依頼の状態の遷移（v1・周 9。Q-S-058 断る・Q-S-060 状態の遷移だけ）。周 12 の 1 回目で、終わりの返信を 1 回だけにする性質（ReplyOnce）・
    見回りは待つ時間を過ぎた後だけ（PatrolOnTime）・断った依頼は課題もコメントも書かない（RefNoWrite）を足し、TerminalStable の例外を失敗した発言の再送の歩だけに絞った。
-   周 13 の 2 回目: 作業が書いたコメントだけを結果にし、ほかの人の印の付いたコメントは返さない（cloud.md:66-67・Q-S-067）を足した（第三者のコメント fake・
-   性質 WorkOnlyResult。既定は第三者のコメントが起きない FakeOn が偽で、状態の数を増やさない）。性質の根拠の行とコメントの行を、fix1 の直し（cloud.md の行がずれた）の後の本文に合わせ直した。
+   周 13 の 2 回目: 作業が書いたコメントだけを結果にし、ほかの人の印の付いたコメントは返さない（cloud.md:65-67・Q-S-067）を足した（第三者のコメント fake・
+   性質 WorkOnlyResult。既定は第三者のコメントが起きない FakeOn が偽で、状態の数を増やさない）。
+   周 14 の 2 回目: コメントの cloud.md の行番号を、G2-11 などを足した後の今の本文に合わせ直した（動きは変えていない）。
    根拠: cloud.md「共通」の「依頼の状態」（35-57 行）・G1〜G5 の「状態遷移」「エラー」「呼ぶ側の分岐」・G2「測る値」・決定表 8〜11・14・16 行目。
    状態: none 届いていない・acc 受け付けた・wrote 課題に書いた・work 作業中・done 結果を返した・cut 打ち切った・fail 失敗した・ref 断った。
-   返す文の違いと、失敗の文を課題に書くか（続きの依頼では課題に書かない。cloud.md:412・Q-D-050）はモデルにしない（Q-S-060。依頼の状態を変えない）。
+   返す文の違いと、失敗の文を課題に書くか（続きの依頼では課題に書かない。cloud.md:414・Q-D-050）はモデルにしない（Q-S-060。依頼の状態を変えない）。
    依頼 m1: 課題 i1 の新しい依頼 / m2・m3: i1 への続きの依頼 / m4: 課題 i2 の新しい依頼。Msgs に入れたものだけ動く。
    書き方の注: 演算子の後ろに空白を置かない形（/\x）で書いている。意味は通常の書き方と同じ。 *)
 EXTENDS Naturals, FiniteSets
@@ -64,7 +65,7 @@ ghost == <<endBy, hit, cmSeen, endN>>
 (* run: その依頼の workflow の実行（none・queued・running・nostart 起動しない・ended）。evt: 受付に届く前の終わりの知らせ（none か ok・cancel・bad）。
    cm: 課題に、作業（claude-code-action）が書いた、その依頼の印の付いた結果のコメントがある。ask: 作業を頼むコメントを付けた数。halted: 受付の応答の後の処理が途中で止まった。
    waited: 待つ時間（60 分）を過ぎた。why: 失敗の理由（課題・コメントを作れなかった issue・ほか other）。dup: 同じ発言の再送が届いた（1 回まで）。
-   fake: 作業のリポジトリにコメントできるほかの人（第三者）が、その依頼の印と要約の目印を付けたコメントを、課題に付けた（FakeOn が真のときだけ起きる）。結果のコメントにはしない（cloud.md:66-67）。
+   fake: 作業のリポジトリにコメントできるほかの人（第三者）が、その依頼の印と要約の目印を付けたコメントを、課題に付けた（FakeOn が真のときだけ起きる）。結果のコメントにはしない（cloud.md:65-67）。
    busyAt・endBy・hit・cmSeen・endN: 幽霊（断るかを決めた時点の課題の様子・状態を変えた知らせの種類か見回り（patrol）・無関係な実行の知らせで状態を変えた・
    終わりの知らせを受けて状態を変えた時点で、課題に作業が書いた印の付いた結果のコメントがあったか。知らせを受けた後に cm が変わっても動かない・
    知らせか見回りで依頼を終わらせてスレッドへ終わりの返信を書いた回数）。
@@ -188,7 +189,7 @@ PostC(r) ==
   /\cm' = [cm EXCEPT ![r] = TRUE]
   /\UNCHANGED <<st, run, evt, renoted, lost, strays, fake, ask, halted, waited, why, dup, issueN, comN, busyAt, ghost>>
 
-(* 作業のリポジトリにコメントできる第三者が、その依頼の印と要約の目印を付けたコメントを課題に付ける（cloud.md:66-67・G3-19・Q-S-067。1 件の依頼に 1 回まで）。
+(* 作業のリポジトリにコメントできる第三者が、その依頼の印と要約の目印を付けたコメントを課題に付ける（cloud.md:65-67・G3-19・Q-S-067。1 件の依頼に 1 回まで）。
    FakeOn が偽（既定）なら起きない。cfg で FakeOn <- FakeOnTrue と置き換えた本体 cf_tp と到達の確かめが、第三者のコメントがある実行を検査する *)
 FakeOn == FALSE
 FakeOnTrue == TRUE
@@ -224,7 +225,7 @@ Lose(r) ==
   /\evt' = [evt EXCEPT ![r] = NONE]
   /\UNCHANGED <<st, run, cm, renoted, strays, fake, ask, halted, waited, why, dup, issueN, comN, busyAt, ghost>>
 
-(* 受付が、結果のコメントを読んで、あるとみなすか。作業が書いたコメントだけを結果のコメントにする（cloud.md:66-67）。
+(* 受付が、結果のコメントを読んで、あるとみなすか。作業が書いたコメントだけを結果のコメントにする（cloud.md:65-67）。
    cfg で FakeCounts <- FakeCountsOn と置き換えた形（第三者が印を付けたコメントも結果のコメントにする）を陽性対照にする *)
 FakeCounts == FALSE
 FakeCountsOn == TRUE
@@ -249,7 +250,7 @@ HandleEnd(r) ==
     ELSE UNCHANGED <<st, endBy, cmSeen, endN, why>>
   /\UNCHANGED <<run, cm, renoted, lost, strays, fake, ask, halted, waited, dup, issueN, comN, busyAt, hit>>
 
-(* 作業を頼むコメントで起動した実行でない実行の終わりの知らせが届く（1 回まで。G2「エラー」・G2-7）。
+(* 作業を頼むコメントで起動した実行でない実行の終わりの知らせが届く（1 回まで。G2「エラー」・G2-7・G2-11）。
    StrayIgnore なら何もしない。偽なら作業中の依頼の知らせと取り違える *)
 Stray(i) ==
   /\strays < 1
@@ -312,23 +313,23 @@ AskOnce == \A m \in Msgs : ask[m] <= 1
 (* RefNoWrite（cloud.md:44）: 断った依頼は、課題にコメントを付けない（新しい依頼は断らないので、課題も立てない） *)
 RefNoWrite == \A m \in Msgs : (st[m] = REF) => ((issueN[m] = 0) /\(comN[m] = 0))
 (* 知らせの種類と終わりの状態が両向きに合う（G2・G3・G5）。
-   EndRight（G5・cloud.md:517）: 取り消し・時間切れの知らせで終わった依頼は打ち切った。打ち切ったで終わるのは取り消し・時間切れの知らせのときだけ *)
+   EndRight（G5・cloud.md:519）: 取り消し・時間切れの知らせで終わった依頼は打ち切った。打ち切ったで終わるのは取り消し・時間切れの知らせのときだけ *)
 EndRight == \A m \in Msgs : ((endBy[m] = KCANCEL) => (st[m] = CUT)) /\((st[m] = CUT) => (endBy[m] = KCANCEL))
 (* BadFails（G2・cloud.md:234）: 成功でも取り消しでも時間切れでもなく終わった作業の依頼は失敗した *)
 BadFails == \A m \in Msgs : (endBy[m] = KBAD) => (st[m] = FAIL)
-(* ResultReturned（G3・cloud.md:339）: 成功の知らせを受けた時点で結果のコメントがあれば結果を返した。結果を返したのは、成功の知らせで結果のコメントがあったときだけ *)
+(* ResultReturned（G3・cloud.md:340）: 成功の知らせを受けた時点で結果のコメントがあれば結果を返した。結果を返したのは、成功の知らせで結果のコメントがあったときだけ *)
 ResultReturned == \A m \in Msgs : (st[m] = DONE) <=> ((endBy[m] = KOK) /\cmSeen[m])
 (* NoResultFails（G2・cloud.md:238）: 成功の知らせを受けた時点で結果のコメントが無ければ失敗した *)
 NoResultFails == \A m \in Msgs : ((endBy[m] = KOK) /\(~cmSeen[m])) => (st[m] = FAIL)
-(* WorkOnlyResult（cloud.md:66-67・G3-19・Q-S-067）: 結果を返した依頼には、作業が書いた印の付いたコメントがあった。第三者が付けた印の付いたコメントだけでは、結果を返さない
+(* WorkOnlyResult（cloud.md:65-67・G3-19・Q-S-067）: 結果を返した依頼には、作業が書いた印の付いたコメントがあった。第三者が付けた印の付いたコメントだけでは、結果を返さない
    （cmSeen は作業が書いたコメントの有無。受付が結果のコメントとみなしたかとは別に持つ） *)
 WorkOnlyResult == \A m \in Msgs : (st[m] = DONE) => cmSeen[m]
-(* ReplyOnce（G3・cloud.md:349。G5・cloud.md:527 も同じ）: GitHub が同じ知らせを送り直しても、利用者が workflow をやり直しても、
+(* ReplyOnce（G3・cloud.md:350。G5・cloud.md:529 も同じ）: GitHub が同じ知らせを送り直しても、利用者が workflow をやり直しても、
    スレッドには終わりの返信（結果・打ち切った・失敗）を 1 回だけ書く *)
 ReplyOnce == \A m \in Msgs : endN[m] <= 1
 (* PatrolOnTime（cloud.md:55-56・G2 の境界の細部）: 見回りが失敗にするのは、待つ時間を過ぎた依頼だけ *)
 PatrolOnTime == \A m \in Msgs : (endBy[m] = PATROL) => waited[m]
-(* 無関係な実行の知らせで依頼を終わらせない（G2「エラー」cloud.md:237・G2-7） *)
+(* 無関係な実行の知らせで依頼を終わらせない（G2「エラー」cloud.md:237・G2-7・G2-11） *)
 NoStrayEnd == \A m \in Msgs : ~(hit[m] /\(st[m] \in Ends))
 (* 終わりの状態から戻らない。例外は、課題か続きの依頼のコメントを作れずに失敗した発言の再送で受け付け直す 1 歩だけ（cloud.md:37・:125・:417）。
    受け付け直した発言は新しい依頼として、届いた時点で受け付けるか断るかを決める（受け付けた・断った）。

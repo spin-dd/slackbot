@@ -39,8 +39,8 @@ NoReacceptStep == [][~(\E m \in Msgs : (st[m] = FAIL) /\(why[m] = ISSUE) /\(st'[
 NoPatrolLateStep == [][~(\E m \in Msgs : (endBy[m] = PATROL) /\(evt[m] # NONE) /\(evt'[m] = NONE) /\(lost' = lost))]_vars
 (* scope.md:77: 待つ時間を過ぎた後・見回りの前に届いた成功の知らせで、結果を返した（この順がモデルに含まれる） *)
 NoWaitDone == ~(\E m \in Msgs : (st[m] = DONE) /\waited[m])
-(* G3-19（cloud.md:66-67・Q-S-067）: 第三者の印の付いたコメントがあるのに、作業の結果のコメントを返した（作業のコメントが第三者のコメントより後に付いた） *)
+(* G3-19（cloud.md:65-67・Q-S-067）: 第三者の印の付いたコメントがあるのに、作業の結果のコメントを返した（作業のコメントが第三者のコメントより後に付いた） *)
 NoFakeDone == ~(\E m \in Msgs : fake[m] /\(st[m] = DONE))
-(* G3-19・G3-7（cloud.md:66-67・Q-S-067）: 第三者の印の付いたコメントだけがあり、作業の結果のコメントが無いまま成功の知らせを受けて、失敗した *)
+(* G3-19・G3-7（cloud.md:65-67・Q-S-067）: 第三者の印の付いたコメントだけがあり、作業の結果のコメントが無いまま成功の知らせを受けて、失敗した *)
 NoFakeFail == ~(\E m \in Msgs : fake[m] /\(endBy[m] = KOK) /\(~cmSeen[m]) /\(st[m] = FAIL))
 ====
