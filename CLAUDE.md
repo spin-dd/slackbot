@@ -36,6 +36,23 @@ python3 tools/style-review-pptx.py build/req-loop/qa-review.pptx
 - `tools/style-review-pptx.py` は配色・見出しの帯・ページ番号・フォントだけを変え、質問・選択肢・推奨の文は変えない。
 - 出力先は既定のまま `build/req-loop/qa-review.pptx`（commit しない）。
 
+## autopilot の速度・待ちの記録
+
+autopilot の速度・待ち・費用の課題を扱う（調べる・起票する）ときは、次を先に読む。指示が無くても読む:
+
+- 外側のループの起動の記録 `.claude/plans/spec-autopilot-v1-loop/`（stream-json の `written_at` から段ごとの時間を出す）
+- 判定役の記録の表 `spec-review/v1-judges.csv`（`python3 <spec-loop の根>/scripts/judge-runs.py summary spec-review` で判定役 × モデルごとに数える。`summary` は秒を出さないので、時間は表の `秒` の列を回・レビューごとに足す）
+- 形式検査の記録 `docs/v1/spec/formal/*/README.md` の `検査の重さ` と、対象ごとの `.cfg` の本数
+- 起動の記録の中の `キャッシュから` の件数と `permission_denied` の件数（拒まれたコマンドの形も）
+
+`<spec-loop の根>` は `~/.claude/plugins/cache/claude-code-setup/spec-loop/` の下の最新の版のディレクトリ（`tools/autopilot/run.sh` と同じ選び方）。
+
+速度改善の案を hdknr/claude-code-setup に起票するときは:
+
+- 数字ごとに、どの記録から測ったかを書き、推定と実測を分ける
+- #1980・#1981 で扱った案（判定役の並列・TLC のキャッシュの既定・時間切れの状態遷移図・Bash の形・--wait の区切り・TLC の作業ディレクトリ）は、効いたか・残ったかとして書き、同じ案を新しく出さない
+- 起票の前に本文を見せて確認を取る
+
 ## 実装（TypeScript の npm パッケージ）
 
 - ソースは `src/`、テストは `test/`。Node.js 22 以上（`package.json` の `engines`）。
@@ -107,8 +124,10 @@ CI（`.github/workflows/ci.yml`）も同じ形で回す: PR と main への push
   `worker/src/` から `worker/src/` の外を読み込まない（配る物には `worker/src` だけを含める。C5）。直の呼び出しの走査は、ほかのオブジェクトのメソッドの `stub.fetch(…)` を見ない。
 - **作業の終わり（G2）は GitHub の `workflow_run` の `completed` の知らせで受ける**（`Receptionist.workflowRunCompleted`。読み方は `worker/src/workflow.ts`）。どの依頼の作業かは、workflow の雛形の `run-name`（`workflow.ts` の `WORK_RUN_NAME`。課題の番号と作業を頼むコメントの ID）を評価した `workflow_run.display_title` で引く——**雛形（D1）はこの文字列をそのまま写し、`workflow.ts` の `WORK_WORKFLOW_PATH`（`.github/workflows/slackbot.yml`）に置き、`issue_comment` でだけ起動する**（受付はほかの置き場所・ほかのイベントの実行を引かない）。
   作業を頼むコメントの ID は依頼の記録（`workCommentId`）に残す。知らせへの応答は先に返し、課題のコメントを読むのは応答の後（`after`）。見回りは `作業中` の依頼も、作業を頼むコメントの時刻（無ければ `作業中` に進めた時刻）から待つ時間を数えて失敗にする。
-  結果のコメントは、印を含み、作業のアカウント（`WORK_ACCOUNT_LOGIN`）が書き、作業を頼むコメントでないもの。取り消し・時間切れは G5 が受ける。
+  結果のコメントは、印を含み、作業のアカウント（`WORK_ACCOUNT_LOGIN`）が書き、作業を頼むコメントでないもの。取り消し・時間切れ（G5）は `Receptionist.cutWork` が `作業中` の依頼だけを `打ち切った` にし、書き換えた側だけがスレッドと課題に「打ち切った」（`worker/src/text.ts` の `cutReply`・`cutText`。PC の形の `src/journal.ts` の写し）を 1 回ずつ書く（送り直さない）。
 - **結果を返す（G3）は `Receptionist.returnResult`**——応答の後に処理を続けられる長さ（`AFTER_BUDGET_MS` の 30 秒。cloud.md の設計メモ）を予算に、課題のコメントを期限つきで読み直し（`READ_*`）、リンクと 3 行の要約（受付の秘密を伏せた後）を `markdown_text` で返し、届かなければ送り直す（`REPLY_*`）。返信の文（`worker/src/result.ts`）は PC の形の `src/result.ts` の写し——片方を直したらもう片方も直す（`test/worker/text.test.ts` が比べる）。待つのは時計の口の `sleep`（取り消せる）で、偽の時計（`FakeClock`）は既定で次の `setImmediate` に時計を進めて返し、`autoSleep = false` なら `advance` まで返さない。
+- **続きの依頼（G4）は `Receptionist` の `acceptFollowUp`（判定と記録。順番待ちの中）と `proceedFollowUp`（応答の後）**——課題のあるスレッドへのメンションを、親の記録のリポジトリが今の設定と同じときだけ続きの依頼にし、同じ課題に動いている依頼（`activeRequestFor`）があれば `断った` の記録を残して「断った」を 1 回返す。
+  続きの依頼の記録は `threadTs` が `ts` と違い、受け付けた時から親の課題を持つ。課題に書いたか（失敗の文を課題に書くか・見回りが受け付け直しの印を付けるか）は `writtenOnIssue`（続きの依頼は続きの依頼のコメントを付けたか）で決める。返信・`作業中`・作業を頼むコメントの段（`requestWork`）は G1 と分け合う。文（`worker/src/text.ts` の `REPLIES.refused`・`followUpWritten`・`followUpBody`・`workComment` の続きの依頼の形）は PC の形の写し（`text.test.ts` が比べる）。
 - **本物の Cloudflare に繋がない。** `wrangler deploy`・`wrangler dev --remote`・本物のトークンでの API の呼び出しを、テストでも手元の確かめでもしない（deploy は利用者が `spin-slackbot cloud deploy` で行う）。
 - **秘密（`SLACK_BOT_TOKEN`・`SLACK_SIGNING_SECRET`・`GITHUB_TOKEN`・`GITHUB_WEBHOOK_SECRET`）は Worker の secrets で渡し、受付のコードと `wrangler` の設定ファイルに書かない。** 読む口は `worker/src/env.ts` の `readSecrets`。`wrangler` の設定ファイル（`wrangler.toml`・`wrangler.json`・`wrangler.jsonc`。`worker/wrangler.json` を含む）に秘密の名前の値かトークンの形の値があると `test/worker/secrets.test.ts` が落ちる。wrangler の手元の秘密のファイル（`.dev.vars`）は `.gitignore` に入れてある。
 

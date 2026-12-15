@@ -611,7 +611,7 @@ test("G1-24: 前の回と受け付け直した回がどちらも発言へのリ�
   assert.equal(r.issue?.number, 101);
 });
 
-test("G1-24: 課題を立てている間に見回りが失敗にし、課題が立つ前に同じ発言が送り直されたら受け付け直し、後から立った課題は記録せず失敗の文だけを書く（Q-D-101・#119）", async () => {
+test("G1-36: 課題を立てている間に見回りが失敗にし、課題が立つ前に同じ発言が送り直されたら受け付け直し、後から立った課題は記録せず失敗の文だけを書く（Q-D-101・#119）", async () => {
   const s = setup();
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
@@ -643,10 +643,12 @@ test("G1-24: 課題を立てている間に見回りが失敗にし、課題が�
   assert.ok(!bodyOf(late[0]!)["body"]!.includes("@claude"), "#102 に作業を頼まない");
   const texts = posts(s).map((p) => String(p["text"]));
   assert.equal(texts.length, 2, "スレッドには見回りの失敗の文と「課題 #101 を作りました」だけ");
+  assert.match(texts[0]!, /依頼を課題にできませんでした/, "見回りの失敗の文");
+  assert.equal(texts[1], `課題 #101 を作りました <https://github.com/${REPO}/issues/101>`);
   assert.ok(texts.every((t) => !t.includes("#102")));
 });
 
-test("G1-24: 課題を立てている間に見回りが失敗にし、同じ発言を受け付け直した後に前の課題の作成が失敗で戻っても、新しい回の依頼を失敗にしない（#119）", async () => {
+test("G1-37: 課題を立てている間に見回りが失敗にし、同じ発言を受け付け直した後に前の課題の作成が失敗で戻っても、新しい回の依頼を失敗にしない（Q-D-101・#119）", async () => {
   const s = setup();
   const gates: Array<() => void> = [];
   const original = s.deps.github.respond;
@@ -862,16 +864,6 @@ test("受付: 設定が読めなければ反応せず、理由をログに残す
   assert.deepEqual(s.deps.github.calls, []);
   assert.deepEqual(s.deps.slack.calls, []);
   assert.ok(s.logger.lines.some((l) => l.includes("設定が読めない")));
-});
-
-test("受付: 課題のあるスレッドのメンション（続きの依頼・G4）は、G1 では何も書かずログに残す", async () => {
-  const s = setup();
-  await deliver(s, await slackRequest(mentionPayload()));
-  const before = posts(s).length;
-  await deliver(s, await slackRequest(mentionPayload({ ts: "1700000000.000900", thread_ts: "1700000000.000100", text: `<@${BOT}> 続き` })));
-  assert.equal(posts(s).length, before);
-  assert.equal(issueCreates(s).length, 1);
-  assert.ok(s.logger.lines.some((l) => l.includes("続きの依頼")));
 });
 
 test("受付: chat.getPermalink は form の本文で送り、chat.postMessage は JSON の本文で送る", async () => {

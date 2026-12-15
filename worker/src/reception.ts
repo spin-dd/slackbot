@@ -4,12 +4,14 @@
 // 見回り（Cron Triggers）は、応答の後の処理が途中で止まった `受け付けた`・`課題に書いた` の依頼と、作業の終わりの知らせが来ないまま
 // 待つ時間を過ぎた `作業中` の依頼（G2）を失敗にする。GitHub の作業の終わりの知らせ（workflow_run）は G2 が受け、応答の後に処理する。
 // 作業が成功で終わったら（G3）、課題のコメントを読み直しつつ結果のコメントを見つけ、リンクと 3 行の要約（伏せた後）をスレッドに返し、届かなければ送り直す。
+// 課題のあるスレッドへのメンション（G4）は続きの依頼として、同じ課題に動いている依頼が無ければ課題にコメントして作業を頼み、あれば断る。
+// 作業が取り消しか時間切れで終わったら（G5）、依頼を `打ち切った` にし、スレッドと課題に「打ち切った」を 1 回ずつ書く（送り直さない）。
 // 外の世界は口（deps.ts の WorkerDeps）だけを通して呼ぶ。
 import type { ScheduledTick, WorkerDeps } from "./deps.js";
 import { errorText, redact, type Logger } from "./log.js";
 import { codePoints, RESULT_REPLY_LIMIT, resultHeadline, resultReplyText, summaryLines } from "./result.js";
 import type { ChannelSetting, SettingsResult } from "./settings.js";
-import { failedReply, failedText, isBlank, issueBody, issueTitle, REPLIES, requestText, resultMarker, workComment } from "./text.js";
+import { cutReply, cutText, failedReply, failedText, followUpBody, isBlank, issueBody, issueTitle, REPLIES, requestText, resultMarker, workComment } from "./text.js";
 import { findResultComment, parseWorkRunName, readIssueComments, readWorkflowRun, workOutcome, type IssueCommentLike, type WorkflowRunCompleted } from "./workflow.js";
 
 /** 依頼の状態（共通「依頼の状態」）。 */
@@ -24,7 +26,7 @@ export interface RequestRecord {
   channel: string;
   /** 依頼の発言の時刻。 */
   ts: string;
-  /** 返信を返すスレッドの親の時刻（スレッドの外の依頼は ts と同じ）。 */
+  /** 返信を返すスレッドの親の時刻（スレッドの外の依頼は ts と同じ。続きの依頼（G4）はスレッドの親の時刻で、ts と違う）。 */
   threadTs: string;
   user: string;
   repo: string;
@@ -33,8 +35,11 @@ export interface RequestRecord {
   state: CloudRequestState;
   /** 受付がイベントを受けた時刻（エポックからのミリ秒。見回りの始まり）。 */
   acceptedAt: number;
+  /** 課題（続きの依頼は、スレッドの親の依頼が立てた課題。受け付けた時から持つ）。 */
   issue?: { number: number; url: string };
-  /** 「課題 #N を作りました」がスレッドに届いたか。届いていなければ結果の返信に課題へのリンクを添える（G3）。 */
+  /** 続きの依頼（G4）なら、課題に付けた続きの依頼のコメントへのリンク（付けた後）。 */
+  followUpCommentUrl?: string;
+  /** 「課題 #N を作りました」（続きの依頼なら「課題 #N に続きの依頼を書きました」）がスレッドに届いたか。届いていなければ結果の返信に課題へのリンクを添える（G3・G4-14）。 */
   createdNoticeDelivered: boolean;
   /** `作業中` に進めた時刻（G2 の見回りの始まりの代わり）。 */
   workingAt?: number;
@@ -42,7 +47,7 @@ export interface RequestRecord {
   commentedAt?: number;
   /** 作業を頼むコメントの ID（作業の終わりの知らせの run-name から依頼を引く。G2）。 */
   workCommentId?: number;
-  /** 課題を作れずに `失敗した` で終わった（同じ発言がもう一度届いたら受け付け直す）。 */
+  /** 課題を作れずに（続きの依頼なら、続きの依頼のコメントを付けられずに）`失敗した` で終わった（同じ発言がもう一度届いたら受け付け直す）。 */
   createFailed: boolean;
   /**
    * 同じ発言を受け付けた回（1 から。受け付け直すたびに 1 つ増やす。この版より前の記録には無く、1 と読む）。
@@ -53,7 +58,7 @@ export interface RequestRecord {
   marker: string;
 }
 
-/** 依頼にならなかった発言（反応しない・空・課題の無いスレッド・続きの依頼）の印。送り直しに何も書かないために覚える。 */
+/** 依頼にならなかった発言（反応しない・空・課題の無いスレッド）の印。送り直しに何も書かないために覚える。 */
 export interface SeenRecord {
   readonly kind: "seen";
   reason: string;
@@ -67,6 +72,19 @@ export function messageKey(channel: string, ts: string): string {
 }
 
 export const MESSAGE_PREFIX = "msg:";
+
+/** 続きの依頼（G4）の記録か（スレッドの中の発言）。 */
+export function isFollowUp(record: Pick<RequestRecord, "ts" | "threadTs">): boolean {
+  return record.threadTs !== record.ts;
+}
+
+/**
+ * 依頼を課題に書いたか（`課題に書いた` に進む段を済ませたか）。新しい依頼は課題を立てたこと、続きの依頼は続きの依頼のコメントを付けたこと。
+ * 書いていない依頼は、失敗の文を課題に書かず（G4-18・Q-D-050）、同じ発言がもう一度届いたら受け付け直す（G1・G4 の「エラー」）。
+ */
+export function writtenOnIssue(record: Pick<RequestRecord, "ts" | "threadTs" | "issue" | "followUpCommentUrl">): boolean {
+  return isFollowUp(record) ? record.followUpCommentUrl !== undefined : record.issue !== undefined;
+}
 
 /** 記録の受け付けた回（無ければ 1）。 */
 export function attemptOf(record: Pick<RequestRecord, "attempt">): number {
@@ -330,10 +348,8 @@ export class Receptionist {
     if (threadTs !== undefined && threadTs !== ts) {
       const parent = await storage.get<MessageRecord>(messageKey(channel, threadTs));
       if (parent !== undefined && parent.kind === "request" && parent.issue !== undefined && parent.threadTs === parent.ts) {
-        // 課題のあるスレッドへのメンションは続きの依頼（G4・#106）。
-        await seen("続きの依頼");
-        this.log(`続きの依頼は G4 で受け付ける（G1 では何もしない）: ${where} thread=${threadTs} issue=#${parent.issue.number}`);
-        return undefined;
+        // 課題のあるスレッドへのメンションは続きの依頼（G4）。
+        return this.acceptFollowUp(payload, event, { channel, user, ts, threadTs, key, where, previous }, setting, parent, parent.issue);
       }
       // この受付が立てた課題が無い（PC の形の課題・課題を作り終えていない親を含む）。本文が空でもこちらを返す（G1-31）。
       await seen("課題の無いスレッド");
@@ -367,6 +383,60 @@ export class Receptionist {
     await storage.put<MessageRecord>(key, record);
     this.log(`受け付けた: ${where} repo=${setting.repo}${previous !== undefined ? "（前に課題を作れなかった発言を受け付け直す）" : ""}`);
     return () => this.proceed(key);
+  }
+
+  /**
+   * 続きの依頼（G4）の判定と記録（順番待ちの中で呼ぶ）。課題のリポジトリが今の設定の作業のリポジトリと違えば「課題の無いスレッド」、
+   * 依頼文が空なら「依頼文が空」を返す。同じ課題に動いている依頼があれば `断った` で終えて「断った」を 1 回返し、無ければ `受け付けた` を残して
+   * 応答の後に課題にコメントする。判定と記録の書き込みは同じ順番待ちの中で済ませ、続けて届いた続きの依頼は先に届いたほうから決まる（G4-3・G4-13）。
+   */
+  private async acceptFollowUp(
+    payload: Record<string, unknown>,
+    event: Record<string, unknown>,
+    m: { channel: string; user: string; ts: string; threadTs: string; key: string; where: string; previous: MessageRecord | undefined },
+    setting: ChannelSetting,
+    parent: RequestRecord,
+    issue: { number: number; url: string },
+  ): Promise<(() => Promise<void>) | undefined> {
+    const storage = this.deps.storage;
+    const where = `${m.where} thread=${m.threadTs} issue=#${issue.number}`;
+    if (parent.repo.toLowerCase() !== setting.repo.toLowerCase()) {
+      // 課題を立てた後に channels.yml の作業のリポジトリを書き換えて deploy し直した（Q-D-051。request.md の F4 と同じ）。
+      await storage.put<MessageRecord>(m.key, { kind: "seen", reason: "課題の無いスレッド" });
+      this.log(`課題の無いスレッドとして扱う（スレッドの課題のリポジトリ ${parent.repo} が今の設定 ${setting.repo} と違う）: ${where}`);
+      return () => this.reply(m.channel, m.threadTs, REPLIES.noIssueThread).then(() => undefined);
+    }
+    const text = requestText(str(event["text"]) ?? "", this.botUserId(payload) ?? "");
+    if (isBlank(text)) {
+      await storage.put<MessageRecord>(m.key, { kind: "seen", reason: "依頼文が空" });
+      this.log(`依頼文が空（続きの依頼）: ${where}`);
+      return () => this.reply(m.channel, m.threadTs, REPLIES.empty).then(() => undefined);
+    }
+    const active = await this.activeRequestFor(parent.repo, issue.number);
+    const record: RequestRecord = {
+      kind: "request",
+      channel: m.channel,
+      ts: m.ts,
+      threadTs: m.threadTs,
+      user: m.user,
+      repo: parent.repo,
+      text,
+      state: active === undefined ? "受け付けた" : "断った",
+      acceptedAt: this.deps.clock.now().getTime(),
+      issue: { number: issue.number, url: issue.url },
+      createdNoticeDelivered: false,
+      createFailed: false,
+      attempt: m.previous !== undefined && m.previous.kind === "request" ? attemptOf(m.previous) + 1 : 1,
+      marker: resultMarker(m.channel, m.ts),
+    };
+    await storage.put<MessageRecord>(m.key, record);
+    if (active !== undefined) {
+      // 課題にコメントを付けず、順番待ちに入れない。送り直された同じ発言には何も書かない（共通「依頼の状態」・Q-S-058・Q-S-063）。
+      this.log(`断った（同じ課題に動いている依頼がある: ts=${active.ts} ${active.state}）: ${where}`);
+      return () => this.reply(m.channel, m.threadTs, REPLIES.refused).then(() => undefined);
+    }
+    this.log(`続きの依頼を受け付けた: ${where} repo=${parent.repo}${m.previous !== undefined ? "（前に続きの依頼のコメントを付けられなかった発言を受け付け直す）" : ""}`);
+    return () => this.proceedFollowUp(m.key);
   }
 
   /**
@@ -427,14 +497,14 @@ export class Receptionist {
   }
 
   /** 発言へのリンク。取れなければ理由をログに残して undefined。 */
-  private async permalink(r: RequestRecord): Promise<string | undefined> {
+  private async permalink(r: RequestRecord, what = "課題を作れなかった"): Promise<string | undefined> {
     try {
       const res = await this.deps.slack.call("chat.getPermalink", { channel: r.channel, message_ts: r.ts });
       const link = res.body["permalink"];
       if (res.status === 200 && res.body["ok"] === true && typeof link === "string" && /^https:\/\//.test(link)) return link;
-      this.log(`課題を作れなかった（発言へのリンクを取れない: ${res.status} ${String(res.body["error"] ?? "")}）: channel=${r.channel} ts=${r.ts}`);
+      this.log(`${what}（発言へのリンクを取れない: ${res.status} ${String(res.body["error"] ?? "")}）: channel=${r.channel} ts=${r.ts}`);
     } catch (error) {
-      this.log(`課題を作れなかった（発言へのリンクを取れない: ${errorText(error)}）: channel=${r.channel} ts=${r.ts}`);
+      this.log(`${what}（発言へのリンクを取れない: ${errorText(error)}）: channel=${r.channel} ts=${r.ts}`);
     }
     return undefined;
   }
@@ -474,22 +544,46 @@ export class Receptionist {
   }
 
   /**
-   * 失敗した依頼をスレッドに 1 回返し、課題があれば課題にも同じ文（リンク無し）を書く。
+   * 失敗した依頼をスレッドに 1 回返し、課題に書いた依頼なら課題にも同じ文（リンク無し）を書く
+   * （続きの依頼のコメントを付けられなかった続きの依頼は、課題に書かない。G4-18・Q-D-050）。
    * deadline を渡したら（G3 の応答の後の処理）、どちらの呼び出しもその時刻までで打ち切る（応答の後に処理を続けられる長さを越えない）。
    */
   private async reportFailure(r: RequestRecord, deadline?: number): Promise<void> {
-    const bounded = async <T>(what: string, p: () => Promise<T>): Promise<void> => {
+    const issue = r.issue;
+    const onIssue = issue !== undefined && writtenOnIssue(r) ? { number: issue.number, text: failedText(issue) } : undefined;
+    await this.writeEnd(r, "失敗の文", failedReply(issue), onIssue, deadline);
+  }
+
+  /**
+   * 終わった依頼の文をスレッドに 1 回返し（届かなくても送り直さない）、課題があれば課題にも 1 回書く（どちらかが失敗しても、もう片方は書く）。
+   * deadline を渡したら（応答の後の処理）、どちらの呼び出しもその時刻までで打ち切る（応答の後に処理を続けられる長さを越えない）。
+   * together が真なら、スレッドと課題に同時に書く（片方が応えないまま期限を使い切っても、もう片方を書く。G5 の「エラー」）。
+   */
+  private async writeEnd(
+    r: RequestRecord,
+    what: string,
+    threadText: string,
+    onIssue: { number: number; text: string } | undefined,
+    deadline?: number,
+    together = false,
+  ): Promise<void> {
+    const bounded = async <T>(label: string, p: () => Promise<T>): Promise<void> => {
       if (deadline === undefined) {
         await p();
         return;
       }
       const remaining = deadline - this.deps.clock.now().getTime();
       const res = remaining > 0 ? await this.withTimeout(remaining, p()) : TIMED_OUT;
-      if (res === TIMED_OUT) this.log(`${what}を書き終える前に、応答の後の処理の予算を過ぎた: channel=${r.channel} ts=${r.ts}`);
+      if (res === TIMED_OUT) this.log(`${label}を書き終える前に、応答の後の処理の予算を過ぎた: channel=${r.channel} ts=${r.ts}`);
     };
-    await bounded("失敗の文（スレッド）", () => this.reply(r.channel, r.threadTs, failedReply(r.issue)));
-    const issue = r.issue;
-    if (issue !== undefined) await bounded("失敗の文（課題）", () => this.commentOnIssue(r, issue.number, failedText(issue), "失敗の文"));
+    const toThread = () => bounded(`${what}（スレッド）`, () => this.reply(r.channel, r.threadTs, threadText));
+    const toIssue = () => (onIssue === undefined ? Promise.resolve() : bounded(`${what}（課題）`, () => this.commentOnIssue(r, onIssue.number, onIssue.text, what)));
+    if (together) {
+      await Promise.all([toThread(), toIssue()]);
+      return;
+    }
+    await toThread();
+    await toIssue();
   }
 
   /** 応答の後の処理: 課題を立て、「課題を作りました」を返し、作業を頼むコメントを付ける。受け付けた回の記録だけを書き換える。 */
@@ -532,7 +626,15 @@ export class Receptionist {
     }
     const written = settled.record;
     this.log(`課題を立てた: channel=${written.channel} ts=${written.ts} repo=${written.repo} issue=#${issue.number}`);
-    const delivered = await this.reply(written.channel, written.threadTs, REPLIES.created(issue.number, issue.url));
+    await this.requestWork(key, attempt, written, issue, REPLIES.created(issue.number, issue.url));
+  }
+
+  /**
+   * `課題に書いた` の依頼（新しい依頼・続きの依頼）について、スレッドに notice を 1 回返し（届かなくても送り直さない）、`作業中` に進めて
+   * 作業を頼むコメントを付ける。付けられなければ `失敗した` にして、スレッドと課題に失敗の文を書く。受け付けた回の記録だけを書き換える。
+   */
+  private async requestWork(key: string, attempt: number, written: RequestRecord, issue: { number: number; url: string }, notice: string): Promise<void> {
+    const delivered = await this.reply(written.channel, written.threadTs, notice);
     const working = await this.update(
       key,
       (r) => {
@@ -545,7 +647,7 @@ export class Receptionist {
       attempt,
     );
     if (working === undefined) return;
-    const commented = await this.commentOnIssue(working, issue.number, workComment(issue.number, working.marker), "作業を頼むコメント");
+    const commented = await this.commentOnIssue(working, issue.number, workComment(issue.number, working.marker, working.followUpCommentUrl), "作業を頼むコメント");
     if (commented !== false) {
       await this.update(
         key,
@@ -571,6 +673,93 @@ export class Receptionist {
     if (failed !== undefined) await this.reportFailure(failed);
   }
 
+  /** 課題に続きの依頼のコメントを付ける。付けたらコメントへのリンク、付けられなければ理由をログに残して undefined。本文の長さは受付で比べない（GitHub が断れば失敗）。 */
+  private async commentFollowUp(r: RequestRecord, issueNumber: number, link: string): Promise<string | undefined> {
+    const where = `channel=${r.channel} ts=${r.ts} repo=${r.repo} issue=#${issueNumber}`;
+    try {
+      const res = await this.deps.github.request("POST", `/repos/${r.repo}/issues/${issueNumber}/comments`, { body: followUpBody(r.text, link) });
+      const url = (res.body as Record<string, unknown> | null)?.["html_url"];
+      if (res.status === 201 && typeof url === "string" && /^https:\/\//.test(url)) return url;
+      this.log(
+        res.status === 201
+          ? `続きの依頼を課題に書けなかった（GitHub がコメントのリンクを返さない）: ${where}`
+          : `続きの依頼を課題に書けなかった（GitHub が ${res.status} を返した: ${githubMessage(res.body)}）: ${where}`,
+      );
+    } catch (error) {
+      this.log(`続きの依頼を課題に書けなかった（${errorText(error)}）: ${where}`);
+    }
+    return undefined;
+  }
+
+  /**
+   * 付けた続きの依頼のコメントを記録に当てる（順番待ちの中で 1 回で決める）。G1 の settleIssue と同じ分け方:
+   * written は自分の回の `受け付けた` を `課題に書いた` に進めた、adopted は付けている間に見回りが自分の回を `失敗した` にしていた（コメントを記録に残し、受け付け直さない）、
+   * superseded は自分の回でない（受け付け直した後）。
+   */
+  private settleFollowUp(key: string, attempt: number, url: string): Promise<{ kind: "written" | "adopted"; record: RequestRecord } | { kind: "superseded" }> {
+    return this.serial(async () => {
+      const r = await this.deps.storage.get<MessageRecord>(key);
+      if (r === undefined || r.kind !== "request" || attemptOf(r) !== attempt || r.followUpCommentUrl !== undefined) return { kind: "superseded" as const };
+      if (r.state === "受け付けた") {
+        r.followUpCommentUrl = url;
+        r.state = "課題に書いた";
+        await this.deps.storage.put<MessageRecord>(key, r);
+        return { kind: "written" as const, record: r };
+      }
+      if (r.state !== "失敗した") return { kind: "superseded" as const };
+      r.followUpCommentUrl = url;
+      r.createFailed = false;
+      await this.deps.storage.put<MessageRecord>(key, r);
+      return { kind: "adopted" as const, record: r };
+    });
+  }
+
+  /**
+   * 続きの依頼の応答の後の処理（G4）: 課題に続きの依頼のコメントを付け、「課題 #N に続きの依頼を書きました」を返し、作業を頼むコメントを付ける。
+   * コメントを付けられなければ `失敗した` にして、失敗の文をスレッドにだけ返す（課題には書かない。G4-18・Q-D-050）。受け付けた回の記録だけを書き換える。
+   */
+  async proceedFollowUp(key: string): Promise<void> {
+    const first = await this.deps.storage.get<MessageRecord>(key);
+    if (first === undefined || first.kind !== "request" || first.state !== "受け付けた" || first.issue === undefined) return;
+    const attempt = attemptOf(first);
+    const issue = first.issue;
+    const where = `channel=${first.channel} ts=${first.ts} issue=#${issue.number}`;
+    const link = await this.permalink(first, "続きの依頼を課題に書けなかった");
+    if (link !== undefined && !(await this.stillMine(key, attempt))) {
+      this.log(`続きの依頼を課題に書かない（見回りが失敗にしたか、同じ発言を受け付け直した後）: ${where}`);
+      return;
+    }
+    const url = link === undefined ? undefined : await this.commentFollowUp(first, issue.number, link);
+    if (url === undefined) {
+      const failed = await this.update(
+        key,
+        (r) => {
+          if (r.state !== "受け付けた") return false;
+          r.state = "失敗した";
+          r.createFailed = true;
+          return true;
+        },
+        attempt,
+      );
+      if (failed !== undefined) await this.reportFailure(failed);
+      return;
+    }
+    const settled = await this.settleFollowUp(key, attempt, url);
+    if (settled.kind !== "written") {
+      // 付けている間に見回りが `失敗した` にした（adopted）か、同じ発言を受け付け直した後（superseded）。失敗の文はスレッドに返してあるので
+      // スレッドには書かず、作業も頼まない。続きの依頼のコメントは課題に残るので、課題に失敗の文を書く（G1 の課題を立てた後と同じ）。
+      this.log(
+        settled.kind === "adopted"
+          ? `続きの依頼を課題に書いたが、依頼は既に終わっていた（課題に失敗の文を書く）: ${where}`
+          : `続きの依頼を課題に書いたが、同じ発言は受け付け直した後だった（記録せず、課題に失敗の文を書く）: ${where}`,
+      );
+      await this.commentOnIssue(settled.kind === "adopted" ? settled.record : first, issue.number, failedText(issue), "失敗の文");
+      return;
+    }
+    this.log(`続きの依頼を課題に書いた: ${where} comment=${url}`);
+    await this.requestWork(key, attempt, settled.record, issue, REPLIES.followUpWritten(issue.number, url));
+  }
+
   /**
    * 見回り（Cron Triggers）。待つ時間を過ぎた依頼を `失敗した` にして返す——`受け付けた`・`課題に書いた` のまま止まった依頼（共通「依頼の状態」）と、
    * 作業の終わりの知らせが来ない `作業中` の依頼（G2 の「エラー」）。
@@ -584,7 +773,7 @@ export class Receptionist {
       const working = record.state === "作業中";
       const failed = await this.update(key, (r) => {
         if (!patrolDue(r, now)) return false;
-        if (r.state !== "作業中") r.createFailed = r.issue === undefined;
+        if (r.state !== "作業中") r.createFailed = !writtenOnIssue(r);
         r.state = "失敗した";
         return true;
       });
@@ -648,8 +837,7 @@ export class Receptionist {
     }
     const outcome = workOutcome(run.conclusion);
     if (outcome === "cut") {
-      // 取り消し・時間切れは G5 が受ける。それまでは待つ時間を過ぎた見回りが失敗にする。
-      this.log(`作業が取り消しか時間切れで終わった（G5 が受ける）: ${what}`);
+      await this.cutWork(key, record, what, startedAt + AFTER_BUDGET_MS);
       return;
     }
     if (outcome === "failure") {
@@ -669,6 +857,25 @@ export class Receptionist {
     if (failed === undefined) return;
     this.log(reason);
     await this.reportFailure(failed, deadline);
+  }
+
+  /**
+   * 打ち切り（G5）: 作業が取り消しか時間切れで終わった `作業中` の依頼を `打ち切った` にし、書き換えた側だけが
+   * スレッドに「打ち切った」とリンクを 1 回返し、課題にリンクを除いた同じ文を 1 回書く。取り消しと時間切れは見分けない（Q-S-021）。
+   * 返信が届かなくても送り直さず（Q-S-066）、課題に書けなくてもスレッドには書き、どちらもログに残す（G5 の「エラー」）。
+   */
+  private async cutWork(key: string, record: RequestRecord, what: string, deadline: number): Promise<void> {
+    const cut = await this.update(key, (r) => {
+      if (r.state !== "作業中" || r.workCommentId !== record.workCommentId) return false;
+      r.state = "打ち切った";
+      return true;
+    });
+    if (cut === undefined) return;
+    const issue = cut.issue;
+    // 打ち切った理由（取り消しか時間切れか）はログに残す（request.md の「返す文」）。
+    this.log(`作業が取り消しか時間切れで終わったので打ち切った: ${what}`);
+    if (issue === undefined) return; // `作業中` の依頼は課題を持つ（作業を頼むコメントの ID で引いた依頼）。
+    await this.writeEnd(cut, "打ち切り", cutReply(issue), { number: issue.number, text: cutText(issue.number) }, deadline, true);
   }
 
   /** p を ms ミリ秒まで待つ。決着しなければ TIMED_OUT（p は捨てる）。 */
