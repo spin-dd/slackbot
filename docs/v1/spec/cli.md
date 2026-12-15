@@ -473,9 +473,9 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 
 **止める知らせ（Ctrl-C など）を受けたら、deploy の結果に依らず成功として終えない（Q-D-104）**
 
-- `wrangler deploy` を起動した後に止める知らせを受けたら、`wrangler` が 0 で終わっても受付の URL を出さず、上の印の後の失敗と同じく、受付が前の版のままかは分からないと知らせ、`wrangler deployments list --name spin-slackbot` で確かめるよう案内して 0 以外で終わる。
-- `wrangler deploy` を起動する前に止める知らせを受けたら、deploy を始めず、何も載せずに止まったと知らせて 0 以外で終わる。
-- 起動する前とは、起動の検査・`wrangler` の版とログインの確かめ・設定と秘密を一時のフォルダに書いているあいだの、どの段でもである。
+- `wrangler deploy` を呼んだ後（`wrangler` を起動できなかったときを含む）に止める知らせを受けたら、`wrangler` が 0 で終わっても受付の URL を出さず、上の印の後の失敗と同じく、受付が前の版のままかは分からないと知らせ、`wrangler deployments list --name spin-slackbot` で確かめるよう案内して 0 以外で終わる。
+- `wrangler deploy` を呼ぶ前に止める知らせを受けたら、`wrangler deploy` を呼ばず、何も載せていないので「分からない」とは知らせずに、何も載せずに止まったと知らせて 0 以外で終わる。
+- 呼ぶ前とは、起動の検査・`wrangler` の版とログインの確かめ・設定と秘密を一時のフォルダに書いているあいだの、どの段でもである。
 - 次にすることとして、もう一度 `spin-slackbot cloud deploy` を走らせるよう添える。
 
 ### 境界値
@@ -509,7 +509,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 
 ### 境界の細部
 
-- `wrangler` の版の比べ方は、上の「エラー」の版が古いときの決まりのとおりである（4.74.0 ちょうどは通り、4.73.9 は古い。テストケースは C5-16〜C5-19）。
+- `wrangler` の版の比べ方は、上の「エラー」の版が古いときの決まりのとおりである（4.74.0 ちょうどは通り、4.73.9 は古い。テストケースは C5-17〜C5-20）。
 - ほかに数を比べる・丸める計算は無い。
 
 ### テストケース
@@ -530,15 +530,15 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | C5-12 | 動いている受付がある・`channels.yml` から許可リストの人を 1 人消した | deploy が、`wrangler` が版を切り替えた印（`Uploaded`・`Current Version ID:`）を出した後に失敗する | 受付は前のままと言い切らず、前の版のままかは分からないと知らせ、`wrangler deployments list --name spin-slackbot` で動いている版を確かめるよう案内して 0 以外で終わる | C5 エラー・Q-D-103 |
 | C5-13 | 動いている受付がある・`channels.yml` から許可リストの人を 1 人消した | deploy の最中に止める知らせ（Ctrl-C など）を受け、deploy が失敗する（`wrangler` が 0 以外で終わるか、`wrangler` を起動できない。版を切り替えた印の有無に依らない） | 版を切り替えた印が無くても有っても受付は前のままと言い切らず、前の版のままかは分からないと知らせ、`wrangler deployments list --name spin-slackbot` で動いている版を確かめるよう案内して 0 以外で終わる | C5 エラー・Q-D-103 |
 | C5-14 | 動いている受付がある・`channels.yml` から許可リストの人を 1 人消した | deploy の最中に止める知らせ（Ctrl-C など）を受けたが、`wrangler deploy` は 0 で終わる | 受付の URL を出さず、前の版のままかは分からないと知らせ、`wrangler deployments list --name spin-slackbot` で動いている版を確かめるよう案内して 0 以外で終わる | C5 エラー・Q-D-104 |
-| C5-15 | クラウドの形の設定が正しい | 設定と秘密を一時のフォルダに書いているあいだ（`wrangler deploy` を起動する前）に止める知らせを受ける | `wrangler deploy` を起動せず、何も載せずに止まったと知らせて 0 以外で終わり、一時のフォルダが残らない | C5 エラー・Q-D-104 |
-| C5-16 | クラウドの形の設定が正しい・`wrangler --version` が 4.74.0 | `spin-slackbot cloud deploy` | 版が古いとして止まらず、deploy に進む | C5 エラー・C5 境界の細部 |
-| C5-17 | クラウドの形の設定が正しい・`wrangler --version` が 4.73.9 | `spin-slackbot cloud deploy` | 版が古いと知らせ、`wrangler deploy` を呼ばずに、何も載せずに止まったと知らせて 0 以外で終わる | C5 エラー・C5 境界の細部 |
-| C5-18 | クラウドの形の設定が正しい・`wrangler --version` が 4.100.0 | `spin-slackbot cloud deploy` | 版を数として比べるので、版が古いとして止まらず、deploy に進む | C5 エラー・C5 境界の細部 |
-| C5-19 | クラウドの形の設定が正しい・`wrangler --version` の出力に版の番号が無い | `spin-slackbot cloud deploy` | 版が古いとみなし、`wrangler deploy` を呼ばずに、何も載せずに止まったと知らせて 0 以外で終わる | C5 エラー・C5 境界の細部 |
-| C5-20 | クラウドの形の設定が正しい・`wrangler` が無い | `spin-slackbot cloud deploy` | 何も載せずに止まったと知らせて 0 以外で終わる | C5 エラー |
-| C5-21 | クラウドの形の設定が正しい | 止める知らせを受けずに、`wrangler deploy` が 0 以外で終わる | 一時のフォルダが残らず、0 以外で終わる | C5 エラー |
-| C5-22 | クラウドの形の設定が正しい・一時のフォルダを消せない | `wrangler deploy` が 0 で終わる | 受付の URL を出し、一時のフォルダのパスを知らせて 0 以外で終わる | C5 エラー |
-| C5-23 | クラウドの形の設定が正しい | 起動の検査の最中に止める知らせを受ける | `wrangler deploy` を起動せず、何も載せずに止まったと知らせて 0 以外で終わる | C5 エラー・Q-D-104 |
+| C5-15 | クラウドの形の設定が正しい | 設定と秘密を一時のフォルダに書いているあいだ（`wrangler deploy` を呼ぶ前）に止める知らせを受ける | `wrangler deploy` を呼ばず、何も載せずに止まったと知らせて 0 以外で終わり、一時のフォルダが残らない | C5 エラー・Q-D-104 |
+| C5-16 | クラウドの形の設定が正しい | `wrangler deploy` を呼ぶ前の段（起動の検査・`wrangler` の版とログインの確かめ・一時のフォルダを作る）で止める知らせを受ける | `wrangler deploy` を呼ばず、何も載せずに止まったと知らせて 0 以外で終わる | C5 エラー・Q-D-104 |
+| C5-17 | クラウドの形の設定が正しい・`wrangler --version` が 4.74.0 | `spin-slackbot cloud deploy` | 版が古いとして止まらず、deploy に進む | C5 エラー・C5 境界の細部 |
+| C5-18 | クラウドの形の設定が正しい・`wrangler --version` が 4.73.9 | `spin-slackbot cloud deploy` | 版が古いと知らせ、`wrangler deploy` を呼ばずに、何も載せずに止まったと知らせて 0 以外で終わる | C5 エラー・C5 境界の細部 |
+| C5-19 | クラウドの形の設定が正しい・`wrangler --version` が 4.100.0 | `spin-slackbot cloud deploy` | 版を数として比べるので、版が古いとして止まらず、deploy に進む | C5 エラー・C5 境界の細部 |
+| C5-20 | クラウドの形の設定が正しい・`wrangler --version` の出力に版の番号が無い | `spin-slackbot cloud deploy` | 版が古いとみなし、`wrangler deploy` を呼ばずに、何も載せずに止まったと知らせて 0 以外で終わる | C5 エラー・C5 境界の細部 |
+| C5-21 | クラウドの形の設定が正しい・`wrangler` が無い | `spin-slackbot cloud deploy` | 何も載せずに止まったと知らせて 0 以外で終わる | C5 エラー |
+| C5-22 | クラウドの形の設定が正しい | 止める知らせを受けずに、`wrangler deploy` が 0 以外で終わる | 一時のフォルダが残らず、0 以外で終わる | C5 エラー |
+| C5-23 | クラウドの形の設定が正しい・一時のフォルダを消せない | `wrangler deploy` が 0 で終わる | 受付の URL を出し、一時のフォルダのパスを知らせて 0 以外で終わる | C5 エラー |
 | C5-24 | クラウドの形の設定が正しい・一時のフォルダに設定を書けない | `spin-slackbot cloud deploy` | `wrangler deploy` を呼ばずに、何も載せずに止まったと知らせて 0 以外で終わり、一時のフォルダが残らない | C5 エラー |
 | C5-25 | クラウドの形の設定が正しい | `spin-slackbot cloud deploy` で `wrangler deploy` を呼ぶ時点の、秘密を書いた一時のフォルダとファイルを見る | フォルダは OS の一時の置き場所の下にあり、cwd・作業のリポジトリ・入れた先のフォルダの下に無く、フォルダもファイルも持ち主のほかは読めない | C5 入出力・要求「クラウドの形」 |
 
