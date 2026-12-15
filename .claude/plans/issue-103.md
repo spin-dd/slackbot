@@ -174,6 +174,7 @@ Issue #103 の受入基準: 仕様のテストケース G1-1〜G1-35（33 件。
 - 当て直し: Verifier（sonnet）報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-103-redo-1-20261215T031202Z.md`（値は `gate103-values-redo.md`）。
 - 当て直しの結果: R1・R2 は消えた（陽性対照つき。素通りした変異なし）。直しが持ち込んだ後退 2 件（F1・F2。下の「当て直しの採否の表」）。線 `マージ前の判断 = 推奨で決めて起票（後退・未達を含む）` で、当て直しの後に残った指摘は直さず推奨に回す（推奨: マージする（翌朝に直す）。PR コメント）。
 - main を取り込んだ（#108・#114 がマージされた）: 取り込む前の周の先端 `8fa55f62c90d5e91e63254c2f768a4d663b21f16`・取り込んだ main `0dfc2c9`。main が足したのは `worker/wrangler.json`（`main: src/index.ts`・`RECEPTION`/`Reception`・`new_sqlite_classes`・cron 5 分）・`src/cloud-deploy.ts`（`SLACKBOT_SETTINGS` に `{"allowed_users","channels":[{"id","repo"}]}`）・`package.json` の `files` に `worker/src`。この周が足した名前（`worker/src/index.ts`・`reception.ts`・`settings.ts`・`text.ts`・`log.ts`・`Reception`・`RECEPTION`・`SLACKBOT_SETTINGS`）とぶつかるものは無く、名前と形は一致した（#108 がこの周の名前に合わせた）。git の衝突なし（`CLAUDE.md` は自動で合わさった）。取り込んだ後の `npm run verify` 緑（521 件）。
+- PR #116。CI（verify 2 本）緑（head 6f45653）。外部レビュー: 該当なし（`.claude/dev-loop.md` に `外部レビュー:` の宣言が無い。`external-reviews.py` が 3）。`check-gates.py --absent`: 照合を通った（受入基準 36 件）。PR の前の歯止め（main を取り込んだ後の base `0dfc2c9ad6e352b90fb7a5d1971cd6fa900c65f6`）: `check-deps-declared.py`・`check-spec-writeback.py`・`formal-sync.py check` は 0。マージ前の判断: F1・F2——推奨「マージする（翌朝に直す）」（PR コメント https://github.com/spin-dd/slackbot/pull/116#issuecomment-7722163372）。
 - SQLite の Durable Object（`new_sqlite_classes`）: `ctx.storage` の get・put・delete・list（キーと値の口）は SQLite の Durable Object でも使える形で、この周の `Reception` は `ctx.storage` だけを使う。本物で確かめるのは U1。
 
 ## 既知の限界・決着済みの論点
