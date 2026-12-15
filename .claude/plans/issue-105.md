@@ -109,6 +109,10 @@
   - /code-review 1 パス目（high）: 指摘 7 件（important 2・nit 5。CR1-1〜CR1-7）。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-105-code-review-1-20261215T053500Z.md`
   - 手順 4 への差し戻し: あり（CR1-1・V1-1・V1-2 を直した。下の採否の表）。指摘対応の陽性対照（直す前の値に戻す変異で足した行が赤・直した後で緑。`npm run verify` 592 pass）: p1 送信の期限を予算で縮めない → G3-9（予算を越えて続けない）赤 / p2 読み直しの予算 60 秒・p3 25 秒（直す前の値） → G3-17（読み直しの上限）赤
   - 内部の値を直した: 読み直しの予算 25 秒 → 20 秒（予算 30 秒から 1 回の送信の 10 秒を残す）・1 回の読み出しの期限 20 秒 → 16 秒（G3-8 の 15 秒は通す）・1 回の送信の期限は min(10 秒, 予算の残り)。
+- 2 パス目（起点 = 2 パス目の関門に渡した HEAD: e07e4f8。1 パス目の指摘対応の差分は 7cbcbe6 から 2 ファイル 38 行で 0 行でない）:
+  - 割り目（手順 6 の 2 パス目の前）: 割らない（cruise の周）
+  - Verifier 2 パス目（dev-loop:dev-loop-verifier・sonnet）: 報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-105-verifier-2-20261215T053557Z.md`（実行中）
+  - /code-review 2 パス目（high）: 報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-105-code-review-2-20261215T053557Z.md`（実行中）
 
 ## 既知の限界・決着済みの論点
 
