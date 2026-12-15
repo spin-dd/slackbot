@@ -596,3 +596,41 @@
 19,2026-12-15,2回目,domain-checker,-,確かめた,範囲の外として記録する,（機能: 結果のコメントの印）利用者が雛形を書き換えて github_token を渡すと結果のコメントが claude[bot] 以外で付き毎回失敗したになる,claude-code-action docs/setup.md:59-67・cloud.md:66-67・scope.md:78,次の回（範囲の文書の行は次の周の planner で足す）
 19,2026-12-15,2回目,domain-checker,-,確かめた,実装に渡す,（機能: C3 slackbot service install・uninstall）確かめる順が仕様（macOS → npx）と実装（npx → macOS）で違う（R1-DC5 のまま）,src/service.ts:198・:207・cli.md:241,仕様は直さない（Issue の候補: R1-DC5 と同じ）
 19,2026-12-15,2回目,formal-checker,-,確かめた,範囲の外として記録する,（機能: G3 結果を返す）待つ時間を過ぎてから見回りまでの間に知らせが届く競合はモデルでは起きるがテストの対象は範囲の外,scope.md:77-79・cf_reach_waitdone,範囲の文書に既にある（scope.md:77・:79）
+22,2026-12-15,1回目,red-team,結果が割れる,確かめた,仕様を直す,（機能: F7 依頼の状態）bot が止まるときに課題の作成を待つ 10 秒の測る値が決まらない（依頼ごとか全体か・10 秒ちょうど・続きの依頼のコメントを待つか）,request.md:53-56・:34・:37・src/start.ts:240-256・qa.csv の Q-S-055・Q-D-090,request.md:53-56 を書き直した（続きの依頼のコメントも待つ・止まりはじめてから全部を合わせて 10 秒・10 秒より前に書けた依頼は打ち切った・ちょうど 10 秒は待たない・2 度目の Ctrl-C）
+22,2026-12-15,1回目,red-team,結果が割れる,確かめた,仕様を直す,（機能: F7 依頼の状態）request.md:53-56 の 4 つの振る舞いにテストケースが無い,request.md:679-700,F7-21〜F7-26 を足した
+22,2026-12-15,1回目,red-team,補い,確かめた,仕様を直す,（機能: 範囲の文書／機能: F7 依頼の状態）scope.md:80 は範囲の外の行の形でなく F7-7 は 2 度目の停止を持たない（減らす）,scope.md:80・request.md:690・:72,scope.md:80 を削り F7-7 に 2 度目の停止と書き直さないを足し pc-flow の README の前提 20 の根拠を request.md:72 にした
+22,2026-12-15,1回目,red-team,補い,確かめた,仕様を直す,（機能: 用語集）結果のコメントの意味に暫定反映の状態の語が入っている,shared/glossary.csv:5,glossary.csv:5 の（Q-S-067・暫定反映）を（Q-S-067）にした
+22,2026-12-15,1回目,domain-checker,補い,確かめた,仕様を直す,（機能: 用語集）結果のコメントの意味に暫定反映の状態の語が入っている（R1-RT2 と同じ）,shared/glossary.csv:5,R1-RT2 の直しで済み
+22,2026-12-15,1回目,red-team,補い,確かめた,仕様を直す,（機能: G2 GitHub Actions に作業を頼む／機能: G3 結果を返す）cloud.md:312・:316 が結果のコメントを定義し直し作業が書いたを言わずテストの前提も作者を書かない（減らす）,cloud.md:65-67・:312・:316・:299・:300・:374・:378・:389,cloud.md:313 の見出しと :317 を共通の結果のコメントの印を指す 1 文にし G2-3・G2-4・G3-1・G3-5・G3-16 の前提を作業が書いたにした
+22,2026-12-15,1回目,domain-checker,補い,確かめた,仕様を直す,（機能: G3 結果を返す）結果のコメントの定義が cloud.md:312 で作業が書いたを言わない（R1-RT3 と同じ）,cloud.md:65-67・:312,R1-RT3 の直しで済み
+22,2026-12-15,1回目,domain-checker,補い,確かめた,仕様を直す,（機能: G2 GitHub Actions に作業を頼む／機能: G3 結果を返す）テストの前提がコメントの作者を書かない（R1-RT3 と同じ）,cloud.md:299・:300・:374・:378・:389,R1-RT3 の直しで済み
+22,2026-12-15,1回目,red-team,-,確かめた,実装に渡す,（機能: 形式検査 cloud-flow）WorkOnlyResult は ResultReturned と同じ向きの式で重複,cf.tla の WorkOnlyResult・ResultReturned・cloud.md:65,直さない（モデルの組み立ての手段。2 回目のレビューの Formal Checker に渡した）
+22,2026-12-15,1回目,red-team,補い,確かめた,仕様を直す,（機能: D1 配るもの）D1-3 が github_token を渡さないを確かめず D1-9 が Claude の GitHub アプリを入れる手順を見ない,cli.md:505・:510・:549・:554,D1-3 の期待結果に github_token を渡す指定が無いと根拠 Q-S-067 を・D1-9 にアプリを入れる手順と根拠 Q-S-024 を足した
+22,2026-12-15,1回目,domain-checker,補い,確かめた,仕様を直す,（機能: D1 配るもの）D1-3・D1-9 が github_token を渡さないとアプリを入れる手順を確かめない（R1-RT7 と同じ）,cli.md:505・:510・:549・:554,R1-RT7 の直しで済み
+22,2026-12-15,1回目,domain-checker,補い,確かめた,仕様を直す,（機能: G2 GitHub Actions に作業を頼む）第三者が依頼の印を写したコメントでも issue_comment の実行が作られ G2-7 は受付のコメントの場面だけ,cloud.md:237・:304・:565,G2-11 を足し設計メモに見分けられない旨を足し cloud-flow の README の根拠行を直した
+22,2026-12-15,1回目,red-team,補い,確かめた,仕様を直す,（機能: 形式検査の記録）Formal Checker の直しが保存側に未反映,formal-baseline.py check（pc-flow・cloud-flow）,round1 の段でモデルを写して済み
+22,2026-12-15,1回目,red-team,補い,確かめた,仕様を直す,（機能: 形式検査 pc-flow）前の依頼の印のコメント・bot 自身のコメント・待つ 10 秒がどの性質にも当たらず前提にモデルの外と書いていない,pc-flow の README の前提 17・request.md:83・:86・:450・:457,pc-flow の README の前提 17 を直し前提 21 を足した
+22,2026-12-15,1回目,formal-checker,補い,確かめた,仕様を直す,（機能: 形式検査の記録）pc-flow・cloud-flow の README の性質の 1 文と根拠行のずれ・RefuseJustified と AcceptJustified の 1 文の入れ替わり・前提 10 の理由（R1-FC1〜FC7）,pc-flow と cloud-flow の README の性質の列と置いた前提,round1 の段で README を直して済み
+22,2026-12-15,1回目,formal-checker,結果が割れる,確かめた,仕様を直す,（機能: 形式検査 pc-flow）終わりの状態の依頼に後から付いた結果のコメントを返さない性質の欠け（周 13 の R2-RT1）を NoReplyAfterEnd と陽性対照 pcf_c_replycut で埋めた,pcf.tla の NoReplyAfterEnd・pcf_ok.cfg ほか本体の INVARIANT・pcf_c_replycut,round1 の段でモデルを写して済み
+22,2026-12-15,1回目,formal-checker,-,確かめた,退ける,（機能: G3 結果を返す）cloud-flow に周 13 の R2-RT1 と同じ抜けは無い,cloud.md:350・G3-6,指摘ではなく抜けが無いことの確かめ
+22,2026-12-15,1回目,formal-checker,補い,確かめた,仕様を直す,（機能: 形式検査 cloud-flow）cf.tla のコメントの cloud.md の行番号が古い,cf.tla のコメント,2 回目のレビューの Formal Checker に直させた（cloud-flow のコメントの行番号）
+22,2026-12-15,1回目,formal-checker,-,確かめた,範囲の外として記録する,（機能: F7 依頼の状態／機能: G2 GitHub Actions に作業を頼む）2 回目の停止と github_token を渡す雛形はモデルの外,scope.md の範囲の外の行・request.md:72,2 回目の停止は F7-7 と pc-flow の前提 20 で受け github_token の場面は scope.md の範囲の外の行で受ける
+22,2026-12-15,1回目,red-team,-,確かめた,実装に渡す,（機能: G2 GitHub Actions に作業を頼む／機能: D1 配るもの）雛形に id-token: write が無いと GitHub アプリの認証が通らない,cloud.md:229・:298,直さない（雛形を作るときの注意。G2-2 で受ける）
+22,2026-12-15,1回目,domain-checker,-,確かめた,実装に渡す,（機能: D1 配るもの／機能: G3 結果を返す）雛形に id-token: write が要り claude[bot] の見分けは名前の完全一致,cloud.md:65-67,直さない（雛形と G3 を作るときの注意）
+22,2026-12-15,1回目,red-team,-,確かめた,範囲の外として記録する,（機能: 範囲の文書）scope.md:81 を作業のコメントが claude[bot] でないアカウントで付く場面を主語にする,scope.md:81,scope.md の最後の行（:80）を作業のコメントが claude[bot] でないアカウントで付く場面に書き直した
+22,2026-12-15,1回目,domain-checker,-,確かめた,実装に渡す,（機能: G1 依頼を受け付ける）受付の実装は bot のメンバー ID を authorizations[0].user_id から取るがそれが bot の ID とは限らない,worker/src/reception.ts:194-202・:258-259,仕様は直さない（Issue の候補: 受付も bot のメンバー ID を auth.test など確かな口から取る）
+22,2026-12-15,1回目,domain-checker,-,確かめた,実装に渡す,（機能: C3 slackbot service install・uninstall）確かめる順が仕様（macOS → npx）と実装（npx → macOS）で違う,cli.md:242・C3-25・C3-26・src/service.ts:198-210,仕様は直さない（Issue の候補: 周 13 の R1-DC5 と同じ）
+22,2026-12-15,2回目,formal-checker,補い,確かめた,仕様を直す,（機能: 形式検査の記録）cloud-flow の前提 6 の根拠 cloud.md:106-107 は誤りで workflow が始まらないは :243・:261,cloud.md:106-107・:243・:261,2 回目のモデルを残すで cloud-flow の README の前提 6 に写した
+22,2026-12-15,2回目,formal-checker,補い,確かめた,仕様を直す,（機能: 形式検査の記録）cloud-flow の前提 4 の根拠 :66-67 は :65-67,cloud.md:65-67,2 回目のモデルを残すで cloud-flow の README の前提 4 に写した
+22,2026-12-15,2回目,formal-checker,-,確かめた,実装に渡す,（機能: 形式検査 cloud-flow）WorkOnlyResult は ResultReturned から導かれるが仕様の行と陽性対照 cf_c_fake が別にあるので残してよい,cloud.md:65・cf_c_fake,直さない（R1-RT4 と同じ）
+22,2026-12-15,2回目,formal-checker,補い,確かめた,仕様を直す,（機能: 形式検査の記録）到達の確かめ cf_reach_strayfirst を一覧と重さに足し前回のモデル・残した回を直す,cloud-flow の README・cf_reach_strayfirst.tla,2 回目のモデルを残すで cloud-flow の README に写した
+22,2026-12-15,2回目,domain-checker,補い,確かめた,仕様を直す,（機能: 範囲の文書）scope.md:80 の例 bot_name を変えるは契約の正の文書ではコメントを書くアカウントを変えない（減らす）,scope.md:80・claude-code-action action.yml:140-143・docs/usage.md:83・docs/faq.md:184-190,次の回
+22,2026-12-15,2回目,domain-checker,補い,確かめた,仕様を直す,（機能: 用語集）glossary.csv:5 の決めた人・決めた日が足した句（Q-S-067 の暫定反映）の由来と合わない,shared/glossary.csv:5・qa.csv の Q-S-067,次の回（Q-S-067 が反映済みになったときに直す）
+22,2026-12-15,2回目,red-team,補い,確かめた,仕様を直す,（機能: 用語集）glossary.csv:5 の決めた人・決めた日が Q-S-067 の由来と合わない（R2-DC2 と同じ）,shared/glossary.csv:5・qa.csv の Q-S-067,次の回（Q-S-067 が反映済みになったときに直す）
+22,2026-12-15,2回目,domain-checker,-,確かめた,実装に渡す,（機能: G2 GitHub Actions に作業を頼む）設計メモは見分ける道を書かず issue_comment はどのコメントでも実行を作るので起こしたコメントの ID か起こした人で結ぶ形が要る,cloud.md:237・:566・G2-7・G2-8・G2-11,直さない（雛形と受付を作るときの注意）
+22,2026-12-15,2回目,domain-checker,-,確かめた,実装に渡す,（機能: F7 依頼の状態）F7-25（ちょうど 10 秒は待たない）に対し実装は Promise.race で境目を値で比べない,request.md:55・F7-25・src/start.ts:250-256・:284-303,仕様は直さない（Issue の候補: F7-25 の Red テストで境目を確かめる）
+22,2026-12-15,2回目,red-team,補い,確かめた,仕様を直す,（機能: 結果のコメントの印）ほかの人のコメントを結果にしない決まりが cloud.md:67・:238 の括弧・G3-20・用語集にあり :60 の見出しは :65-67 のクラウド固有の決まりと合わない（減らす）,cloud.md:60・:65-67・:238,次の回
+22,2026-12-15,2回目,red-team,補い,確かめた,仕様を直す,（機能: F7 依頼の状態）F7-23〜F7-25 の期待結果が待たなかった依頼に打ち切ったを書かないこと・課題が立った依頼で Claude Code を起動しないことを言わない,request.md:53-56・:215・:701-706,次の回
+22,2026-12-15,2回目,red-team,補い,確かめた,仕様を直す,（機能: 形式検査の記録）pc-flow 前提 6 の根拠 :199 は :215・Termination の根拠 :608 は狭い・CutOnTime の根拠に :51 が要る・AcceptJustified が FAIL を含まない・request.md:66 がどの性質にも前提にも無い,request.md:199・:215・:66・:51・:608・pc-flow の README,次の回（次の周の 1 回目のレビューの Formal Checker に渡す）
+22,2026-12-15,2回目,red-team,-,確かめた,実装に渡す,（機能: F7 依頼の状態）課題が立った後に打ち切ったを書く相手が遅いとき何で止まるかが無い,request.md:56・:68-72,直さない（書く待ちの上限は手段。2 度目の Ctrl-C で抜け次の起動の約束が残る）
+22,2026-12-15,2回目,red-team,-,確かめた,実装に渡す,（機能: D1 配るもの）雛形の id-token: write が仕様に無い（R1-RT10 と同じ）,cloud.md:229・G2-2,直さない（前回の振り分けのまま）
