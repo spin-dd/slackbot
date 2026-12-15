@@ -5,12 +5,13 @@
 // 待つ時間を過ぎた `作業中` の依頼（G2）を失敗にする。GitHub の作業の終わりの知らせ（workflow_run）は G2 が受け、応答の後に処理する。
 // 作業が成功で終わったら（G3）、課題のコメントを読み直しつつ結果のコメントを見つけ、リンクと 3 行の要約（伏せた後）をスレッドに返し、届かなければ送り直す。
 // 課題のあるスレッドへのメンション（G4）は続きの依頼として、同じ課題に動いている依頼が無ければ課題にコメントして作業を頼み、あれば断る。
+// 作業が取り消しか時間切れで終わったら（G5）、依頼を `打ち切った` にし、スレッドと課題に「打ち切った」を 1 回ずつ書く（送り直さない）。
 // 外の世界は口（deps.ts の WorkerDeps）だけを通して呼ぶ。
 import type { ScheduledTick, WorkerDeps } from "./deps.js";
 import { errorText, redact, type Logger } from "./log.js";
 import { codePoints, RESULT_REPLY_LIMIT, resultHeadline, resultReplyText, summaryLines } from "./result.js";
 import type { ChannelSetting, SettingsResult } from "./settings.js";
-import { failedReply, failedText, followUpBody, isBlank, issueBody, issueTitle, REPLIES, requestText, resultMarker, workComment } from "./text.js";
+import { cutReply, cutText, failedReply, failedText, followUpBody, isBlank, issueBody, issueTitle, REPLIES, requestText, resultMarker, workComment } from "./text.js";
 import { findResultComment, parseWorkRunName, readIssueComments, readWorkflowRun, workOutcome, type IssueCommentLike, type WorkflowRunCompleted } from "./workflow.js";
 
 /** 依頼の状態（共通「依頼の状態」）。 */
@@ -548,18 +549,41 @@ export class Receptionist {
    * deadline を渡したら（G3 の応答の後の処理）、どちらの呼び出しもその時刻までで打ち切る（応答の後に処理を続けられる長さを越えない）。
    */
   private async reportFailure(r: RequestRecord, deadline?: number): Promise<void> {
-    const bounded = async <T>(what: string, p: () => Promise<T>): Promise<void> => {
+    const issue = r.issue;
+    const onIssue = issue !== undefined && writtenOnIssue(r) ? { number: issue.number, text: failedText(issue) } : undefined;
+    await this.writeEnd(r, "失敗の文", failedReply(issue), onIssue, deadline);
+  }
+
+  /**
+   * 終わった依頼の文をスレッドに 1 回返し（届かなくても送り直さない）、課題があれば課題にも 1 回書く（どちらかが失敗しても、もう片方は書く）。
+   * deadline を渡したら（応答の後の処理）、どちらの呼び出しもその時刻までで打ち切る（応答の後に処理を続けられる長さを越えない）。
+   * together が真なら、スレッドと課題に同時に書く（片方が応えないまま期限を使い切っても、もう片方を書く。G5 の「エラー」）。
+   */
+  private async writeEnd(
+    r: RequestRecord,
+    what: string,
+    threadText: string,
+    onIssue: { number: number; text: string } | undefined,
+    deadline?: number,
+    together = false,
+  ): Promise<void> {
+    const bounded = async <T>(label: string, p: () => Promise<T>): Promise<void> => {
       if (deadline === undefined) {
         await p();
         return;
       }
       const remaining = deadline - this.deps.clock.now().getTime();
       const res = remaining > 0 ? await this.withTimeout(remaining, p()) : TIMED_OUT;
-      if (res === TIMED_OUT) this.log(`${what}を書き終える前に、応答の後の処理の予算を過ぎた: channel=${r.channel} ts=${r.ts}`);
+      if (res === TIMED_OUT) this.log(`${label}を書き終える前に、応答の後の処理の予算を過ぎた: channel=${r.channel} ts=${r.ts}`);
     };
-    await bounded("失敗の文（スレッド）", () => this.reply(r.channel, r.threadTs, failedReply(r.issue)));
-    const issue = r.issue;
-    if (issue !== undefined && writtenOnIssue(r)) await bounded("失敗の文（課題）", () => this.commentOnIssue(r, issue.number, failedText(issue), "失敗の文"));
+    const toThread = () => bounded(`${what}（スレッド）`, () => this.reply(r.channel, r.threadTs, threadText));
+    const toIssue = () => (onIssue === undefined ? Promise.resolve() : bounded(`${what}（課題）`, () => this.commentOnIssue(r, onIssue.number, onIssue.text, what)));
+    if (together) {
+      await Promise.all([toThread(), toIssue()]);
+      return;
+    }
+    await toThread();
+    await toIssue();
   }
 
   /** 応答の後の処理: 課題を立て、「課題を作りました」を返し、作業を頼むコメントを付ける。受け付けた回の記録だけを書き換える。 */
@@ -813,8 +837,7 @@ export class Receptionist {
     }
     const outcome = workOutcome(run.conclusion);
     if (outcome === "cut") {
-      // 取り消し・時間切れは G5 が受ける。それまでは待つ時間を過ぎた見回りが失敗にする。
-      this.log(`作業が取り消しか時間切れで終わった（G5 が受ける）: ${what}`);
+      await this.cutWork(key, record, what, startedAt + AFTER_BUDGET_MS);
       return;
     }
     if (outcome === "failure") {
@@ -834,6 +857,25 @@ export class Receptionist {
     if (failed === undefined) return;
     this.log(reason);
     await this.reportFailure(failed, deadline);
+  }
+
+  /**
+   * 打ち切り（G5）: 作業が取り消しか時間切れで終わった `作業中` の依頼を `打ち切った` にし、書き換えた側だけが
+   * スレッドに「打ち切った」とリンクを 1 回返し、課題にリンクを除いた同じ文を 1 回書く。取り消しと時間切れは見分けない（Q-S-021）。
+   * 返信が届かなくても送り直さず（Q-S-066）、課題に書けなくてもスレッドには書き、どちらもログに残す（G5 の「エラー」）。
+   */
+  private async cutWork(key: string, record: RequestRecord, what: string, deadline: number): Promise<void> {
+    const cut = await this.update(key, (r) => {
+      if (r.state !== "作業中" || r.workCommentId !== record.workCommentId) return false;
+      r.state = "打ち切った";
+      return true;
+    });
+    if (cut === undefined) return;
+    const issue = cut.issue;
+    // 打ち切った理由（取り消しか時間切れか）はログに残す（request.md の「返す文」）。
+    this.log(`作業が取り消しか時間切れで終わったので打ち切った: ${what}`);
+    if (issue === undefined) return; // `作業中` の依頼は課題を持つ（作業を頼むコメントの ID で引いた依頼）。
+    await this.writeEnd(cut, "打ち切り", cutReply(issue), { number: issue.number, text: cutText(issue.number) }, deadline, true);
   }
 
   /** p を ms ミリ秒まで待つ。決着しなければ TIMED_OUT（p は捨てる）。 */

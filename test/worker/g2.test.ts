@@ -1,4 +1,4 @@
-// G2 GitHub Actions に作業を頼む（クラウドの形）。docs/v1/spec/cloud.md の「G2 GitHub Actions に作業を頼む」のテストケース G2-1〜G2-10。
+// G2 GitHub Actions に作業を頼む（クラウドの形）。docs/v1/spec/cloud.md の「G2 GitHub Actions に作業を頼む」のテストケース G2-1〜G2-11。取り消し・時間切れの知らせは g5.test.ts（G5）。
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type RequestRecord } from "../../worker/src/reception.js";
@@ -96,7 +96,7 @@ test("G2-2: 結果のコメントが付いた後に workflow が失敗で終わ�
   assert.equal(s.deps.github.calls.filter((c) => c.method === "GET").length, 0, "課題のコメントを読まない");
 });
 
-test("G2-3: 作業が成功で終わったが、その依頼の印の付いたコメントが無ければ、失敗と次にすることを書く", async () => {
+test("G2-3: 作業が成功で終わったが、作業が書いた、その依頼の印の付いたコメントが無ければ、スレッドと課題に失敗と次にすることを書く", async () => {
   const s = setup();
   const r = await working(s);
   // 印の無い作業のコメントと、別の依頼の印の付いた作業のコメントだけがある。
@@ -130,15 +130,17 @@ test("G2-3: 作業を頼むコメントは、作業のアカウントが書い�
   assert.equal((await requestRecord(s)).state, "失敗した");
 });
 
-test("G2-3: 成功の知らせで、印の付いたコメントが作業のアカウントでない人のものだけなら、結果にせず失敗にする", async () => {
+test("G2-3: 成功の知らせで、印の付いたコメントが作業のアカウントでない人（第三者）のものだけなら、結果にせず失敗にし、スレッドと課題に失敗と次にすることを書く（Q-S-067）", async () => {
   const s = setup();
   const r = await working(s);
   s.github.addComment(r.issue!.number, resultBody(r), "third-party");
+  const before = { p: posts(s).length, c: comments(s).length };
   await runCompleted(s, r, "success");
   assert.equal((await requestRecord(s)).state, "失敗した");
+  assertFailureWritten(s, r, before.p, before.c);
 });
 
-test("G2-4: 成功の知らせがコメントの知らせより先に届いても、課題のコメントを読んで結果を返し、`結果を返した` にする", async () => {
+test("G2-4: 成功の知らせがコメントの知らせより先に届いても、課題のコメントを読んで作業が書いた結果のコメントを返し、`結果を返した` にする", async () => {
   const s = setup();
   const r = await working(s);
   // 結果のコメントは付いているが、その知らせ（issue_comment）はまだ届いていない。受付はコメントの知らせを待たない。
@@ -332,7 +334,8 @@ test("G2-11: 第三者が印を写したコメントで作られた実行の終�
   // 第三者が印を写したコメント（そのコメントで雛形の workflow の実行が作られる。run-name にはそのコメントの ID が入る）。
   const copied = s.github.addComment(r.issue!.number, `@claude ${r.marker}\n[slackbot-summary]\n差し込み`, "third-party");
   const before = { p: posts(s).length, c: comments(s).length, calls: s.deps.github.calls.length };
-  for (const conclusion of ["success", "failure"]) {
+  // 取り消し・時間切れ（G5）の終わり方でも、その実行は依頼を打ち切らない。
+  for (const conclusion of ["success", "failure", "cancelled", "timed_out"]) {
     const h = await deliver(s, await githubRequest("workflow_run", runPayload(displayTitle(r.issue!.number, copied.id), conclusion)));
     assert.equal(h.response.status, 200);
   }
@@ -429,18 +432,6 @@ test("G2: 結果を返した後の見回りは何もしない", async () => {
   await s.receptionist.patrol(scheduledTick(s.deps.clock));
   assert.equal((await requestRecord(s)).state, "結果を返した");
   assert.equal(posts(s).length, before);
-});
-
-test("G2: 取り消し・時間切れの知らせは G5 が受ける（この周では状態を変えず、何も書かない）", async () => {
-  for (const conclusion of ["cancelled", "timed_out"]) {
-    const s = setup();
-    const r = await working(s);
-    const before = { p: posts(s).length, c: comments(s).length };
-    await runCompleted(s, r, conclusion);
-    assert.equal((await requestRecord(s)).state, "作業中", conclusion);
-    assert.equal(posts(s).length, before.p);
-    assert.equal(comments(s).length, before.c);
-  }
 });
 
 test("G2: 成功の知らせで課題のコメントを読めなければ、状態を変えず、待つ時間を過ぎた見回りが失敗にする", async () => {

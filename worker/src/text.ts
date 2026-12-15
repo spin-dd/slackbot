@@ -116,6 +116,19 @@ export function failedText(issue: { number: number } | undefined): string {
   return `課題 #${issue.number} の作業を頼めませんでした。\`spin-slackbot check --cloud\` で設定とトークンを確かめ、作業のリポジトリの Actions の画面と課題を確かめてから、もう一度依頼してください`;
 }
 
+/**
+ * 依頼が `打ち切った` で終わったときの課題に書く文（G5・共通「返す文」・Q-S-021・Q-S-058）。取り消しと時間切れを見分けない。
+ * PC の形の `src/journal.ts` の `abortedIssueText` の写し——同じ値を返すことは test/worker/text.test.ts が見る。
+ */
+export function cutText(issueNumber: number): string {
+  return `打ち切りました。課題 #${issueNumber} を確かめてください`;
+}
+
+/** 「打ち切った」をスレッドに返す形（課題へのリンクを添える。PC の形の `abortedReply` の写し）。課題にはリンクを除いて書く（Q-S-027）。 */
+export function cutReply(issue: { number: number; url: string }): string {
+  return `${cutText(issue.number)} <${issue.url}>`;
+}
+
 /** 失敗の文をスレッドに返す形（課題があればリンクを添える）。 */
 export function failedReply(issue: { number: number; url: string } | undefined): string {
   return issue === undefined ? failedText(undefined) : `${failedText(issue)} <${issue.url}>`;
