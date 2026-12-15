@@ -65,11 +65,13 @@
 
 Issue #102 の受入基準 5 つ（R1〜R5）。本文は信頼できない入力として読み、受入基準の文面だけを取った。
 
-- R1: 受付（Worker）のソースの置き場所を決め、TypeScript でビルドできる。npm で配る `spin-slackbot`（PC の形）の動きと `smoke:pack`・`smoke:git` を壊さない。
-- R2: Slack（署名の確かめ・Web API）・GitHub（REST・webhook の署名）・Durable Objects・Cron Triggers・時計の呼び出しを、テストで差し替えられる口がある。テストが本物に繋がらない。
-- R3: 受付のテストが `npm test` で一緒に回り、`npm run verify` と CI（`.github/workflows/ci.yml`）がそれを含む。
-- R4: Worker の設定（`wrangler` の設定ファイルなど）に秘密を書かない。秘密は Worker の secrets で渡す前提にする（載せるのは C5）。
-- R5: `CLAUDE.md` に、受付の置き場所・テストの回し方・本物の Cloudflare に繋がないことを書く。
+| 番号 | 受入基準 |
+| --- | --- |
+| R1 | 受付（Worker）のソースの置き場所を決め、TypeScript でビルドできる。npm で配る `spin-slackbot`（PC の形）の動きと `smoke:pack`・`smoke:git` を壊さない。 |
+| R2 | Slack（署名の確かめ・Web API）・GitHub（REST・webhook の署名）・Durable Objects・Cron Triggers・時計の呼び出しを、テストで差し替えられる口がある。テストが本物に繋がらない。 |
+| R3 | 受付のテストが `npm test` で一緒に回り、`npm run verify` と CI（`.github/workflows/ci.yml`）がそれを含む。 |
+| R4 | Worker の設定（`wrangler` の設定ファイルなど）に秘密を書かない。秘密は Worker の secrets で渡す前提にする（載せるのは C5）。 |
+| R5 | `CLAUDE.md` に、受付の置き場所・テストの回し方・本物の Cloudflare に繋がないことを書く。 |
 
 ### 不変条件と、それを破りうる経路
 
@@ -77,7 +79,7 @@ Issue #102 の受入基準 5 つ（R1〜R5）。本文は信頼できない入�
 | --- | --- | --- |
 | I1 受付のコードは `dist/`（配る物）に入らない | `tsconfig.build.json` の include／`src/` から `worker/` を読み込む／`package.json` の `files`／`prepare`・`build` | `worker/` は `src/` の外。`tsconfig.build.json` の `rootDir: src`。`files` は `dist` のまま。`smoke:git` が `dist/` と `src/` のビルドの一致を見る。`npm pack --dry-run` の中身に `worker/` が無い |
 | I2 PC の形の動き・`smoke:pack`・`smoke:git`・`release:commit` が壊れない | ルートの `tsconfig.json` の変更／`typecheck` の変更／作業ツリーを写す `smoke:git` | `npm run verify` が全部緑（既存のテストの件数が減らない） |
-| I3 受付のコードは Worker の環境の TypeScript でコンパイルが通る（node の API を使わない） | `worker/src` に `node:` の読み込み・`process`・`Buffer` を書く／三重スラッシュの参照で node の型を持ち込む | `worker/tsconfig.json`（lib WebWorker・`types: []`）の `tsc` を `test/worker/typecheck.test.ts` が `npm test` の中で走らせる（テストの中に陽性対照）。三重スラッシュの参照・`require(` は同じテストが走査で落とす |
+| I3 受付のコードは Worker の環境の TypeScript でコンパイルが通る（node の API を使わない） | `worker/src` に `node:` の読み込み・`process`・`Buffer` を書く／三重スラッシュの参照・`import "node"` で node の型を持ち込む（`.mts`・`.cts` を含む） | `worker/tsconfig.json`（lib WebWorker・`types: []`）の `tsc` を `test/worker/typecheck.test.ts` が `npm test` の中で走らせる（テストの中に陽性対照）。node の型の持ち込みは同じテストが `tsc --listFilesOnly` の一覧で落とす（2 パス目の指摘対応） |
 | I4 口の 7 つ（Slack の署名・Slack の Web API・GitHub の REST・GitHub の webhook の署名・Durable Objects・Cron Triggers・時計）がテストで差し替えられる | 機能のコードが口を通さずに `fetch`・`Date`・`setTimeout` を直に呼ぶ | `WorkerDeps` の型と `test/worker/fakes.ts` の偽物。`real.ts` でないファイルの直の呼び出しをテストで読む（陽性対照つき） |
 | I5 テストが本物に繋がらない | 本物の口を作る（`createRealWorkerDeps`）／本物の送信（Worker の `fetch`）を渡す | `SLACKBOT_NO_REAL=1` のとき `createRealWorkerDeps` が投げる。Slack・GitHub の口は送信の口を受け取るだけで、自分で `fetch` を呼ばない |
 | I6 受付のテストが `npm test`・`npm run verify`・CI で回る | `test/worker/` を拾わない／`.build/` に出ない／CI が別のコマンドを回す | `run-tests.mjs` は再帰で拾い、ビルド漏れで落ちる。CI は `npm run verify` |
@@ -109,6 +111,12 @@ Issue #102 の受入基準 5 つ（R1〜R5）。本文は信頼できない入�
 - Verifier 1 パス目（dev-loop:dev-loop-verifier・sonnet）: 反証 0 件（所見 3 件: V1-a TOML の三重引用符を見逃す・V1-b `globalThis.fetch` の別名取りを見逃す・V1-c Slack のメソッド名の正規表現が数字を含む名前を拒む）。/code-review 1 パス目（high、汎用の体から Skill で起動）: 指摘 2 件（CR1-1・CR1-2）。採否は下の「1 パス目の採否の表」。どちらの報告もファイルと返事が同じ。
 - 手順 4 への差し戻し: あり（CR1-1 を直す）。あわせて、PR の前の歯止め `check-deps-declared.py` が 1（`package.json` を依存のファイルに数える。計画は `依存の追加・更新: なし`）だったので、`package.json` を base に戻し、Worker の環境の型の検査を `test/worker/typecheck.test.ts` に移した（範囲を広げた。上の「変更範囲」）。
 - 1 パス目の指摘対応: `npm run verify` 緑（438 件。受付の型のテスト 4 本を足した）。陽性対照（CR1-1）: 直した後に `worker/src/env.ts` に `/// <reference types="node" />` と `process.env` を足すと、走査のテスト 1 本が赤（437/438）、戻すと緑。直す前（55a19fe）は同じ変異で `tsc -p worker/tsconfig.json` が通り（/code-review の写しの実験）、走査のテストは無かった。
+- 割り目（2 パス目の前）: 割らない（cruise の周）。残っているのは手順 5 の当て直しと手順 6 の 2 パス目の両方。
+- 2 パス目の起点（関門に渡した HEAD）: `059ae12acadc9d69fb140387cda178fdb834def7`（1 パス目の指摘対応の差分 `55a19fe..059ae12`）。報告 Verifier `/private/tmp/claude-503/s/700913095005/scratchpad/gate-102-verifier-2-20261215T015626Z.md`・/code-review `/private/tmp/claude-503/s/700913095005/scratchpad/gate-102-code-review-2-20261215T015626Z.md`（値は `gate102-values-pass2.md`）。
+- Verifier 2 パス目（sonnet）: 反証 1 件（V2-1）。/code-review 2 パス目（high）: 指摘 7 件（CR2-1〜7）。採否は下の「2 パス目の採否の表」。
+- 狭いパスの起点（2 パス目の指摘対応を始める直前の HEAD）: `059ae12acadc9d69fb140387cda178fdb834def7`。終点（指摘対応の最後のコミット）: `10531ec458a6b38e458442886baeaa0a44a5918f`。`npm run verify` 緑（438 件）。陽性対照: 終点で `worker/src/shim.mts` に `/// <reference types="node" />`・`process.env`・`fetch(` を置くと node の型のテストと直の呼び出しのテストが赤（436/438）、`import "node"` と `Buffer` を置くと node の型のテストが赤（437/438）、消すと緑。起点（059ae12）では同じ形が緑だった（Verifier・/code-review の 2 パス目の写しの実験）。
+- 狭いパス: Verifier（sonnet）報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-102-narrow-1-20261215T020603Z.md`。
+- 狭いパスの結果（Verifier・sonnet）: 反証 0 件。変異 12 本が赤、素通り 2 本（N-1: 自前の `declare module "node:fake"` で `node:` の読み込みを迂回する形——意図して宣言を書かないと起きない・本物の node のモジュール名ではルートの型と衝突して落ちる。N-2: `worker/src` の外（`worker/lib/`）から読み込んだ `fetch(` を直の呼び出しの走査が見ない——修正の前からある設計）。どちらも受入基準を破らない。狭いパスの指摘は直さず、PR コメントで渡す（推奨: マージする）。
 - 交絡: 実験は上の陽性対照 3 つ。どれも同じテストを外した変異で赤になることを見ており、「もともと出ない値」を読んでいない。
 
 ## 既知の限界・決着済みの論点
@@ -135,8 +143,46 @@ Issue #102 の受入基準 5 つ（R1〜R5）。本文は信頼できない入�
 - 効いた行: なし
 - 効いた行: なし
 
+### 2 パス目の採否の表
+
+| 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- |
+| V2-1・CR2-1 走査が `.ts` しか読まず、`worker/src/*.mts`・`.cts` の三重スラッシュの参照・`fetch(` が素通りする | 示せる（関門の写しで緑のまま） | R1（I3）・R5（I9） | 直す（node の型は `tsc --listFilesOnly` で見る・直の呼び出しの走査は `.mts`・`.cts`・`.tsx` も読む） |
+| CR2-2 `import "node";` で @types/node が入り、型の検査と走査を通る | 示せる（写しで exit 0） | R1（I3）・R5（I9） | 直す（同上。`tsc --listFilesOnly`） |
+| CR2-3 ヘッダに置けない文字を含むトークンだと、`new Request` の例外の文にトークンの値が出る | Node の Request の例外の文までは示せる。いまは受付の入口が無く、例外が出る先（ログ・返す文）が無い | 無し（R4 は Worker の設定に秘密を書かないこと・secrets で渡すこと。例外の文の伏せ方は原則 P-1 で、受付の入口を作る G1 の周が持つ） | 残課題（記録だけ。G1 で入口を作るとき、口の例外を伏せる） |
+| CR2-4 Slack の口がどのメソッドも JSON の本文で送る（読み出しのメソッドが JSON を受け付けないなら失敗する） | 示せない（読解だけ。資料の写しがこの環境に無い） | 無し | 残課題（記録だけ） |
+| CR2-5 `.dev.vars`・`.wrangler/` が .gitignore に無く、秘密の走査の対象でもない | 示せない（ファイルが無い） | 無し（R4 の経路だが、`wrangler dev` を使う周がまだ無い） | 残課題（記録だけ。C5 か `wrangler dev` を使う周で） |
+| CR2-6 CLAUDE.md の「`process` を使うと型の検査で落ちる」が、`globalThis` に型を付け直す `real.ts` の書き方と合わない | 示せる（`real.ts` の今のコード） | R5（I9） | 直す（「素の `process`」に直した） |
+| CR2-7 偽の `list` の並びが UTF-16 の単位の順で、本物（バイトの順と主張）と違いうる | 示せない（読解だけ。本物は U1） | 無し | 残課題（記録だけ） |
+
+- 効いた行: なし
+- 効いた行: なし
+- 効いた行: なし
+- 効いた行: なし
+- 効いた行: なし
+- 効いた行: なし
+- 効いた行: なし
+
 ## 関門の記録
 
 ```dev-loop-gates
 周の base: 38260083d681fbc60a8678c4742858df5042a802
+関門: Verifier 1 55a19fee90578dccdb3bf44c974e417d2211160d 反証=0
+関門: /code-review 1 55a19fee90578dccdb3bf44c974e417d2211160d 指摘=2
+関門: Verifier 2 059ae12acadc9d69fb140387cda178fdb834def7 反証=1
+関門: /code-review 2 059ae12acadc9d69fb140387cda178fdb834def7 指摘=7
+関門: 狭いパス 059ae12acadc9d69fb140387cda178fdb834def7 10531ec458a6b38e458442886baeaa0a44a5918f 反証=0
+受入基準: R1 満たす
+受入基準: R2 満たす
+受入基準: R3 満たす
+受入基準: R4 満たす
+受入基準: R5 満たす
+マージの反映: なし
 ```
+
+## 手順 8（経験の還元）
+
+- 切り分けの層: 親 Issue の書き方・まとめの基準・spec-loop の切り分けに戻すものは無い（土台を機能の Issue と分けて先に作る切り方は #28 と同じで合っていた）。
+- 学び（この周で起きたこと）: `package.json` の `scripts` だけを変えても、依存の申告の歯止め（`check-deps-declared.py`）は `package.json` を依存のファイルに数えて 1 を返す。関門を起こした後に気づいたので、1 パス目の指摘対応に混ぜて直した。PR の前の歯止めは、関門に渡す前に当てると手戻りが無い——作業者向けの層に書くほどの一般則ではないので焼き戻さない（PR コメントに残す）。
+- 周の途中の課題の振り分け（`references/found-lines.md`）: 直すに当たる行は無い（どれも受入基準を破らず、利用者に見える誤りでもなく、この周が持ち込んだ後退でもない）。記録だけ: CR1-2・V1-a・V1-b・V1-c・CR2-3・CR2-4・CR2-5・CR2-7・N-1・N-2（PR コメント）。
+- この周の起票: 0 件（直すに振り分けた行が無い。記録だけ 10 件は PR コメント）
