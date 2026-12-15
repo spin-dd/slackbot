@@ -87,6 +87,16 @@
 
 - 周の在り処: ブランチ `issue/106-g4-followup`・worktree `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-106`・起点 784596a・切った元の参照 `origin/main`（refs/remotes/origin/HEAD）・base `784596ae0da63e3ea1300dc1c970af06e5c88d33`
 - 割り目（手順 4・手順 6）: 割らない（cruise の周）
+- 実装のコミット 986bce5（`npm run typecheck && npm test` 625 pass・`npm run verify` 緑。どちらも run-serial 越し）。
+- 著者の変異（交絡を潰した手順。worktree で入れて `npm test`、戻した。戻した後の `git status --porcelain` は空。スクリプト `/private/tmp/claude-503/s/700913095005/scratchpad/106mut/run.py`）:
+  m1 動いている依頼があっても断らない → G4-2・G4-3・G4-13・G4-21・G4-22 赤 / m2 課題に書いたかを課題の有無だけで決める（G1 の形） → G4-11・G4-18・G4-25 赤 /
+  m3 リポジトリを比べない → G4-24 赤 / m4 作業を頼むコメントの範囲を課題の本文のままにする → G4-5・G4-8・G4-19・G4-23・G4 の文 赤 / m6 コメントを付けられなかったときに受け付け直しの印を付けない → G4-11 赤。
+- main の取り込み（2026-12-15、実装のコミットの後・関門の前）: origin/main（9ad0824。#143 F7）を merge（133b526）。衝突なし。取り込む前の先端 986bce5。
+  同じ名前の見回り（`git diff 784596a 9ad0824`）: main が足したのは `src/`・`test/` の F7 のテストと `.claude/plans/issue-137.md`——Q&A の番号（qa.csv を触らない）・テストの番号（F7-* と G4-* は別）・ファイル名（`test/worker/g4.test.ts`・`issue-106.md` は main に無い）——ぶつかりなし。
+  - 式を当て直した base（関門に渡す）: `git merge-base origin/main HEAD` = `9ad082435b86ccabb251508376d00022f879a5d9`
+- 関門の 1 パス目（起点 = 1 パス目の関門に渡した HEAD は、この行を書いた計画のコミット。下の記録の終点）:
+  - Verifier 1 パス目（dev-loop:dev-loop-verifier・sonnet）: 報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-106-verifier-1-20261215T060748Z.md`
+  - /code-review 1 パス目（high）: 報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-106-code-review-1-20261215T060748Z.md`
 
 ## 既知の限界・決着済みの論点
 
