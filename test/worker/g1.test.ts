@@ -28,6 +28,21 @@ import {
 
 const NOW_SEC = Math.floor(START.getTime() / 1000);
 
+/** Slack と GitHub の呼び出しを 1 本の時系列で見る（偽物の口を包んで記録する）。 */
+const TIMELINES = new WeakMap<object, string[]>();
+function timeline(s: ReturnType<typeof setup>): string[] {
+  return TIMELINES.get(s) ?? [];
+}
+function track(s: ReturnType<typeof setup>): ReturnType<typeof setup> {
+  const log: string[] = [];
+  TIMELINES.set(s, log);
+  const slack = s.deps.slack.call.bind(s.deps.slack);
+  s.deps.slack.call = (method, args) => (log.push(`slack ${method}`), slack(method, args));
+  const github = s.deps.github.request.bind(s.deps.github);
+  s.deps.github.request = (method, path, body) => (log.push(`github ${method} ${path.replace(/^\/repos\/[^/]+\/[^/]+(\/issues)(\/\d+)?/, "$1")}`), github(method, path, body));
+  return s;
+}
+
 function assertEmpty200(status: number, body: string): void {
   assert.equal(status, 200);
   assert.equal(body, "");
@@ -55,7 +70,7 @@ test("G1-2: 許可リストに無い人のメンションには本文の無い 2
 });
 
 test("G1-3: スレッドの外の依頼で課題が 1 件立ち、@claude と印を付けた作業を頼むコメントが付き、スレッドに「課題 #N を作りました」とリンクが返る", async () => {
-  const s = setup();
+  const s = track(setup());
   const h = await deliver(s, await slackRequest(mentionPayload()));
   assertEmpty200(h.response.status, await h.response.text());
   const creates = issueCreates(s);
@@ -81,9 +96,8 @@ test("G1-3: スレッドの外の依頼で課題が 1 件立ち、@claude と印
   assert.equal(r.state, "作業中");
   assert.equal(r.commentedAt, START.getTime());
   assert.equal(r.createdNoticeDelivered, true);
-  // 「課題を作りました」はコメントより先に返す（Q-S-022）。
-  const order = [...s.deps.slack.calls.map((c) => c.method)];
-  assert.deepEqual(order, ["chat.getPermalink", "chat.postMessage"]);
+  // 「課題を作りました」は作業を頼むコメントより先に返す（G1 のエラー・Q-S-022）。
+  assert.deepEqual(timeline(s), ["slack chat.getPermalink", "github POST /issues", "slack chat.postMessage", "github POST /issues/comments"]);
 });
 
 test("G1-4: 署名の無いリクエストには 401 を返し、課題も立たず、スレッドにも何も返らない", async () => {
@@ -141,7 +155,16 @@ test("G1-7: 同じイベントが 2 回届いても、課題は 1 件だけ立�
 
 test("G1-7: 応答を待たずに同じイベントが同時に 2 回届いても、課題は 1 件", async () => {
   const s = setup();
-  const [a, b] = await Promise.all([s.receptionist.handle(await slackRequest(mentionPayload())), s.receptionist.handle(await slackRequest(mentionPayload()))]);
+  // 保存の読み出しを遅らせ、2 本の判定が重なる形にする（順番待ちが無ければ 2 本とも「新しい発言」と読む）。
+  const get = s.deps.storage.get.bind(s.deps.storage);
+  s.deps.storage.get = async <T,>(key: string): Promise<T | undefined> => {
+    const v = await get<T>(key);
+    await new Promise((r) => setTimeout(r, 5));
+    return v;
+  };
+  const r1 = await slackRequest(mentionPayload());
+  const r2 = await slackRequest(mentionPayload());
+  const [a, b] = await Promise.all([s.receptionist.handle(r1), s.receptionist.handle(r2)]);
   await Promise.all([a.after?.(), b.after?.()]);
   assert.equal(issueCreates(s).length, 1);
   assert.equal(posts(s).length, 1);
@@ -201,7 +224,7 @@ test("G1-9: CR2-3——ヘッダに置けない文字を含むトークンで Re
   } catch (error) {
     thrown = String((error as Error).message) + String((error as Error & { cause?: Error }).cause?.message ?? "");
   }
-  assert.ok(thrown.includes("VALUE_0123456789") || thrown.length > 0, "Request を作ると投げる");
+  assert.ok(thrown.includes("VALUE_0123456789"), `伏せなければ例外の文にトークンが出る: ${thrown}`);
   await deliver(s, await slackRequest(mentionPayload()));
   assert.ok(s.logger.lines.some((l) => l.includes("課題を作れなかった")));
   for (const l of s.logger.lines) {
@@ -405,11 +428,12 @@ test("G1-19: 受け付けた後、課題を立てる前に止まった依頼は�
 });
 
 test("G1-20: 課題 #N を立てた後に GitHub が作業を頼むコメントを拒むと、「課題を作りました」の後に失敗とリンクが 1 回返り、依頼が失敗した になる", async () => {
-  const s = setup();
+  const s = track(setup());
   const original = s.deps.github.respond;
   s.deps.github.respond = (call) => (/\/comments$/.test(call.path) ? { status: 422, body: { message: "Validation Failed" } } : original(call));
   await deliver(s, await slackRequest(mentionPayload()));
   const texts = posts(s).map((p) => String(p["text"]));
+  assert.deepEqual(timeline(s).slice(0, 4), ["slack chat.getPermalink", "github POST /issues", "slack chat.postMessage", "github POST /issues/comments"], "「課題を作りました」を返してからコメントを付ける");
   assert.equal(texts.length, 2);
   assert.equal(texts[0], `課題 #101 を作りました <https://github.com/${REPO}/issues/101>`);
   assert.match(texts[1]!, /課題 #101 の作業を頼めませんでした/);
