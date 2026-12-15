@@ -29,4 +29,10 @@ NoLateNotice == ~(\E m \in Msgs : (st[m] \in Ends) /\(evt[m] # NONE))
 NoPar == ~((st[M1] = WORK) /\(st[M4] = WORK))
 (* G1-32: 断った続きの依頼の送り直しが届き、前の依頼が終わった後も、断ったままである *)
 NoRefDup == ~((st[M2] = REF) /\dup[M2] /\(st[M1] \in { DONE, CUT, FAIL }))
+(* G3-4・G5-4: 知らせで依頼を終わらせ、スレッドへ終わりの返信を 1 回書いた *)
+NoEndReply == ~(\E m \in Msgs : endN[m] = 1)
+(* G1-18・G2-1: 見回りが依頼を失敗にした（PatrolOnTime が見る歩） *)
+NoPatrolEnd == ~(\E m \in Msgs : endBy[m] = PATROL)
+(* G1-17・G4-11: 課題か続きの依頼のコメントを作れずに失敗した発言の再送が受け付け直される歩（TerminalStable の例外の歩）。時相の性質で書く *)
+NoReacceptStep == [][~(\E m \in Msgs : (st[m] = FAIL) /\(why[m] = ISSUE) /\(st'[m] \in { ACC, REF }))]_vars
 ====

@@ -29,5 +29,5 @@
     "Stop": "bot が止まる",
     "Boot": "bot を起動し直す"
   },
-  "skip": ["Quiet", "Again", "ReRead"]
+  "skip": ["Quiet"]
 }
