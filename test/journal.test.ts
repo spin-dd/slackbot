@@ -213,3 +213,21 @@ test("F7-25: （部品）止める処理が待つ期限ちょうどとその後�
   assert.deepEqual(deps.slack.posted.map((m) => m.channel), ["C0A"], "次の起動でも書かない");
   assert.deepEqual(comments(), ["o/a"]);
 });
+
+test("F7-25: （部品）止める処理が待ち終えた（stopWaiting）後に課題が立った依頼は、期限の前でも記録に残さず書かない（受付には打ち切ったと知らせる）", async () => {
+  const deps = createFakeDeps();
+  const file = memoryFile();
+  const journal = await RequestJournal.open(deps, file, { log: () => undefined });
+  const request: AcceptedRequest = { ...followUp("課題に書いた"), ts: PARENT_TS, threadTs: undefined };
+  const aborted: AcceptedRequest[] = [];
+  const stopping = journal.stop((r) => aborted.push(r), deps.clock.now().getTime() + 10_000);
+  journal.stopWaiting(); // 本物のタイマーが期限の読みより早く起きた形
+  await journal.working(request);
+  await stopping;
+  await journal.flushAborted();
+  assert.deepEqual(aborted, [request]);
+  assert.deepEqual(journal.entries(), []);
+  const again = await RequestJournal.open(deps, file, { log: () => undefined });
+  await again.recover();
+  assert.equal(deps.slack.posted.length, 0, "止める処理でも次の起動でも書かない");
+});

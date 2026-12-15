@@ -302,6 +302,8 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
             await aborting;
             await killing;
             await accepted;
+            // 待ち終えた: この後に課題が立った依頼は待たない（記録に残さず書かない）。書き込みより前に閉じる。
+            journal.stopWaiting();
             // 待つ間に課題が立って打ち切った依頼に、止まる前にスレッドと課題へ「打ち切った」を書く（書けなければ次の起動で）。
             await journal.flushAborted();
           } catch (error) {
