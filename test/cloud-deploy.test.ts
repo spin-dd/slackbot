@@ -485,6 +485,25 @@ test("C5: 一時のフォルダに書けなければ、知らせて 0 以外で�
   assert.ok(made !== undefined && !existsSync(made));
 });
 
+test("C5-3: deploy は通ったが秘密を書いた一時のフォルダを消せなければ、手で消す場所を知らせて 0 以外で終わる", async (t) => {
+  const world = newWorld();
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+  const real = await createNodeDeployFs();
+  let made: string | undefined;
+  const fs: DeployFs = {
+    ...real,
+    makeTempDir: async (r) => (made = await real.makeTempDir(r)),
+    removeDir: async () => {
+      throw new Error("EBUSY: resource busy or locked");
+    },
+  };
+  t.after(() => (made !== undefined ? rmSync(made, { recursive: true, force: true }) : undefined));
+  const r = await deploy(t, home, world, { fs });
+  assert.notEqual(r.code, 0);
+  assert.ok(world.current !== undefined, "deploy はされている");
+  assert.ok(made !== undefined && r.stderr.includes(`一時のフォルダ（秘密を含む）を消せなかった。手で消す: ${made}`), r.stderr);
+});
+
 test("C5: 同じ設定で 2 回走らせると、同じ物を載せ、受付の振る舞いは変わらない（境界値）", async (t) => {
   const world = newWorld();
   const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });

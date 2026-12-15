@@ -80,12 +80,17 @@
 未証明（この環境では証明できない。PR で人間に回す）:
 - 本物の wrangler・Cloudflare で deploy が通ること（本物に繋がない決まり）。コードと秘密と変数が Cloudflare の側で 1 つの版として切り替わること（wrangler の cli.js では 1 回のアップロードの bindings に秘密が入る——読んだだけ）。
 - 入口 `worker/src/index.ts` は #103 が作るので、この周の時点では本物の bundle は通らない（入口が無ければ C5 は知らせて止まる）。
+- wrangler deploy が 0 以外で終わったときに受付が本当に前の版のままか（CR3・CR2-5）——wrangler 4.173.1 の cli.js は版の upload の後に Cron（`triggersDeploy`）を別に呼ぶので、その後で落ちた・止めたなら新しい版が動いていうる。知らせの文は「前のまま」と言い切る。
 
 ## 関門の進捗（再開点）
 
 - 割り目（手順 4）: 割らない（cruise の周）
 - 1 パス目の指摘対応の起点（1 パス目の関門に渡した時点の HEAD）: `9dd238ec4ade0496dd95c5af5b1b60f624e3865e`
-- 1 パス目: Verifier（dev-loop:dev-loop-verifier・sonnet）報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-108-verifier-1-20261215T022947Z.md`／`/code-review` 報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-108-code-review-1-20261215T022947Z.md`——回している
+- 1 パス目: Verifier（dev-loop:dev-loop-verifier・sonnet）報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-108-verifier-1-20261215T022947Z.md`／`/code-review` 報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-108-code-review-1-20261215T022947Z.md`——通した: Verifier 反証 2 件・/code-review 指摘 9 件（採否は下の表。直す 1 件＝V1・CR1）
+- 1 パス目の指摘対応: `0593b3e`（差分 0 行でない → 2 パス目を回す）。割り目（手順 6）: 割らない（cruise の周）
+- 2 パス目: Verifier 報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-108-verifier-2-20261215T023859Z.md`／`/code-review` 報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-108-code-review-2-20261215T023859Z.md`
+- 狭いパスの起点（2 パス目の指摘対応を始める直前の HEAD）: `0593b3eb19dd18856ba280c8354b48a755f5418f`
+- 2 パス目: 通した——Verifier 反証 2 件・/code-review 指摘 5 件（採否は下の表。直す 1 件＝CR2-2）
 - 形式検査: `formal-sync.py touched` は「触れたモデルは無い」（cloud-flow・decision-table・pc-flow は対応の無いモデル。C5 はどのモデルの行為も実装しない）
 
 ## 既知の限界・決着済みの論点
@@ -105,9 +110,26 @@
 | CR8 | 付随のテスト 9 本の名前が「C5:」で、テストケースの番号で始まっていない（CLAUDE.md「テストの決まり」） | 示せる（test/cloud-deploy.test.ts の名前） | 無し | 残課題 |
 
 - 直した V1・CR1: deploy の間だけ止める口（`StopSignals`。本物は real.ts の createRealStopSignals）で SIGINT・SIGTERM・SIGHUP を受け、node の既定の止め方をさせず、wrangler が終わってから一時のフォルダを消して 0 以外で終わる。
-  陽性対照: 直す前は demo.mjs で終了 130・一時のフォルダが残った（赤）。直した後は同じ demo.mjs に本物の止める口を渡して、戻り値 1・`tmpRoot の中身 = []`（緑）。テスト `C5-3: deploy の最中に止める知らせ（SIGINT・SIGTERM）…` を足した。
+  陽性対照: 直す前は demo.mjs で終了 130・一時のフォルダが残った（赤）。直した後は同じ demo.mjs に本物の止める口を渡して、戻り値 1・`tmpRoot の中身 = []`（緑）。
+  （訂正: 「0 以外で終わる」は wrangler も止まった（Ctrl-C は前面の wrangler にも届く）ときだけ。node にだけ届いた SIGTERM で wrangler が 0 で終われば 0 で終わる——2 パス目の CR2-1。守ったのは C5-3 の「一時のフォルダが消える」）テスト `C5-3: deploy の最中に止める知らせ（SIGINT・SIGTERM）…` を足した。
+### 2 パス目の採否（Verifier 反証 2 件・/code-review 指摘 5 件。直す線: 既定）
+
+| # | 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- | --- |
+| CR2-2 | 一時のフォルダを消せないと、秘密の secrets.json が残ったまま deploy の成功として 0 で終わる（1 パス目の CR4 を「示せない」とした理由が誤り——DeployFs を差し替えれば示せる） | 示せる——/code-review の `c108-cr2/rm-fail.mjs`（removeDir が EBUSY を投げる）で戻り値 0・tmpRoot に `spin-slackbot-deploy-whfd9c` が残った | C5-3（秘密のファイルは成否に依らず消える。消せないなら、それを成功として返さない） | 直す |
+| V2-2・CR2-1 | 止める知らせを受けても、node にだけ届いた SIGTERM で wrangler が 0 で終わると「止まった」と「deploy した」を両方出して 0 で終わる。書き込み中の数 ms に届いた知らせの後も deploy を始める | 示せる（`c108-cr2/term-ok.mjs`・Verifier の demo2） | 無し（一時のフォルダは消える。C5-3 は保たれる） | 残課題 |
+| CR2-3 | deploy の間は Ctrl-C を何度押しても終わらず、wrangler が止まらなければ SIGKILL しか無い（SIGKILL では消えない） | 示せない（止まらない wrangler の実物が無い） | 無し | 残課題 |
+| V2-1・CR2-4 | CLI の本物の配線 `signals: c.signals ?? createRealStopSignals()` をテストが踏まない（何もしない口に替えても 460 件緑） | 示せる（変異が緑・Verifier の demo3 が陽性対照） | 無し（いまの配線は正しい。テストの弱さ） | 残課題 |
+| CR2-5 | deploy の途中の Ctrl-C でも「前のまま動いている」と言い切る（CR3 の言い切りが新しい経路から届く） | 示せない（版の upload の後の Ctrl-C を本物で走らせていない） | 無し | 残課題（CR3 と一緒に未証明に足す） |
+
+- 直した CR2-2: deploy が通っても、一時のフォルダを消せなかったら 0 以外で終わる（成功の文と、手で消す場所は出す）。テスト `C5-3: deploy は通ったが秘密を書いた一時のフォルダを消せなければ…` を足した。
+  陽性対照: 直す前は rm-fail.mjs で戻り値 0（赤。/code-review の実行）。直した後は同じ rm-fail.mjs で戻り値 1（緑）。
 - 低い観察（Verifier。反証に数えない）: `loggedIn = true` に固定する変異が緑（偽物の未ログインは常に code 1）・版の比較の `>`→`>=` は等価変異。
 
 ```dev-loop-gates
 周の base: a288419da296bbb24d309e33a978fab66e90fe56
+関門: Verifier 1 9dd238ec4ade0496dd95c5af5b1b60f624e3865e 反証=2
+関門: /code-review 1 9dd238ec4ade0496dd95c5af5b1b60f624e3865e 指摘=9
+関門: Verifier 2 0593b3eb19dd18856ba280c8354b48a755f5418f 反証=2
+関門: /code-review 2 0593b3eb19dd18856ba280c8354b48a755f5418f 指摘=5
 ```

@@ -270,7 +270,8 @@ export async function runCloudDeploy(io: CliIo, deps: CloudDeployDeps): Promise<
     lines.push("wrangler の出力に受付の URL（workers.dev）が見つからなかった。Cloudflare の画面の Workers の spin-slackbot で URL を見て、Slack のアプリの送信先と GitHub の webhook に登録する。");
   }
   io.stdout(redact(`${lines.join("\n")}\n`, secretValues));
-  return 0;
+  // 秘密を含む一時のフォルダを消せなかったなら、deploy が通っても成功として返さない（呼ぶ側が 0 だけを見て見落とさないように）。
+  return leftover === undefined ? 0 : EXIT_FAILURE;
 }
 
 /** 本物の一時のフォルダの口（node:fs）。一時のフォルダは mkdtemp が持ち主だけ読めるもの（0700）で作る。 */
