@@ -120,6 +120,14 @@ async function runTool(proc: ProcessRunner, args: readonly string[], cwd?: strin
   }
 }
 
+/**
+ * wrangler deploy の出力に、版を上げて切り替えた印があるか（#114）。wrangler は版を上げると `Uploaded <名前>`、切り替えると `Current Version ID:` を出し、
+ * その後に Cron の更新を別に呼ぶ——そこで落ちると、0 以外で終わっても新しい版が動いていることがある。`Uploading` は印に数えない（上げる前）。
+ */
+export function mayHaveSwitched(output: string): boolean {
+  return /\bUploaded\b|Current Version ID:/.test(output);
+}
+
 /** 起動の検査の結果のうち、通らなかった行。届かなかった項目は誤りとして名指す（cli.md C5「エラー」）。 */
 function failedLines(lines: readonly CheckLine[]): CheckLine[] {
   return lines
@@ -253,10 +261,15 @@ export async function runCloudDeploy(io: CliIo, deps: CloudDeployDeps): Promise<
   if ("notFound" in deploy || deploy.code !== 0) {
     const output = "notFound" in deploy ? deploy.notFound : `${deploy.stdout}\n${deploy.stderr}`;
     const tail = output.trim().split("\n").slice(-15).join("\n");
-    err(
-      `wrangler deploy に失敗した。受付は前のコード・前の秘密・前のチャンネルの設定のまま動いている（はじめての deploy なら、受付はまだ無い）。\n` +
-        `wrangler の出力の終わり:\n${tail}\n直してから、もう一度 spin-slackbot cloud deploy を走らせる。\n`,
-    );
+    // 版を切り替えた後（Cron の更新など）で落ちたときと、止める知らせで止めたときは、新しい版が動いているかもしれないので言い切らない（#114）。
+    // 案内する wrangler deployments list は、cwd の wrangler の設定か --name から名前を取る（設定は消した一時のフォルダにあり、利用者の cwd には無い）ので、名前を付ける。
+    const workerName = typeof base.name === "string" && base.name !== "" ? base.name : "spin-slackbot";
+    const state =
+      stopped !== undefined || (!("notFound" in deploy) && mayHaveSwitched(output))
+        ? `受付が前の版（前のコード・前の秘密・前のチャンネルの設定）のままかは分からない——新しい版が動いているかもしれない。` +
+          `wrangler deployments list --name ${workerName}（か Cloudflare の画面の Workers の ${workerName}）で、いま動いている版を確かめる。\n`
+        : `受付は前のコード・前の秘密・前のチャンネルの設定のまま動いている（はじめての deploy なら、受付はまだ無い）。\n`;
+    err(`wrangler deploy に失敗した。${state}wrangler の出力の終わり:\n${tail}\n直してから、もう一度 spin-slackbot cloud deploy を走らせる。\n`);
     return EXIT_FAILURE;
   }
 

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { HttpClient, HttpRequest, HttpResponse } from "../src/check.js";
 import { main } from "../src/cli.js";
-import { createNodeDeployFs, DEPLOY_SECRET_NAMES, findWorkerUrl, parseWranglerVersion, SETTINGS_VAR, type DeployFs } from "../src/cloud-deploy.js";
+import { createNodeDeployFs, DEPLOY_SECRET_NAMES, findWorkerUrl, mayHaveSwitched, parseWranglerVersion, SETTINGS_VAR, type DeployFs } from "../src/cloud-deploy.js";
 import type { RunResult } from "../src/deps.js";
 import { SECRET_NAMES as WORKER_SECRET_NAMES } from "../worker/src/env.js";
 import { FakeProcessRunner, type RecordedRun } from "./fakes.js";
@@ -41,6 +41,13 @@ interface World {
   /** 作られた Slack の発言・GitHub の課題・コメント・webhook の数（増えてはならない）。 */
   created: number;
   wrangler: { installed: boolean; version: string; loggedIn: boolean; failDeploy: boolean; url: string };
+  /**
+   * deploy を、この出力で code 1 にして失敗させる（#114）。switched なら、wrangler が版を切り替えた後（Cron の更新など）で落ちた形で、
+   * 動いている受付は新しい版になる。
+   */
+  failDeployWith?: { stdout: string; stderr: string; switched: boolean };
+  /** deploy のときだけ wrangler を起動できない（--version と whoami は通る）。 */
+  deploySpawnFails?: boolean;
   /** いま動いている受付（無ければ undefined）。 */
   current: WorkerVersion | undefined;
   /** deploy のたびに、wrangler が受け取った一時のファイル（中身と権限）。 */
@@ -104,6 +111,7 @@ function fakeWrangler(world: World): FakeProcessRunner {
       return w.loggedIn ? { code: 0, stdout: JSON.stringify({ loggedIn: true, authType: "OAuth Token", email: "x@example.com" }), stderr: "" } : { code: 1, stdout: JSON.stringify({ loggedIn: false }), stderr: "" };
     }
     if (a[0] === "deploy") {
+      if (world.deploySpawnFails === true) throw Object.assign(new Error("spawn wrangler ENOENT"), { code: "ENOENT" });
       const configPath = String(a[a.indexOf("--config") + 1]);
       const secretsPath = String(a[a.indexOf("--secrets-file") + 1]);
       const configText = readFileSync(configPath, "utf8");
@@ -122,10 +130,16 @@ function fakeWrangler(world: World): FakeProcessRunner {
       if (!w.loggedIn) return { code: 1, stdout: "", stderr: "✘ [ERROR] Not logged in." };
       if (w.failDeploy) return { code: 1, stdout: "Uploading...", stderr: "✘ [ERROR] A request to the Cloudflare API failed. (network)" };
       // 秘密は前の版に足し合わせる（wrangler の --secrets-file: 載せない秘密は消えない）。
-      world.current = {
+      const next: WorkerVersion = {
         config: JSON.parse(configText) as Record<string, unknown>,
         secrets: { ...(world.current?.secrets ?? {}), ...(JSON.parse(secretsText) as Record<string, string>) },
       };
+      const fail = world.failDeployWith;
+      if (fail !== undefined) {
+        if (fail.switched) world.current = next;
+        return { code: 1, stdout: fail.stdout, stderr: fail.stderr };
+      }
+      world.current = next;
       return { code: 0, stdout: `Uploaded spin-slackbot (1.2 sec)\nDeployed spin-slackbot triggers (0.3 sec)\n  ${w.url}\n  schedule: */5 * * * *\nCurrent Version ID: 0000`, stderr: "" };
     }
     return { code: 1, stdout: "", stderr: `偽の wrangler が知らない指定: ${a.join(" ")}` };
@@ -361,12 +375,87 @@ test("C5-6: 動いている受付がある・許可リストから 1 人消し�
   assert.notEqual(r.code, 0);
   assert.match(r.stderr, /wrangler deploy に失敗した/);
   assert.match(r.stderr, /前のコード・前の秘密・前のチャンネルの設定のまま/);
+  assert.doesNotMatch(r.stderr, /のままかは分からない/);
   assert.ok(!r.stderr.includes("github_pat_rotated-value-5"));
   // 秘密・設定・コードを別々に載せない: wrangler の書き込みは deploy の 1 回だけ（wrangler secret put・versions を呼ばない）。
   assert.deepEqual(wranglerCalls(r), ["--version", "whoami", "deploy"]);
   assert.deepEqual(world.current, before);
   assert.equal(reacts(world.current, "C0000000001", "U0000000OLD"), true);
 });
+
+const KEPT = /受付は前のコード・前の秘密・前のチャンネルの設定のまま動いている/;
+const UNSURE = /受付が前の版（前のコード・前の秘密・前のチャンネルの設定）のままかは分からない/;
+const LIST = /wrangler deployments list --name spin-slackbot（/;
+
+/** 動いている受付（U0000000OLD を許す版）を置き、U0000000OLD を消した設定を deploy する手前まで進める。 */
+async function withRunningWorker(t: T): Promise<{ world: World; home: string; before: WorkerVersion | undefined }> {
+  const world = newWorld();
+  const two = CLOUD_CHANNELS.replace("  - U0123456789\n", "  - U0123456789\n  - U0000000OLD\n");
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": two });
+  assert.equal((await deploy(t, home, world)).code, 0);
+  const before = structuredClone(world.current);
+  writeConfig(home, { "cloud/channels.yml": CLOUD_CHANNELS });
+  return { world, home, before };
+}
+
+const SWITCHED_OUTPUTS: { name: string; stdout: string; stderr: string }[] = [
+  {
+    name: "Uploaded と Current Version ID を出した後に Cron の更新で落ちる",
+    stdout: "Uploaded spin-slackbot (1.2 sec)\nDeployed spin-slackbot triggers (0.3 sec)\nCurrent Version ID: 1111",
+    stderr: "✘ [ERROR] A request to the Cloudflare API (/accounts/x/workers/scripts/spin-slackbot/schedules) failed.",
+  },
+  { name: "Current Version ID だけを出して落ちる", stdout: "Current Version ID: 1111", stderr: "✘ [ERROR] schedules failed" },
+  { name: "Uploaded だけを出して落ちる", stdout: "Total Upload: 12 KiB\nUploaded spin-slackbot (1.2 sec)", stderr: "✘ [ERROR] failed" },
+  { name: "印を stderr に出して落ちる", stdout: "", stderr: "Uploaded spin-slackbot (1.2 sec)\nCurrent Version ID: 1111\n✘ [ERROR] failed" },
+];
+
+for (const out of SWITCHED_OUTPUTS) {
+  test(`C5-6: deploy が版を切り替えた印を出した後に失敗する（${out.name}）と、前のままと言い切らず、wrangler deployments list で確かめるよう知らせる`, async (t) => {
+    const { world, home } = await withRunningWorker(t);
+    world.failDeployWith = { stdout: out.stdout, stderr: out.stderr, switched: true };
+    const r = await deploy(t, home, world);
+    assert.notEqual(r.code, 0);
+    assert.match(r.stderr, /wrangler deploy に失敗した/);
+    assert.match(r.stderr, UNSURE);
+    assert.match(r.stderr, LIST);
+    assert.doesNotMatch(r.stderr, KEPT);
+    // 言い切らない理由: 偽の Cloudflare では、新しい版（消した人がいない許可リスト）が既に動いている。
+    assert.equal(reacts(world.current, "C0000000001", "U0000000OLD"), false);
+  });
+}
+
+test("C5-6: deploy が版を切り替えた印を出す前に何も出さずに失敗すると、今までどおり受付は前のままと知らせる", async (t) => {
+  const { world, home, before } = await withRunningWorker(t);
+  world.failDeployWith = { stdout: "", stderr: "", switched: false };
+  const r = await deploy(t, home, world);
+  assert.notEqual(r.code, 0);
+  assert.match(r.stderr, /wrangler deploy に失敗した/);
+  assert.match(r.stderr, KEPT);
+  assert.doesNotMatch(r.stderr, UNSURE);
+  assert.deepEqual(world.current, before);
+});
+
+test("C5-6: deploy のときに wrangler を起動できなければ、受付は前のままと知らせる", async (t) => {
+  const { world, home, before } = await withRunningWorker(t);
+  world.deploySpawnFails = true;
+  const r = await deploy(t, home, world);
+  assert.notEqual(r.code, 0);
+  assert.match(r.stderr, KEPT);
+  assert.doesNotMatch(r.stderr, UNSURE);
+  assert.deepEqual(world.current, before);
+});
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  test(`C5-6: deploy の最中に止める知らせ（${signal}）を受けると、版を切り替えた印が無くても前のままと言い切らず、wrangler deployments list で確かめるよう知らせる`, async (t) => {
+    const { world, home } = await withRunningWorker(t);
+    world.interruptDeploy = signal;
+    const r = await deploy(t, home, world);
+    assert.notEqual(r.code, 0);
+    assert.match(r.stderr, UNSURE);
+    assert.match(r.stderr, LIST);
+    assert.doesNotMatch(r.stderr, KEPT);
+  });
+}
 
 test("C5-7: クラウドの形で webhook の鍵が空なら、webhook の鍵を名指して止まり、何も載せない", async (t) => {
   const world = newWorld();
@@ -536,6 +625,14 @@ test("C5: cloud の知らないサブコマンド・余計な指定は使い方�
     assert.match(r.stderr, /使い方: spin-slackbot/);
     assert.equal(r.proc.calls.length + r.http.calls.length, 0);
   }
+});
+
+test("C5: wrangler の出力の、版を切り替えた印の読み方", () => {
+  assert.equal(mayHaveSwitched("Uploaded spin-slackbot (1.2 sec)"), true);
+  assert.equal(mayHaveSwitched("x\nCurrent Version ID: 1111\n"), true);
+  assert.equal(mayHaveSwitched("Uploading..."), false);
+  assert.equal(mayHaveSwitched("Total Upload: 12 KiB / gzip: 3 KiB"), false);
+  assert.equal(mayHaveSwitched(""), false);
 });
 
 test("C5: wrangler の版と URL の読み方", () => {
