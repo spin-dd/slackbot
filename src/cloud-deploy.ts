@@ -47,8 +47,9 @@ export interface CloudDeployDeps extends CheckDeps {
   /** 配った受付のソースのフォルダ（入れた先の worker/）の絶対パス。 */
   workerDir: string;
   /**
-   * 止める知らせ（Ctrl-C の SIGINT・SIGTERM・SIGHUP）を受ける口。一時のフォルダ（秘密を含む）を書いてから消すまでのあいだだけ受け、
-   * node の既定の止め方（すぐ終わり、後片付けをしない）をさせない。Ctrl-C は前面の wrangler にも届くので、wrangler が終わってから消して止まる。
+   * 止める知らせ（Ctrl-C の SIGINT・SIGTERM・SIGHUP）を受ける口。runCloudDeploy の始めから終わりまで受け、node の既定の止め方（すぐ終わり、後片付けをしない）をさせない。
+   * wrangler deploy を呼ぶ前に受けたら、呼ばずに何も載せずに止まる。呼んだ後に受けたら、deploy の結果に依らず成功として終えない（cli.md C5「エラー」・Q-D-104）。
+   * Ctrl-C は前面の wrangler にも届くので、wrangler が終わってから一時のフォルダ（秘密を含む）を消して止まる。
    */
   signals: StopSignals;
 }
@@ -135,17 +136,40 @@ function failedLines(lines: readonly CheckLine[]): CheckLine[] {
     .map((l) => (l.status === "届かなかった" ? { ...l, status: "誤り" as const, detail: `届かなかったので確かめられなかった（誤りに数える）: ${l.detail}` } : l));
 }
 
-/** C5 の本体。 */
+/**
+ * C5 の本体。止める知らせは始めから終わりまで受ける——受けたら、wrangler deploy を呼ぶ前なら呼ばずに止まり、
+ * 呼んだ後なら deploy の結果に依らず成功として終えない（cli.md C5「エラー」・Q-D-104）。
+ */
 export async function runCloudDeploy(io: CliIo, deps: CloudDeployDeps): Promise<number> {
+  let stopped: string | undefined;
+  const unsubscribe = deps.signals((signal) => {
+    stopped = signal;
+  });
+  try {
+    return await deployOnce(io, deps, () => stopped);
+  } finally {
+    unsubscribe();
+  }
+}
+
+async function deployOnce(io: CliIo, deps: CloudDeployDeps, stoppedBy: () => string | undefined): Promise<number> {
   const secretsOf = (envText: string): string[] => {
     const env = parseEnv(envText);
     return DEPLOY_SECRET_NAMES.map((n) => env.values.get(n) ?? "").filter((v) => v !== "");
   };
   let secretValues: string[] = [];
   const err = (text: string) => io.stderr(redact(text, secretValues));
+  // wrangler deploy を呼ぶ前に止める知らせを受けていたら、呼ばずに止まる（何も載せていないので「分からない」とは知らせない）。
+  const halted = (): boolean => {
+    const signal = stoppedBy();
+    if (signal === undefined) return false;
+    err(`止める知らせ（${signal}）を受けたので、wrangler deploy を呼ばずに、受付に何も載せずに止まった。\n`);
+    return true;
+  };
 
   // 1. 起動の検査（cli.md「共通」の「設定の検査の項目」の「起動の検査 ○」）。通らなければ何も載せない。
   const result = await runCheck("cloud", deps, { startupOnly: true });
+  if (halted()) return EXIT_FAILURE;
   if (!result.ok) {
     const bad = failedLines(result.lines);
     const noFile = bad.some((l) => l.item === "設定のファイル");
@@ -161,6 +185,7 @@ export async function runCloudDeploy(io: CliIo, deps: CloudDeployDeps): Promise<
   // 2. 確かめた設定を読み直して、載せる中身を作る。
   const envText = await deps.store.read("cloud/.env");
   const channelsText = await deps.store.read("cloud/channels.yml");
+  if (halted()) return EXIT_FAILURE;
   if (envText === undefined || channelsText === undefined) {
     err("設定のファイルが起動の検査の後に消えたので、受付に何も載せずに止まった。spin-slackbot check --cloud で確かめてから、もう一度走らせる。\n");
     return EXIT_FAILURE;
@@ -185,7 +210,9 @@ export async function runCloudDeploy(io: CliIo, deps: CloudDeployDeps): Promise<
     base = undefined;
   }
   const entry = base !== undefined && typeof base.main === "string" ? base.main : WORKER_ENTRY;
-  if (base === undefined || !(await deps.fs.exists(join(deps.workerDir, entry.replace(/^\.\//, ""))))) {
+  const hasEntry = base !== undefined && (await deps.fs.exists(join(deps.workerDir, entry.replace(/^\.\//, ""))));
+  if (halted()) return EXIT_FAILURE;
+  if (base === undefined || !hasEntry) {
     err(
       `入れた spin-slackbot に受付のソースが無いので、何も載せずに止まった（${deps.workerDir} の ${WRANGLER_BASE} と ${entry}）。` +
         "受付を含む版の spin-slackbot を入れ直してから、もう一度走らせる。\n",
@@ -195,6 +222,7 @@ export async function runCloudDeploy(io: CliIo, deps: CloudDeployDeps): Promise<
 
   // 4. wrangler があり、十分に新しく、Cloudflare にログインしているか。
   const version = await runTool(deps.proc, ["--version"]);
+  if (halted()) return EXIT_FAILURE;
   if ("notFound" in version || version.code !== 0) {
     err("wrangler（Cloudflare の CLI）を走らせられないので、何も載せずに止まった。npm install -g wrangler で入れ、wrangler login でログインしてから、もう一度走らせる。\n");
     return EXIT_FAILURE;
@@ -208,6 +236,7 @@ export async function runCloudDeploy(io: CliIo, deps: CloudDeployDeps): Promise<
     return EXIT_FAILURE;
   }
   const who = await runTool(deps.proc, ["whoami", "--json"]);
+  if (halted()) return EXIT_FAILURE;
   let loggedIn = false;
   if (!("notFound" in who) && who.code === 0) {
     try {
@@ -232,16 +261,17 @@ export async function runCloudDeploy(io: CliIo, deps: CloudDeployDeps): Promise<
   let deploy: RunResult | { notFound: string } | undefined;
   let prepareError: string | undefined;
   let leftover: string | undefined;
-  let stopped: string | undefined;
-  const unsubscribe = deps.signals((signal) => {
-    stopped = signal;
-  });
+  let wrote = false;
   try {
     const configPath = join(dir, "wrangler.json");
     const secretsPath = join(dir, "secrets.json");
-    await deps.fs.writeFile(configPath, `${JSON.stringify(deployConfig(base, deps.workerDir, settings), null, 2)}\n`, 0o600);
-    await deps.fs.writeFile(secretsPath, `${JSON.stringify(secrets)}\n`, 0o600);
-    deploy = await runTool(deps.proc, ["deploy", "--config", configPath, "--secrets-file", secretsPath], dir);
+    if (stoppedBy() === undefined) {
+      wrote = true;
+      await deps.fs.writeFile(configPath, `${JSON.stringify(deployConfig(base, deps.workerDir, settings), null, 2)}\n`, 0o600);
+      await deps.fs.writeFile(secretsPath, `${JSON.stringify(secrets)}\n`, 0o600);
+    }
+    // 呼ぶ直前にもう一度見る——書いているあいだに受けたら呼ばない（Q-D-104）。
+    if (stoppedBy() === undefined) deploy = await runTool(deps.proc, ["deploy", "--config", configPath, "--secrets-file", secretsPath], dir);
   } catch (error) {
     prepareError = errorText(error);
   } finally {
@@ -250,26 +280,34 @@ export async function runCloudDeploy(io: CliIo, deps: CloudDeployDeps): Promise<
     } catch (error) {
       leftover = `一時のフォルダ（秘密を含む）を消せなかった。手で消す: ${dir}（${errorText(error)}）\n`;
     }
-    unsubscribe();
   }
-  if (stopped !== undefined) err(`止める知らせ（${stopped}）を受けたので、一時のフォルダ（秘密を含む）を消してから止まった。\n`);
+  const stopped = stoppedBy();
+  if (stopped !== undefined && wrote) err(`止める知らせ（${stopped}）を受けたので、一時のフォルダ（秘密を含む）を消してから止まった。\n`);
   if (leftover !== undefined) err(leftover);
   if (deploy === undefined) {
+    if (halted()) return EXIT_FAILURE;
     err(`載せる設定を一時のフォルダに書けないので、何も載せずに止まった（${prepareError ?? "分からない"}）。\n`);
     return EXIT_FAILURE;
   }
+  // 版を切り替えた後（Cron の更新など）で落ちたときと、止める知らせを受けたときは、新しい版が動いているかもしれないので言い切らない（#114・Q-D-103・Q-D-104）。
+  // 案内する wrangler deployments list は、cwd の wrangler の設定か --name から名前を取る（設定は消した一時のフォルダにあり、利用者の cwd には無い）ので、名前を付ける。
+  const workerName = typeof base.name === "string" && base.name !== "" ? base.name : "spin-slackbot";
+  const unsure =
+    `受付が前の版（前のコード・前の秘密・前のチャンネルの設定）のままかは分からない——新しい版が動いているかもしれない。` +
+    `wrangler deployments list --name ${workerName}（か Cloudflare の画面の Workers の ${workerName}）で、いま動いている版を確かめる。\n`;
   if ("notFound" in deploy || deploy.code !== 0) {
     const output = "notFound" in deploy ? deploy.notFound : `${deploy.stdout}\n${deploy.stderr}`;
     const tail = output.trim().split("\n").slice(-15).join("\n");
-    // 版を切り替えた後（Cron の更新など）で落ちたときと、止める知らせで止めたときは、新しい版が動いているかもしれないので言い切らない（#114）。
-    // 案内する wrangler deployments list は、cwd の wrangler の設定か --name から名前を取る（設定は消した一時のフォルダにあり、利用者の cwd には無い）ので、名前を付ける。
-    const workerName = typeof base.name === "string" && base.name !== "" ? base.name : "spin-slackbot";
     const state =
       stopped !== undefined || (!("notFound" in deploy) && mayHaveSwitched(output))
-        ? `受付が前の版（前のコード・前の秘密・前のチャンネルの設定）のままかは分からない——新しい版が動いているかもしれない。` +
-          `wrangler deployments list --name ${workerName}（か Cloudflare の画面の Workers の ${workerName}）で、いま動いている版を確かめる。\n`
+        ? unsure
         : `受付は前のコード・前の秘密・前のチャンネルの設定のまま動いている（はじめての deploy なら、受付はまだ無い）。\n`;
     err(`wrangler deploy に失敗した。${state}wrangler の出力の終わり:\n${tail}\n直してから、もう一度 spin-slackbot cloud deploy を走らせる。\n`);
+    return EXIT_FAILURE;
+  }
+  // wrangler deploy を呼んだ後に止める知らせを受けたら、wrangler が 0 で終わっても成功として終えない（受付の URL を出さない。Q-D-104）。
+  if (stopped !== undefined) {
+    err(`wrangler deploy は 0 で終わったが、止める知らせ（${stopped}）を受けたので、成功として扱わない。${unsure}続けるなら、もう一度 spin-slackbot cloud deploy を走らせる。\n`);
     return EXIT_FAILURE;
   }
 
