@@ -1,12 +1,14 @@
 // G1 依頼を受け付ける（クラウドの形。docs/v1/spec/cloud.md の「共通」と「G1 依頼を受け付ける」）。
 // Slack のリクエストの署名と時刻を確かめ、bot へのメンションを決定表 1・2・12・8 行目で振り分け、3 秒以内に応答し、
 // 課題を立てて作業を頼むコメントを付けるのは応答の後（after）に回す。依頼の状態は Durable Objects の保存（StateStorage）に残す。
-// 見回り（Cron Triggers）は、応答の後の処理が途中で止まった `受け付けた`・`課題に書いた` の依頼を失敗にする（`作業中` の見回りは G2）。
+// 見回り（Cron Triggers）は、応答の後の処理が途中で止まった `受け付けた`・`課題に書いた` の依頼と、作業の終わりの知らせが来ないまま
+// 待つ時間を過ぎた `作業中` の依頼（G2）を失敗にする。GitHub の作業の終わりの知らせ（workflow_run）は G2 が受け、応答の後に処理する。
 // 外の世界は口（deps.ts の WorkerDeps）だけを通して呼ぶ。
 import type { ScheduledTick, WorkerDeps } from "./deps.js";
 import { errorText, type Logger } from "./log.js";
 import type { ChannelSetting, SettingsResult } from "./settings.js";
 import { failedReply, failedText, isBlank, issueBody, issueTitle, REPLIES, requestText, resultMarker, workComment } from "./text.js";
+import { findResultComment, parseWorkRunName, readIssueComments, readWorkflowRun, workOutcome, type IssueCommentLike, type WorkflowRunCompleted } from "./workflow.js";
 
 /** 依頼の状態（共通「依頼の状態」）。 */
 export type CloudRequestState = "受け付けた" | "課題に書いた" | "作業中" | "結果を返した" | "打ち切った" | "失敗した" | "断った";
@@ -36,6 +38,8 @@ export interface RequestRecord {
   workingAt?: number;
   /** 作業を頼むコメントに GitHub が成功を返した時刻（G2 の待つ時間の始まり）。 */
   commentedAt?: number;
+  /** 作業を頼むコメントの ID（作業の終わりの知らせの run-name から依頼を引く。G2）。 */
+  workCommentId?: number;
   /** 課題を作れずに `失敗した` で終わった（同じ発言がもう一度届いたら受け付け直す）。 */
   createFailed: boolean;
   /**
@@ -92,6 +96,26 @@ export function slackResponseOnTime(elapsedMs: number): boolean {
 export function stuckTooLong(acceptedAt: number, nowMs: number): boolean {
   return Math.floor((nowMs - acceptedAt) / 1000) > STUCK_LIMIT_SECONDS;
 }
+
+/**
+ * 見回りが待つ時間を数え始める時刻（G2 の「測る値」）。`受け付けた`・`課題に書いた` は受付がイベントを受けた時刻、
+ * `作業中` は作業を頼むコメントに GitHub が成功を返した時刻で、それが残っていなければ `作業中` に進めた時刻。ほかの状態は見回らない。
+ */
+export function patrolStart(r: Pick<RequestRecord, "state" | "acceptedAt" | "workingAt" | "commentedAt">): number | undefined {
+  if (r.state === "受け付けた" || r.state === "課題に書いた") return r.acceptedAt;
+  if (r.state === "作業中") return r.commentedAt ?? r.workingAt ?? r.acceptedAt;
+  return undefined;
+}
+
+/** 見回りが `失敗した` にするか。 */
+function patrolDue(r: RequestRecord, nowMs: number): boolean {
+  const start = patrolStart(r);
+  return start !== undefined && stuckTooLong(start, nowMs);
+}
+
+/** 課題のコメントを読むとき、1 回で読む数と、読むページの上限。 */
+const COMMENTS_PER_PAGE = 100;
+const COMMENT_PAGES_LIMIT = 30;
 
 /**
  * 結果の返信に、「課題 #N を作りました」が届かなかった依頼なら課題へのリンクを添える（G1 の「呼ぶ側の分岐」・G3）。
@@ -155,16 +179,32 @@ export class Receptionist {
     return { ...result, elapsedMs };
   }
 
-  private async handleGitHub(request: Request, body: string): Promise<{ response: Response }> {
+  private async handleGitHub(request: Request, body: string): Promise<{ response: Response; after?: (() => Promise<void>) | undefined }> {
     const ok = await this.deps.verifyGitHub.verify({ signature: request.headers.get("X-Hub-Signature-256"), body });
     if (!ok) {
       this.log("GitHub の知らせを受け付けない（署名が無いか誤り）");
       return { response: empty(401) };
     }
     const event = request.headers.get("X-GitHub-Event") ?? "";
-    // ping など扱わない種類の知らせには成功を返し、何もしない（共通「連携」）。workflow_run は G2 が受ける。
-    this.log(`GitHub の知らせ（${event}）には何もしない`);
-    return { response: empty(200) };
+    if (event !== "workflow_run") {
+      // ping など扱わない種類の知らせには成功を返し、何もしない（共通「連携」）。
+      this.log(`GitHub の知らせ（${event}）には何もしない`);
+      return { response: empty(200) };
+    }
+    let payload: unknown;
+    try {
+      payload = JSON.parse(body);
+    } catch {
+      payload = undefined;
+    }
+    const run = readWorkflowRun(payload);
+    if (run === "not-completed") return { response: empty(200) };
+    if (run === undefined) {
+      this.log("作業の終わりの知らせの形が読めないので何もしない（どの依頼の作業か引けない）");
+      return { response: empty(200) };
+    }
+    // 知らせへの応答は 10 秒以内に返し、依頼を引いて課題のコメントを読むのは応答の後に回す（共通「連携」）。
+    return { response: empty(200), after: () => this.workflowRunCompleted(run) };
   }
 
   private async handleSlack(request: Request, body: string): Promise<{ response: Response; after?: (() => Promise<void>) | undefined }> {
@@ -382,10 +422,14 @@ export class Receptionist {
     return undefined;
   }
 
-  private async commentOnIssue(r: RequestRecord, issueNumber: number, body: string, what: string): Promise<boolean> {
+  /** 課題にコメントを付ける。付けたらコメントの ID（応答に無ければ null）、付けられなければ false。 */
+  private async commentOnIssue(r: RequestRecord, issueNumber: number, body: string, what: string): Promise<number | null | false> {
     try {
       const res = await this.deps.github.request("POST", `/repos/${r.repo}/issues/${issueNumber}/comments`, { body });
-      if (res.status === 201) return true;
+      if (res.status === 201) {
+        const id = (res.body as Record<string, unknown> | null)?.["id"];
+        return typeof id === "number" && Number.isSafeInteger(id) ? id : null;
+      }
       this.log(`${what}を課題に付けられなかった（GitHub が ${res.status} を返した: ${githubMessage(res.body)}）: channel=${r.channel} ts=${r.ts} repo=${r.repo} issue=#${issueNumber}`);
     } catch (error) {
       this.log(`${what}を課題に付けられなかった（${errorText(error)}）: channel=${r.channel} ts=${r.ts} repo=${r.repo} issue=#${issueNumber}`);
@@ -453,11 +497,12 @@ export class Receptionist {
     );
     if (working === undefined) return;
     const commented = await this.commentOnIssue(working, issue.number, workComment(issue.number, working.marker), "作業を頼むコメント");
-    if (commented) {
+    if (commented !== false) {
       await this.update(
         key,
         (r) => {
           r.commentedAt = this.deps.clock.now().getTime();
+          if (commented !== null) r.workCommentId = commented;
           return true;
         },
         attempt,
@@ -477,26 +522,152 @@ export class Receptionist {
     if (failed !== undefined) await this.reportFailure(failed);
   }
 
-  /** 見回り（Cron Triggers）。`受け付けた`・`課題に書いた` のまま待つ時間を過ぎた依頼を `失敗した` にして返す。 */
+  /**
+   * 見回り（Cron Triggers）。待つ時間を過ぎた依頼を `失敗した` にして返す——`受け付けた`・`課題に書いた` のまま止まった依頼（共通「依頼の状態」）と、
+   * 作業の終わりの知らせが来ない `作業中` の依頼（G2 の「エラー」）。
+   */
   async patrol(tick: ScheduledTick): Promise<void> {
     const now = this.deps.clock.now().getTime();
     const all = await this.deps.storage.list<MessageRecord>({ prefix: MESSAGE_PREFIX });
     let failedCount = 0;
     for (const [key, record] of all) {
-      if (record.kind !== "request" || (record.state !== "受け付けた" && record.state !== "課題に書いた")) continue;
-      if (!stuckTooLong(record.acceptedAt, now)) continue;
+      if (record.kind !== "request" || !patrolDue(record, now)) continue;
+      const working = record.state === "作業中";
       const failed = await this.update(key, (r) => {
-        if ((r.state !== "受け付けた" && r.state !== "課題に書いた") || !stuckTooLong(r.acceptedAt, now)) return false;
+        if (!patrolDue(r, now)) return false;
+        if (r.state !== "作業中") r.createFailed = r.issue === undefined;
         r.state = "失敗した";
-        r.createFailed = r.issue === undefined;
         return true;
       });
       if (failed === undefined) continue;
       failedCount++;
-      this.log(`見回り: 応答の後の処理が止まった依頼を失敗にした: channel=${failed.channel} ts=${failed.ts}${failed.issue ? ` issue=#${failed.issue.number}` : ""}`);
+      this.log(
+        `見回り: ${working ? "作業の終わりを確かめられなかった" : "応答の後の処理が止まった"}依頼を失敗にした: channel=${failed.channel} ts=${failed.ts}${failed.issue ? ` issue=#${failed.issue.number}` : ""}`,
+      );
       await this.reportFailure(failed);
     }
     this.log(`見回り（${tick.cron}）: 失敗にした依頼 ${failedCount} 件`);
+  }
+
+  /**
+   * その課題で動いている依頼（終わりの状態でない依頼）。無ければ undefined。
+   * 続きの依頼を断るか（G4・決定表 9・10 行目）はこれで決める。
+   */
+  async activeRequestFor(repo: string, issueNumber: number): Promise<RequestRecord | undefined> {
+    const all = await this.deps.storage.list<MessageRecord>({ prefix: MESSAGE_PREFIX });
+    for (const record of all.values()) {
+      if (record.kind !== "request" || TERMINAL_STATES.has(record.state)) continue;
+      if (record.issue?.number === issueNumber && record.repo.toLowerCase() === repo.toLowerCase()) return record;
+    }
+    return undefined;
+  }
+
+  /** 作業の終わりの知らせ（G2）。run-name から依頼を引き、終わり方で分ける。応答の後に呼ぶ。 */
+  async workflowRunCompleted(run: WorkflowRunCompleted): Promise<void> {
+    const where = `repo=${run.repo} run=${run.runId ?? "?"}`;
+    const ref = parseWorkRunName(run.displayTitle);
+    if (ref === undefined) {
+      this.log(`作業の終わりの知らせから依頼を引けないので何もしない（run-name が雛形の形でない）: ${where}`);
+      return;
+    }
+    const all = await this.deps.storage.list<MessageRecord>({ prefix: MESSAGE_PREFIX });
+    let found: [string, RequestRecord] | undefined;
+    let sameIssue = false;
+    for (const [key, record] of all) {
+      if (record.kind !== "request" || record.issue?.number !== ref.issue || record.repo.toLowerCase() !== run.repo.toLowerCase()) continue;
+      sameIssue = true;
+      if (record.workCommentId === ref.commentId) {
+        found = [key, record];
+        break;
+      }
+    }
+    const what = `${where} issue=#${ref.issue} comment=${ref.commentId} conclusion=${run.conclusion}`;
+    if (found === undefined) {
+      this.log(
+        sameIssue
+          ? `作業を頼むコメントで起動した実行でないので何もしない: ${what}`
+          : `作業の終わりの知らせから依頼を引けないので何もしない（受付の記録に無い課題）: ${what}`,
+      );
+      return;
+    }
+    const [key, record] = found;
+    if (record.state !== "作業中") {
+      this.log(`依頼は既に「${record.state}」なので作業の終わりの知らせには何もしない: ${what}`);
+      return;
+    }
+    const outcome = workOutcome(run.conclusion);
+    if (outcome === "cut") {
+      // 取り消し・時間切れは G5 が受ける。それまでは待つ時間を過ぎた見回りが失敗にする。
+      this.log(`作業が取り消しか時間切れで終わった（G5 が受ける）: ${what}`);
+      return;
+    }
+    if (outcome === "failure") {
+      await this.failWork(key, record, `作業が失敗で終わった: ${what}`);
+      return;
+    }
+    await this.returnResult(key, record, what);
+  }
+
+  /** `作業中` の依頼を `失敗した` にし、書き換えた側だけがスレッドと課題に書く。 */
+  private async failWork(key: string, record: RequestRecord, reason: string): Promise<void> {
+    const failed = await this.update(key, (r) => {
+      if (r.state !== "作業中" || r.workCommentId !== record.workCommentId) return false;
+      r.state = "失敗した";
+      return true;
+    });
+    if (failed === undefined) return;
+    this.log(reason);
+    await this.reportFailure(failed);
+  }
+
+  /** 課題のコメントを全部読む。読めなければ undefined。 */
+  private async readComments(r: RequestRecord, issueNumber: number): Promise<IssueCommentLike[] | undefined> {
+    const out: IssueCommentLike[] = [];
+    for (let page = 1; page <= COMMENT_PAGES_LIMIT; page++) {
+      let res;
+      try {
+        res = await this.deps.github.request("GET", `/repos/${r.repo}/issues/${issueNumber}/comments?per_page=${COMMENTS_PER_PAGE}&page=${page}`);
+      } catch (error) {
+        this.log(`課題のコメントを読めなかった（${errorText(error)}）: repo=${r.repo} issue=#${issueNumber}`);
+        return undefined;
+      }
+      const comments = res.status === 200 ? readIssueComments(res.body) : undefined;
+      if (comments === undefined) {
+        this.log(`課題のコメントを読めなかった（GitHub が ${res.status} を返した: ${githubMessage(res.body)}）: repo=${r.repo} issue=#${issueNumber}`);
+        return undefined;
+      }
+      out.push(...comments);
+      if (!Array.isArray(res.body) || res.body.length < COMMENTS_PER_PAGE) return out;
+    }
+    return out;
+  }
+
+  /**
+   * 成功の知らせ: 知らせを受けた時点の課題のコメントを読み、その依頼の結果のコメントがあれば結果を返して `結果を返した` にし、
+   * 無ければ失敗にする（G2 の「エラー」・Q-S-020）。返す中身（要約・伏せ方・長さ・送り直し）は G3 が受け持ち、ここではリンクだけを返す。
+   */
+  private async returnResult(key: string, record: RequestRecord, what: string): Promise<void> {
+    const issue = record.issue;
+    if (issue === undefined) return;
+    const comments = await this.readComments(record, issue.number);
+    if (comments === undefined) {
+      // 読めなければ状態を変えない。待つ時間を過ぎたら見回りが失敗にする（G3 の「呼ぶ側の分岐」）。
+      this.log(`作業が成功で終わったが、課題のコメントを読めないので待つ: ${what}`);
+      return;
+    }
+    const result = findResultComment(comments, record.marker, record.workCommentId);
+    if (result === undefined) {
+      await this.failWork(key, record, `作業が成功で終わったが、その依頼の結果のコメントが無い: ${what}`);
+      return;
+    }
+    const done = await this.update(key, (r) => {
+      if (r.state !== "作業中" || r.workCommentId !== record.workCommentId) return false;
+      r.state = "結果を返した";
+      return true;
+    });
+    if (done === undefined) return;
+    this.log(`結果を返す: ${what} result=${result.url}`);
+    await this.reply(done.channel, done.threadTs, withIssueLink(`結果: <${result.url}>`, done));
   }
 }
 

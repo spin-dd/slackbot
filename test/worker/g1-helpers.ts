@@ -24,18 +24,55 @@ export class MemoryLogger implements Logger {
   }
 }
 
-/** 本物の GitHub の課題と同じ形で答える偽物の振る舞い。 */
-export function githubBehavior(): { respond: (call: GitHubCall) => GitHubApiResult | Promise<GitHubApiResult>; issues: number } {
+/** 偽の GitHub の課題のコメント（REST の issue comment の形のうち、受付が読む値）。 */
+export interface FakeComment {
+  id: number;
+  body: string;
+  html_url: string;
+  user: { login: string };
+}
+
+/** 受付が付けるコメントのアカウント（利用者のトークン）。 */
+export const RECEPTION_LOGIN = "owner-user";
+
+/** 本物の GitHub の課題と同じ形で答える偽物の振る舞い。コメントは課題ごとに覚え、ID は 1 件ずつ変える。 */
+export function githubBehavior(): {
+  respond: (call: GitHubCall) => GitHubApiResult | Promise<GitHubApiResult>;
+  issues: number;
+  /** 課題の番号ごとのコメント（付いた順）。 */
+  comments: Map<number, FakeComment[]>;
+  /** 課題にコメントを足す（作業や第三者が付けたコメント）。 */
+  addComment: (issue: number, body: string, login: string) => FakeComment;
+} {
+  let nextCommentId = 5000;
   const state = {
     issues: 0,
+    comments: new Map<number, FakeComment[]>(),
+    addComment(issue: number, body: string, login: string): FakeComment {
+      nextCommentId++;
+      const c: FakeComment = { id: nextCommentId, body, html_url: `https://github.com/${REPO}/issues/${issue}#issuecomment-${nextCommentId}`, user: { login } };
+      const list = state.comments.get(issue) ?? [];
+      list.push(c);
+      state.comments.set(issue, list);
+      return c;
+    },
     respond(call: GitHubCall): GitHubApiResult {
       if (call.method === "POST" && /^\/repos\/[^/]+\/[^/]+\/issues$/.test(call.path)) {
         state.issues++;
         const n = 100 + state.issues;
         return { status: 201, body: { number: n, html_url: `https://github.com/${REPO}/issues/${n}` } };
       }
-      if (call.method === "POST" && /\/issues\/\d+\/comments$/.test(call.path)) {
-        return { status: 201, body: { id: 1, html_url: "https://github.com/x#issuecomment-1" } };
+      const post = /\/issues\/(\d+)\/comments$/.exec(call.path);
+      if (call.method === "POST" && post !== null) {
+        const c = state.addComment(Number(post[1]), String((call.body as Record<string, unknown>)["body"]), RECEPTION_LOGIN);
+        return { status: 201, body: c };
+      }
+      const get = /\/issues\/(\d+)\/comments\?per_page=(\d+)&page=(\d+)$/.exec(call.path);
+      if (call.method === "GET" && get !== null) {
+        const all = state.comments.get(Number(get[1])) ?? [];
+        const per = Number(get[2]);
+        const page = Number(get[3]);
+        return { status: 200, body: all.slice((page - 1) * per, page * per) };
       }
       return { status: 404, body: { message: "Not Found" } };
     },
