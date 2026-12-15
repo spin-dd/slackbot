@@ -410,7 +410,7 @@ const SWITCHED_OUTPUTS: { name: string; stdout: string; stderr: string }[] = [
 ];
 
 for (const out of SWITCHED_OUTPUTS) {
-  test(`C5-6: deploy が版を切り替えた印を出した後に失敗する（${out.name}）と、前のままと言い切らず、wrangler deployments list で確かめるよう知らせる`, async (t) => {
+  test(`C5-12: deploy が版を切り替えた印を出した後に失敗する（${out.name}）と、前のままと言い切らず、wrangler deployments list で確かめるよう知らせる`, async (t) => {
     const { world, home } = await withRunningWorker(t);
     world.failDeployWith = { stdout: out.stdout, stderr: out.stderr, switched: true };
     const r = await deploy(t, home, world);
@@ -446,7 +446,7 @@ test("C5-6: deploy のときに wrangler を起動できなければ、受付は
 });
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  test(`C5-6: deploy の最中に止める知らせ（${signal}）を受けると、版を切り替えた印が無くても前のままと言い切らず、wrangler deployments list で確かめるよう知らせる`, async (t) => {
+  test(`C5-13: deploy の最中に止める知らせ（${signal}）を受けると、版を切り替えた印が無くても前のままと言い切らず、wrangler deployments list で確かめるよう知らせる`, async (t) => {
     const { world, home } = await withRunningWorker(t);
     world.interruptDeploy = signal;
     const r = await deploy(t, home, world);
