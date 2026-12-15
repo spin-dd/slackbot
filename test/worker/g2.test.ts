@@ -84,6 +84,17 @@ test("G2-2: secrets が無く workflow が失敗で終わった知らせで、�
   }
 });
 
+test("G2-2: 結果のコメントが付いた後に workflow が失敗で終わっても、結果を返さず失敗にする", async () => {
+  const s = setup();
+  const r = await working(s);
+  s.github.addComment(r.issue!.number, resultBody(r), WORK_ACCOUNT_LOGIN);
+  const before = { p: posts(s).length, c: comments(s).length };
+  await runCompleted(s, r, "failure");
+  assert.equal((await requestRecord(s)).state, "失敗した");
+  assertFailureWritten(s, r, before.p, before.c);
+  assert.equal(s.deps.github.calls.filter((c) => c.method === "GET").length, 0, "課題のコメントを読まない");
+});
+
 test("G2-3: 作業が成功で終わったが、その依頼の印の付いたコメントが無ければ、失敗と次にすることを書く", async () => {
   const s = setup();
   const r = await working(s);
@@ -105,6 +116,17 @@ test("G2-3: 成功の知らせで、印を含むのが受付の作業を頼む�
   await runCompleted(s, r, "success");
   assert.equal((await requestRecord(s)).state, "失敗した");
   assertFailureWritten(s, r, before.p, before.c);
+});
+
+test("G2-3: 作業を頼むコメントは、作業のアカウントが書いたものと読めても結果にしない（コメントの ID で除く）", async () => {
+  const s = setup();
+  const r = await working(s);
+  // 作業を頼むコメントの書き手が作業のアカウントに見える形（ID の照合だけが除ける）。
+  const work = s.github.comments.get(r.issue!.number)!.find((c) => c.id === r.workCommentId)!;
+  work.user.login = WORK_ACCOUNT_LOGIN;
+  work.body += "\n[slackbot-summary]\n要約に見える行\n";
+  await runCompleted(s, r, "success");
+  assert.equal((await requestRecord(s)).state, "失敗した");
 });
 
 test("G2-3: 成功の知らせで、印の付いたコメントが作業のアカウントでない人のものだけなら、結果にせず失敗にする", async () => {
@@ -210,6 +232,25 @@ test("G2-5: 待つ時間は作業を頼むコメントに GitHub が成功を返
   assert.equal((await requestRecord(s)).state, "作業中", "受け付けてから 3610 秒だが、頼んでからは 3600 秒");
 });
 
+test("G2-5: 待つ時間は作業を頼むコメントに GitHub が成功を返した時刻から数える（`作業中` に進めた時刻からではない）", async () => {
+  const s = setup();
+  // 作業を頼むコメントを付けるのに 10 秒かかる。
+  const original = s.deps.github.respond;
+  s.deps.github.respond = (call) => {
+    if (call.method === "POST" && /\/comments$/.test(call.path)) s.deps.clock.advance(10_000);
+    return original(call);
+  };
+  const r = await working(s);
+  assert.equal(r.commentedAt! - r.workingAt!, 10_000);
+  s.deps.github.respond = original;
+  s.deps.clock.advance(3600_000);
+  await s.receptionist.patrol(scheduledTick(s.deps.clock));
+  assert.equal((await requestRecord(s)).state, "作業中", "`作業中` に進めてから 3610 秒だが、頼んでからは 3600 秒");
+  s.deps.clock.advance(1000);
+  await s.receptionist.patrol(scheduledTick(s.deps.clock));
+  assert.equal((await requestRecord(s)).state, "失敗した");
+});
+
 test("G2-6: 待つ時間を過ぎて失敗にした依頼に、成功の知らせが後から届いても何もしない", async () => {
   const s = setup();
   const r = await working(s);
@@ -258,6 +299,9 @@ test("G2-8: どの課題の依頼の作業か引けない workflow_run の終わ
     runPayload(displayTitle(r.issue!.number, r.workCommentId!), "failure", "someone/else"), // 別のリポジトリ
     { action: "completed", workflow_run: { conclusion: "failure" }, repository: { full_name: REPO } }, // display_title が無い
     { action: "completed" },
+    // 題が雛形の形でも、コメントで起動していない実行（fork の PR の題・push のコミットの件名が display_title になる）。
+    { ...runPayload(displayTitle(r.issue!.number, r.workCommentId!), "action_required"), workflow_run: { id: 9002, event: "pull_request", conclusion: "action_required", display_title: displayTitle(r.issue!.number, r.workCommentId!) } },
+    { ...runPayload(displayTitle(r.issue!.number, r.workCommentId!), "failure"), workflow_run: { id: 9003, event: "push", conclusion: "failure", display_title: displayTitle(r.issue!.number, r.workCommentId!) } },
   ];
   for (const payload of unknown) {
     const h = await deliver(s, await githubRequest("workflow_run", payload));
