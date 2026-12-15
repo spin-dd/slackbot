@@ -68,7 +68,47 @@
 
 - 周の在り処: ブランチ `issue/124-resend-restart-tests`・worktree `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-124`・起点 ccb082f・切った元の参照 `origin/main`（refs/remotes/origin/HEAD）・base `ccb082f1bbc25074aba0afc51f8101de6f1cbb4c`
 - 割り目（手順 4・手順 6）: 割らない（cruise の周）
+- 関門の 1 パス目（起点 = 1 パス目の関門に渡した HEAD: 488fabf032fc9d4e27457a859243c5b3e71bce9d）:
+  - Verifier 1 パス目（dev-loop:dev-loop-verifier・sonnet）: 反証 0 件。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-124-verifier-1-20261215T043912Z.md`。独立の変異 8 本（X1 は start.ts:203 と limit.ts の journal.finished が冗長な等価変異で、Y3 で両方外すと赤）。
+  - /code-review 1 パス目（high）: 指摘 0 件。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-124-code-review-1-20261215T043942Z.md`
+  - 手順 4 への差し戻し: なし。1 パス目の指摘対応: なし（直すの行 0 件）
+- 2 パス目: 該当なし（1 パス目の指摘対応の差分 0 行。起点 488fabf032fc9d4e27457a859243c5b3e71bce9d。`git diff <起点> -- ':(top)' ':(top,exclude).claude/plans/issue-124.md'` は空、`git status --porcelain` は計画ファイルだけ）
+- 狭いパス: 該当なし
+- 交絡を潰した手順: 新しいテストは送り直しが受付に届いたことを「同じ発言」のログの増分で待つ（届かなければ落ちる）。同じ届け方で受け付け直す陽性対照（F1-9・F4-9 の start からの形）を足した。F5-27 は同じテストの中でチャンネル B の依頼 2（止めるときにスレッドへ届かなかった）が起動し直しで返されることを陽性対照にした。著者の変異 M1（同じ発言の判定を外す → F1-40・F1-41・F4-17 が赤）・M2（journal.finished が打ち切ったで早く返る → F5-27 が赤）・M3（leftover の local の判定を外す → F7-20 が赤）。
+- verify: `npm run verify`（run-serial 越し）緑（535 pass・smoke:pack・smoke:git 緑）。
+- 不安定なテスト: なし（Verifier が新しいテストを 8 回続けて回して fail 0）。
+- 外部レビュー: 該当なし（`.claude/dev-loop.md` に `外部レビュー:` の宣言が無い。external-reviews.py の結果で確かめる）
 
 ## 既知の限界・決着済みの論点
 
 - 共有の偽物（`test/start-fakes.ts`）を変えず、Claude Code を起動できない形はテストのファイルの中で `World.run` を包んで作る（並行の周との衝突を避けるため）。決着の理由が誤っていると判断したなら、それは新しい反証である。
+
+```dev-loop-gates
+周の base: ccb082f1bbc25074aba0afc51f8101de6f1cbb4c
+関門: Verifier 1 488fabf032fc9d4e27457a859243c5b3e71bce9d 反証=0
+関門: /code-review 1 488fabf032fc9d4e27457a859243c5b3e71bce9d 指摘=0
+関門: 2 パス目 該当なし 488fabf032fc9d4e27457a859243c5b3e71bce9d
+関門: 狭いパス 該当なし
+受入基準: 124-A1 満たす
+受入基準: 124-A2 満たす
+受入基準: 124-A3 満たす
+受入基準: 124-A4 満たす
+受入基準: 124-A5 満たす
+受入基準: 125-A1 満たす
+受入基準: 125-A2 満たす
+受入基準: 125-A3 満たす
+受入基準: C-A1 満たす
+受入基準: C-A2 満たす
+マージの反映: なし
+```
+
+## 手順 8
+
+- 受入基準の判定: 124-A1〜A5・125-A1〜A3 は start の入口からのテストで満たした（実装は仕様のとおりで、食い違いは無かった）。C-A1 は `npm run verify` 緑。C-A2 は `src/` と共有の偽物の差分 0 行。
+- 切り分けの層: 戻す学びなし——#124・#125 は同じ入口（start）からの回帰テストで、まとめて 1 ファイルに置けた。
+- 焼き戻す学び: なし。
+- 振り分け（found-lines。直す線: 既定）: 関門の指摘 0 件。Verifier の参考の注記 2 つ（X1 は等価変異・F5-27 の記録の assert は実装の詳細に依る——後段の assert が単独で判別する）は記録だけ。直すの行 0 件。
+- 形式検査: `formal-sync.py touched` は「触れたモデルは無い」（cloud-flow・decision-table・pc-flow は対応の無いモデル）。
+- 仕様の穴: なし。
+- この周の起票: 0 件
+- 効いた行: なし
