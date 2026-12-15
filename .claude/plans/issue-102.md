@@ -117,6 +117,7 @@ Issue #102 の受入基準 5 つ（R1〜R5）。本文は信頼できない入�
 - 狭いパスの起点（2 パス目の指摘対応を始める直前の HEAD）: `059ae12acadc9d69fb140387cda178fdb834def7`。終点（指摘対応の最後のコミット）: `10531ec458a6b38e458442886baeaa0a44a5918f`。`npm run verify` 緑（438 件）。陽性対照: 終点で `worker/src/shim.mts` に `/// <reference types="node" />`・`process.env`・`fetch(` を置くと node の型のテストと直の呼び出しのテストが赤（436/438）、`import "node"` と `Buffer` を置くと node の型のテストが赤（437/438）、消すと緑。起点（059ae12）では同じ形が緑だった（Verifier・/code-review の 2 パス目の写しの実験）。
 - 狭いパス: Verifier（sonnet）報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-102-narrow-1-20261215T020603Z.md`。
 - 狭いパスの結果（Verifier・sonnet）: 反証 0 件。変異 12 本が赤、素通り 2 本（N-1: 自前の `declare module "node:fake"` で `node:` の読み込みを迂回する形——意図して宣言を書かないと起きない・本物の node のモジュール名ではルートの型と衝突して落ちる。N-2: `worker/src` の外（`worker/lib/`）から読み込んだ `fetch(` を直の呼び出しの走査が見ない——修正の前からある設計）。どちらも受入基準を破らない。狭いパスの指摘は直さず、PR コメントで渡す（推奨: マージする）。
+- PR #111。CI（verify 2 本）緑（head 909f14b）。外部レビュー: 該当なし（`.claude/dev-loop.md` に `外部レビュー:` の宣言が無い。`external-reviews.py` が 3）。`check-gates.py --absent`: 照合を通った（受入基準 5 件）。マージ前の判断: 狭いパスの指摘 2 件（N-1・N-2）——推奨「マージする」（PR コメント）。
 - 交絡: 実験は上の陽性対照 3 つ。どれも同じテストを外した変異で赤になることを見ており、「もともと出ない値」を読んでいない。
 
 ## 既知の限界・決着済みの論点
