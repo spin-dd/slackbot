@@ -385,7 +385,7 @@ test("C5-6: 動いている受付がある・許可リストから 1 人消し�
 
 const KEPT = /受付は前のコード・前の秘密・前のチャンネルの設定のまま動いている/;
 const UNSURE = /受付が前の版（前のコード・前の秘密・前のチャンネルの設定）のままかは分からない/;
-const LIST = /wrangler deployments list/;
+const LIST = /wrangler deployments list --name spin-slackbot（/;
 
 /** 動いている受付（U0000000OLD を許す版）を置き、U0000000OLD を消した設定を deploy する手前まで進める。 */
 async function withRunningWorker(t: T): Promise<{ world: World; home: string; before: WorkerVersion | undefined }> {

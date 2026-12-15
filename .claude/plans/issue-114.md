@@ -51,14 +51,30 @@
 
 - 周の在り処: ブランチ `issue/114-deploy-notice`・worktree `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-114`・起点 c3e5831・切った元の参照 `origin/main`（refs/remotes/origin/HEAD）・base `c3e583159ccef6fed37ef5c531f052778365966c`
 - 割り目（手順 4・手順 6）: 割らない（cruise の周）
-- 関門: まだ
+- 関門の 1 パス目（起点 = 1 パス目の関門に渡した HEAD: bb560a32e32a67cb3d00739da7cb06760d9c0512）:
+  - Verifier 1 パス目（dev-loop:dev-loop-verifier・sonnet）: 反証 0 件。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-114-verifier-1-20261215T025749Z.md`
+  - /code-review 1 パス目（high）: 指摘 2 件。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-114-code-review-1-20261215T025807Z.md`（フォークの実行の結果で返った。ファイルは書かれていない場合あり）
+  - 手順 4 への差し戻し: なし（Verifier の反証 0）。1 パス目の指摘対応: CR1-2 を直した（下の採否の表）
 - 交絡を潰した手順: 実験なし（テストの陽性対照は下に書く）
 
 ```dev-loop-gates
 周の base: c3e583159ccef6fed37ef5c531f052778365966c
+関門: Verifier 1 bb560a32e32a67cb3d00739da7cb06760d9c0512 反証=0
+関門: /code-review 1 bb560a32e32a67cb3d00739da7cb06760d9c0512 指摘=2
 ```
 
 ## 既知の限界・決着済みの論点
 
 - 本物の Cloudflare で版が切り替わったか（C5-6 そのもの）は #113 が持つ。この周は知らせの文だけを直す。決着: 採らない（範囲の外）。理由: PR #112 の推奨と #114 の本文がそう分けている。
 - `Uploaded` の印は `Uploading` に当たらない（今の C5-6 の偽の失敗は `Uploading...` を出す）。決着: 語の境で見る。
+
+### 1 パス目の採否の表
+
+| 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- |
+| CR1-1: 印を出さないまま失敗（PUT の途中で通信が切れる）でも版が切り替わっていれば「前のまま」と言い切る | 示せない（本物の Cloudflare の振る舞い。本物に繋がない決まり） | 無し——A2 が「印を出す前の失敗は今までどおり前のまま」を求めている | 残課題（#113 の確かめで分かる） |
+| CR1-2: 案内の `wrangler deployments list` は cwd の設定か `--name` から名前を取るので、利用者の cwd（設定は消した一時のフォルダ）では名前が無いという誤りになる | 示せる——wrangler 4.173.1 の `wrangler-dist/cli.js` の `deploymentsListCommand`（`const workerName = args.name ?? config.name; if (workerName === void 0) throw new UserError$1("You need to provide a name for your Worker. …")`）。ログイン済み（deploy の直後）なら requireAuth を通ってこの行に届く。本物は走らせていない | A1（案内に従って確かめられること） | 直す——案内を `wrangler deployments list --name <worker/wrangler.json の name>` にした |
+| V1 観察 1: runTool は起動後の reject も notFound にし、印を見ずに「前のまま」 | 示せない（deploy は stdin を渡さない） | 無し | 残課題 |
+| V1 観察 2: `Uploaded` の前に wrangler が殺された（SIGKILL・OOM）が、サーバが適用済み | 示せない | 無し | 残課題（CR1-1 と同じ種類） |
+| V1 観察 3: 止める知らせを受けても code 0 なら成功の経路 | 示せない（既存の挙動） | 無し | 残課題 |
+| V1 素通りの変異 M5（`!("notFound" in deploy) &&` を除く） | 等価に近い（notFound の文に印が出ない） | 無し | 残課題（冗長な守り） |

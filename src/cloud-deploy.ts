@@ -262,10 +262,12 @@ export async function runCloudDeploy(io: CliIo, deps: CloudDeployDeps): Promise<
     const output = "notFound" in deploy ? deploy.notFound : `${deploy.stdout}\n${deploy.stderr}`;
     const tail = output.trim().split("\n").slice(-15).join("\n");
     // 版を切り替えた後（Cron の更新など）で落ちたときと、止める知らせで止めたときは、新しい版が動いているかもしれないので言い切らない（#114）。
+    // 案内する wrangler deployments list は、cwd の wrangler の設定か --name から名前を取る（設定は消した一時のフォルダにあり、利用者の cwd には無い）ので、名前を付ける。
+    const workerName = typeof base.name === "string" && base.name !== "" ? base.name : "spin-slackbot";
     const state =
       stopped !== undefined || (!("notFound" in deploy) && mayHaveSwitched(output))
         ? `受付が前の版（前のコード・前の秘密・前のチャンネルの設定）のままかは分からない——新しい版が動いているかもしれない。` +
-          `wrangler deployments list（か Cloudflare の画面の Workers の spin-slackbot）で、いま動いている版を確かめる。\n`
+          `wrangler deployments list --name ${workerName}（か Cloudflare の画面の Workers の ${workerName}）で、いま動いている版を確かめる。\n`
         : `受付は前のコード・前の秘密・前のチャンネルの設定のまま動いている（はじめての deploy なら、受付はまだ無い）。\n`;
     err(`wrangler deploy に失敗した。${state}wrangler の出力の終わり:\n${tail}\n直してから、もう一度 spin-slackbot cloud deploy を走らせる。\n`);
     return EXIT_FAILURE;
