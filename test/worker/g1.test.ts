@@ -554,6 +554,36 @@ test("G1-24: 発言へのリンクの取得で止まっている間に見回り�
   assert.equal(r.issue?.number, 101);
 });
 
+test("G1-24: 発言へのリンクの取得で止まっている間に見回りが失敗にし、送り直しの前にリンクの取得が戻っても、課題を立てず、後の送り直しを受け付け直す（#119）", async () => {
+  const s = setup();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let firstLink = true;
+  s.deps.slack.respond = async (call) => {
+    if (call.method === "chat.getPermalink" && firstLink) {
+      firstLink = false;
+      await gate;
+    }
+    return slackBehavior(call);
+  };
+  const h = await s.receptionist.handle(await slackRequest(mentionPayload()));
+  const after = h.after!();
+  await settle();
+  s.deps.clock.advance(3601 * 1000);
+  await s.receptionist.patrol(scheduledTick(s.deps.clock));
+  release(); // 送り直しの前に、前の回のリンクの取得が戻る
+  await after;
+  assert.equal(issueCreates(s).length, 0, "見回りが失敗にした依頼の課題は立てない");
+  const failed = await requestRecord(s);
+  assert.equal(failed.state, "失敗した");
+  assert.equal(failed.createFailed, true);
+  await resend(s);
+  assert.equal(issueCreates(s).length, 1);
+  const r = await requestRecord(s);
+  assert.equal(r.state, "作業中", "後の送り直しを受け付け直す");
+  assert.equal(r.issue?.number, 101);
+});
+
 test("G1-24: 前の回と受け付け直した回がどちらも発言へのリンクの取得で止まり、前の回が先に戻っても、前の回は課題を立てない（#119）", async () => {
   const s = setup();
   const gates: Array<() => void> = [];
