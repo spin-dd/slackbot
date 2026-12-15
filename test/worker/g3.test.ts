@@ -117,6 +117,20 @@ test("G3-1: 作業が書いたその依頼の印の付いたコメントがあ�
   assert.equal(comments(s).length, before.c, "課題には書かない");
 });
 
+test("F3-23: 受付の経路でも、要約が 3 行で 2 行目が `<!channel> に知らせる` なら、`markdown_text` の要約は `<` と直後の `!` を逃がした 3 行になる（全員への知らせにしない。#168）", async () => {
+  const s = setup();
+  const r = await working(s);
+  const result = addResult(s, r, ["一", "<!channel> に知らせる", "<@U0123ABCD> と <#C0123ABCD>"]);
+  const before = posts(s).length;
+  await successNotice(s, r);
+  const sent = resultPosts(s, before);
+  assert.equal(sent.length, 1);
+  assert.equal(
+    sent[0]!["markdown_text"],
+    `結果: ${link(result.html_url)}\n\n一\n\n\\<\\!channel> に知らせる\n\n\\<\\@U0123ABCD> と \\<\\#C0123ABCD>`,
+  );
+});
+
 test("G3-2: 途中経過の後に同じコメントに結果が書き足されたら、書き足した後の内容から要約を作り、1 回だけ返す", async () => {
   const s = setup();
   const r = await working(s);

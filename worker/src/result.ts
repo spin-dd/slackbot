@@ -33,10 +33,11 @@ export function summaryLines(body: string): string[] {
 
 /**
  * Markdown として渡す要約の 1 行の書き方: `<` と `&` を `\` で逃がす（Slack の書式の記号・`<!channel>` にさせず、書いたとおりの文字に見せる）。
- * `<`・`&` の直前に続く `\` は倍にしてから逃がす。Markdown の記号（`**`・`#` など）はそのまま渡して Slack に整形させる（Q-S-048）。
+ * `<`・`&` の直前に続く `\` は倍にしてから逃がす。`<` の直後の `!`・`@`・`#` の前にも `\` を足す（全員へのメンション・メンション・
+ * チャンネルの参照にさせない。#168。PC の形の src/result.ts の説明を正とする）。Markdown の記号（`**`・`#` など）はそのまま渡して Slack に整形させる（Q-S-048）。
  */
 export function escapeSummaryLine(line: string): string {
-  return line.replace(/(\\*)([<&])/g, (_, bs: string, c: string) => `${bs}${bs}\\${c}`);
+  return line.replace(/(\\*)([<&])/g, (_, bs: string, c: string) => `${bs}${bs}\\${c}`).replace(/\\<([!@#])/g, "\\<\\$1");
 }
 
 function mdLink(url: string): string {

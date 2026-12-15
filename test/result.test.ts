@@ -137,6 +137,8 @@ function setup(
 const body = (...lines: string[]) => lines.join("\n");
 /** `<`・`&` のうち、直前に続く `\\` が偶数個（逃がされていない）ものがあるか（CommonMark の逃がしの読み方）。 */
 const unescapedAngle = (text: string) => [...text.matchAll(/(\\*)[<&]/g)].some((m) => m[1]!.length % 2 === 0);
+/** 逃がした `<`（`\\<`）の直後に、逃がしていない `!`・`@`・`#` があるか（#168。`\\<!channel>` は Slack で全員へのメンションになる）。 */
+const unescapedRef = (text: string) => [...text.matchAll(/(\\*)<([!@#])/g)].some((m) => m[1]!.length % 2 === 1);
 const withMark = (...summary: string[]) => body(`結果です ${MARKER}`, SUMMARY_MARK, ...summary);
 const network = () => new Error("つながらない");
 
@@ -400,16 +402,31 @@ test("F3-23: 要約が 3 行で 2 行目が `<!channel> に知らせる` なら�
   const { slack, returner } = setup(() => commentsOut([{ body: withMark("一", "<!channel> に知らせる", "三"), url: URL1 }]));
   await returner.poll(makeItem());
   const text = slack.posted[0]!.text;
-  assert.deepEqual(text.split("\n\n").slice(1), ["一", "\\<!channel> に知らせる", "三"]);
+  assert.deepEqual(text.split("\n\n").slice(1), ["一", "\\<\\!channel> に知らせる", "三"]);
   assert.ok(!unescapedAngle(text), "逃がしていない `<` が無い");
+  assert.ok(!unescapedRef(text), "`\\<` の直後に逃がしていない `!`・`@`・`#` が無い");
+});
+
+test("F3-23: 要約の `<!here>`・`<!everyone>`・`<!channel|channel>`・`<@U…>`・`<#C…>` も、`<` の直後の文字まで逃がす（全員への知らせ・メンション・参照にしない。#168）", async () => {
+  const { slack, returner } = setup(() =>
+    commentsOut([{ body: withMark("<!here> と <!everyone>", "<!channel|channel> と <!subteam^S0123> と <!date^1392734382^{date}|x>", "<@U0123ABCD> と <#C0123ABCD> と `<@U1>`"), url: URL1 }]),
+  );
+  await returner.poll(makeItem());
+  const text = slack.posted[0]!.text;
+  assert.deepEqual(text.split("\n\n").slice(1), [
+    "\\<\\!here> と \\<\\!everyone>",
+    "\\<\\!channel|channel> と \\<\\!subteam^S0123> と \\<\\!date^1392734382^{date}|x>",
+    "\\<\\@U0123ABCD> と \\<\\#C0123ABCD> と `\\<\\@U1>`",
+  ]);
+  assert.ok(!unescapedAngle(text) && !unescapedRef(text));
 });
 
 test("F3-23: 要約の `<!channel>` の前に `\\` があっても、逃がしが打ち消されない（`\\` を倍にしてから逃がす）", async () => {
   const { slack, returner } = setup(() => commentsOut([{ body: withMark("一", "\\<!channel> に知らせる", "C:\\\\<dir> & \\&x"), url: URL1 }]));
   await returner.poll(makeItem());
   const lines = slack.posted[0]!.text.split("\n\n").slice(1);
-  assert.deepEqual(lines, ["一", "\\\\\\<!channel> に知らせる", "C:\\\\\\\\\\<dir> \\& \\\\\\&x"]);
-  assert.ok(!unescapedAngle(slack.posted[0]!.text));
+  assert.deepEqual(lines, ["一", "\\\\\\<\\!channel> に知らせる", "C:\\\\\\\\\\<dir> \\& \\\\\\&x"]);
+  assert.ok(!unescapedAngle(slack.posted[0]!.text) && !unescapedRef(slack.posted[0]!.text));
 });
 
 test("F3-24: 要約の 1 行が 13000 字なら、要約つきの返信を送らず、リンクだけを返し、依頼は `結果を返した`", async () => {
