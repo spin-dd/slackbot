@@ -133,7 +133,7 @@ export class RequestJournal {
   /** stop が呼ばれた（その後の working は記録しない）。 */
   private stopped = false;
   private stopRun: Promise<void> | undefined;
-  /** 止めはじめた後に working が足した打ち切りのうち、まだ書きに行っていないもの（flushAborted が書く）。 */
+  /** 止めはじめた後に working が足した打ち切りのうち、まだ書きに行っていないもの（flushAborted だけが書く。stop の書き込みは書かない。#170）。 */
   private readonly lateAborted = new Set<JournalEntry>();
   /**
    * 止める処理が待つ期限（単調時計の読み。monotonicNow。stop に渡された）。止めはじめた後に課題が立った依頼のうち、この時刻より前に立ったものだけを記録に残して書く。
@@ -368,7 +368,10 @@ export class RequestJournal {
       this.notifyAbort(aborted.flatMap((e) => this.requests.get(keyOf(e.channel, e.ts)) ?? []));
       await this.save();
       await this.recoverRun; // 起動の書き込みの途中なら、その終わりを待つ（同じ先に 2 回書かない）
-      await this.deliver(false);
+      // 止めはじめた後に working が足した打ち切り（課題を作っている途中で止まった依頼）は、ここでは書かない——
+      // 受付がまだ「課題 #N を作りました」を返していないことがある（記録の書き込みが遅れると、その間に足される）。
+      // それは flushAborted が、止める処理が受付の途中の依頼を待ち終えた後に書く（#170）。
+      await this.deliver(false, (e) => !this.lateAborted.has(e));
     })();
     return this.stopRun;
   }
@@ -383,8 +386,9 @@ export class RequestJournal {
   }
 
   /**
-   * 止めはじめた後に足した打ち切り（課題を作っている途中で止まった依頼。working の止まった後の分岐）のうち、止める処理の書き込みがまだ書きに行っていないものを書く（#78）。
-   * 止める処理が書きに行って書けなかった先は、ここでは書き直さない（1 回の止める処理で同じ先に 2 回書きに行かない）。書けなかった先は「まだ」のまま残し、次の起動で書く。
+   * 止めはじめた後に足した打ち切り（課題を作っている途中で止まった依頼。working の止まった後の分岐）を書く（#78）。
+   * 止める処理（stop）の書き込みはこれを書かない——呼ぶ側が受付の途中の依頼を待ち終えた後（「課題 #N を作りました」を返した後）にここを呼び、その順で書く（#170）。
+   * ここで書けなかった先は書き直さない（1 回の止める処理で同じ先に 2 回書きに行かない）。書けなかった先は「まだ」のまま残し、次の起動で書く。
    * 止めはじめていなければ何もしない。
    */
   async flushAborted(): Promise<void> {

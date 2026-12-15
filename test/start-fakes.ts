@@ -167,6 +167,13 @@ export class World {
   readonly sockets: FakeSocket[] = [];
   /** gh issue create を応えるまで待たせる（課題を作っている途中で止める場面）。undefined なら待たせない。 */
   ghCreateGate: Promise<void> | undefined;
+  /**
+   * 設定のフォルダの記録のファイル（requests.json・threads.json など）を書く前に待たせる（ファイルのパスと書く中身を受ける。undefined を返せば待たせない）。
+   * 本物のファイルの書き込みが遅れる場面（負荷のある機械）を、決まった順で作る（#170）。
+   */
+  fileWriteGate: ((path: string, text: string) => Promise<void> | undefined) | undefined;
+  /** 書き終えた記録のファイルの書き込み（パスと中身。書いた順）。 */
+  readonly fileWrites: { path: string; text: string }[] = [];
   /** 課題へのコメント: ok・失敗する。 */
   ghComment: "ok" | "fail" = "ok";
   /** gh issue comment を応える前に待たせる（課題とその番号を受ける。undefined を返せば待たせない）。 */
@@ -413,7 +420,16 @@ export class Bot {
     };
     const openFile = (path: string): JournalFile => {
       const real = createJournalFile(path);
-      return { read: () => gate(() => real.read()), write: (text) => gate(() => real.write(text)) };
+      return {
+        read: () => gate(() => real.read()),
+        write: (text) =>
+          gate(async () => {
+            const held = w.fileWriteGate?.(path, text);
+            if (held !== undefined) await held;
+            await real.write(text);
+            w.fileWrites.push({ path, text });
+          }),
+      };
     };
     return {
       home: w.home,
