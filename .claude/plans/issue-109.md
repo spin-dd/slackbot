@@ -121,3 +121,38 @@
 | CR2-1・W3: D1-3 のテストは step の追加（作業の前に `.claude/settings.local.json` に allow を書く run）・with の鍵（`plugins` など）・env を足しても緑 | 示せる（pc109b の複製で、直す前のテスト 緑・直した後 赤） | D1-3（許す道具を足す指定が無い） | 直す（job の鍵・step の並び・run と env が無いこと・with の鍵をまるごと比べる） |
 | CR2-2・W1: manifest に `oauth_config.redirect_urls`・`outgoing_domains` を足しても緑 | 示せる（同上） | D1-2・D1-11（守り方の「送信先の URL なし」「app_mention だけ」） | 直す（URL の鍵を複数形も数える・manifest の上の鍵と settings・oauth_config の鍵をまるごと比べる） |
 | CR2-3・W2: README・雛形の注釈・S8 が「新しいブランチへ」だけを書くが、PR の会話のコメントで起動すると PR のブランチへ push する。acceptEdits でもアクションが自分で許す操作がある | 示せる（一次ソース: cca-docs/security.md 176 行・configuration.md 227–231 行） | D1-3・D1-4（文面が主張する事実の真偽） | 直す（文を事実に合わせる。雛形の `if` に PR を除く条件は足さない——仕様に無い起動の条件なので、利用者の判断として報告に回す） |
+- 狭いパス（起点 5a6f0f0f523b7fc8c2f5de4fb00e1e00e9c450e6 → 終点 68ebf83e3ef4e5d31de3225e4ac23a486e3a4ccf。dev-loop:dev-loop-verifier・sonnet）: 受入基準を破る反証 0 件・弱点 3 系統（素通りの変異と陽性対照つき）。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-109-narrow-1-20261215T053235Z.md`
+  - 狭いパスの指摘は直さない（採否は人間が決める）。振り分け: N1 `event_subscriptions` の中の鍵（`unfurl_domains`・`metadata_subscriptions`）を全体で比べない／N2 workflow の最上位（env・permissions・defaults・concurrency）・checkout の with・claude の step の `working-directory` などを見ない／N3 CR2-3 の文面の正しさを見るテストが無い（既知の限界 CR5・U3）——どれも試料の穴で、記録だけ。後退を示すものは無い（どれも直す前から素通りの形で、この周の直しで壊れたものではない）
+
+## 関門の記録
+
+```dev-loop-gates
+周の base: 0083926e386bb02de493252b055d6ec0422d7c2d
+関門: Verifier 1 59b6287135754df0fec852deab58aeacb550f1f9 反証=3
+関門: /code-review 1 59b6287135754df0fec852deab58aeacb550f1f9 指摘=8
+関門: Verifier 2 5a6f0f0f523b7fc8c2f5de4fb00e1e00e9c450e6 反証=0
+関門: /code-review 2 5a6f0f0f523b7fc8c2f5de4fb00e1e00e9c450e6 指摘=3
+関門: 狭いパス 5a6f0f0f523b7fc8c2f5de4fb00e1e00e9c450e6 68ebf83e3ef4e5d31de3225e4ac23a486e3a4ccf 反証=0
+受入基準: D1-1 満たす
+受入基準: D1-2 未証明
+受入基準: D1-11 未証明
+受入基準: D1-3 満たす
+受入基準: D1-4 満たす
+受入基準: D1-5 BLOCKED 判断=マージ前の判断（後退・未達を含む）
+受入基準: D1-6 BLOCKED 判断=マージ前の判断（後退・未達を含む）
+受入基準: D1-7 満たす
+受入基準: D1-8 満たす
+受入基準: D1-9 満たす
+受入基準: D1-12 満たす
+マージの反映: なし
+```
+
+- D1-2・D1-11 を `未証明` にしたのは、manifest の中身はテストで確かめたが、Slack がそれを受けてアプリができることは本物の Slack でしか確かめられない（U1）ため。PR コメントで人のレビューに回す。
+
+## 手順 8（経験の還元）
+
+- 切り分けの層: 学びは「仕様の文（cli.md D1 の『ファイルの編集だけを許す』）が claude-code-action の実際と合っていない」で、切り方ではなく仕様の中身の話。戻し先は spec-loop の正本（利用者の判断。PR コメントと報告で渡す）。
+- 焼き戻し: CLAUDE.md に「配るもの（D1）」の節を足した（この PR）。ほかに焼き戻す学びなし。
+- 振り分け（found-lines）: 直す（起票の候補）: なし。記録だけ: CR4・CR5・CR7・CR8・N1・N2・N3（どれも示せないか試料の穴・文言）。捨てる: V3。
+- この周の起票: 0 件（直すに振り分けた行が無い。確認の Issue は親が立てる）
+- 効いた行: なし
