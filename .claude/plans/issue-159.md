@@ -97,6 +97,7 @@
 - PR #163（Fixes #159・Refs #156 #157）。PR 側の CI: verify（Node.js 22・lts/*）とも pass（head c6adbaa）・MERGEABLE。外部レビュー: 該当なし（`external-reviews.py` が 3——`.claude/dev-loop.md` に宣言なし）。`check-gates.py` は c6adbaa で照合を通った。
 - main（d3b8c79。#158 のテストと spec-review 周 16 の Q-S-068 の書き換え）は取り込んでいない——`git merge-tree` で衝突なし、main の Q-D の最大は Q-D-103 のまま、`src/` と `cli.md` は変わっていない。
 - 手順 7（マージ）は親がする。
+- 不安定なテスト: `test/start.test.ts` の I7（「課題を作っている途中で止めると…打ち切ったを 1 回ずつ書き…」。assert「課題を作った返信の後に打ち切ったを書く」が false）が、計画ファイルだけのコミット ac7d4d4 の CI の Node.js lts/* で 1 回落ちた（run 49505121518）。同じコードの c6adbaa では両方の Node で緑、手元の verify 2 回も緑。失敗した job を 1 回走らせ直して緑。この周はそのテストもコードも触っていない。根本原因は調べていない（扱いは人間が決める）。
 
 ```dev-loop-gates
 周の base: b6604d4ac5f16a6d22009136263c27cdbc4a84e2
