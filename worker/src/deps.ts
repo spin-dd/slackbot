@@ -113,17 +113,29 @@ export const GITHUB_API_VERSION = "2022-11-28";
 /** GitHub の REST は User-Agent を求める。 */
 export const USER_AGENT = "spin-slackbot";
 
+/** form の本文で送る Slack のメソッド。 */
+const FORM_METHODS: ReadonlySet<string> = new Set(["chat.getPermalink"]);
+
+function formBody(args: Readonly<Record<string, unknown>>): string {
+  return new URLSearchParams(Object.entries(args).map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)])).toString();
+}
+
 /** Slack の Web API の口を、送信の口の上に作る。token はボットのトークン。 */
 export function createSlackApi(send: HttpSend, token: string): SlackApi {
   return {
     async call(method, args) {
       // トークンを別の宛先に送らないよう、メソッドの名前は英字と . だけにする。
       if (!/^[A-Za-z]+(\.[A-Za-z]+)+$/.test(method)) throw new Error(`Slack のメソッドの名前が正しくない: ${method}`);
+      // 読み出しのメソッド（chat.getPermalink）は form の本文で送る（Slack の Web API は読み出しのメソッドに JSON の本文を受け付けないことがある。#102 の CR2-4）。
+      const form = FORM_METHODS.has(method);
       const response = await send(
         new Request(SLACK_API + method, {
           method: "POST",
-          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json; charset=utf-8" },
-          body: JSON.stringify(args),
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": form ? "application/x-www-form-urlencoded; charset=utf-8" : "application/json; charset=utf-8",
+          },
+          body: form ? formBody(args) : JSON.stringify(args),
         }),
       );
       const text = await response.text();

@@ -1,0 +1,460 @@
+// G1 依頼を受け付ける（クラウドの形。docs/v1/spec/cloud.md の「共通」と「G1 依頼を受け付ける」）。
+// Slack のリクエストの署名と時刻を確かめ、bot へのメンションを決定表 1・2・12・8 行目で振り分け、3 秒以内に応答し、
+// 課題を立てて作業を頼むコメントを付けるのは応答の後（after）に回す。依頼の状態は Durable Objects の保存（StateStorage）に残す。
+// 見回り（Cron Triggers）は、応答の後の処理が途中で止まった `受け付けた`・`課題に書いた` の依頼を失敗にする（`作業中` の見回りは G2）。
+// 外の世界は口（deps.ts の WorkerDeps）だけを通して呼ぶ。
+import type { ScheduledTick, WorkerDeps } from "./deps.js";
+import { errorText, type Logger } from "./log.js";
+import type { ChannelSetting, SettingsResult } from "./settings.js";
+import { failedReply, failedText, isBlank, issueBody, issueTitle, REPLIES, requestText, resultMarker, workComment } from "./text.js";
+
+/** 依頼の状態（共通「依頼の状態」）。 */
+export type CloudRequestState = "受け付けた" | "課題に書いた" | "作業中" | "結果を返した" | "打ち切った" | "失敗した" | "断った";
+
+export const TERMINAL_STATES: ReadonlySet<CloudRequestState> = new Set<CloudRequestState>(["結果を返した", "打ち切った", "失敗した", "断った"]);
+
+/** 受け付けた依頼の記録（発言 1 件）。 */
+export interface RequestRecord {
+  readonly kind: "request";
+  /** Slack が送ったチャンネルの ID。 */
+  channel: string;
+  /** 依頼の発言の時刻。 */
+  ts: string;
+  /** 返信を返すスレッドの親の時刻（スレッドの外の依頼は ts と同じ）。 */
+  threadTs: string;
+  user: string;
+  repo: string;
+  /** 課題に書く依頼文（メンションを除き、エスケープを戻し、@claude を変えた後）。 */
+  text: string;
+  state: CloudRequestState;
+  /** 受付がイベントを受けた時刻（エポックからのミリ秒。見回りの始まり）。 */
+  acceptedAt: number;
+  issue?: { number: number; url: string };
+  /** 「課題 #N を作りました」がスレッドに届いたか。届いていなければ結果の返信に課題へのリンクを添える（G3）。 */
+  createdNoticeDelivered: boolean;
+  /** `作業中` に進めた時刻（G2 の見回りの始まりの代わり）。 */
+  workingAt?: number;
+  /** 作業を頼むコメントに GitHub が成功を返した時刻（G2 の待つ時間の始まり）。 */
+  commentedAt?: number;
+  /** 課題を作れずに `失敗した` で終わった（同じ発言がもう一度届いたら受け付け直す）。 */
+  createFailed: boolean;
+  /** 結果のコメントの印。 */
+  marker: string;
+}
+
+/** 依頼にならなかった発言（反応しない・空・課題の無いスレッド・続きの依頼）の印。送り直しに何も書かないために覚える。 */
+export interface SeenRecord {
+  readonly kind: "seen";
+  reason: string;
+}
+
+export type MessageRecord = RequestRecord | SeenRecord;
+
+/** 発言の記録の鍵（チャンネルの ID の小文字と発言の時刻）。 */
+export function messageKey(channel: string, ts: string): string {
+  return `msg:${channel.toLowerCase()}:${ts}`;
+}
+
+export const MESSAGE_PREFIX = "msg:";
+
+/** 署名の時刻の差の上限（秒）。G1 の「境界の細部」。 */
+export const SIGNATURE_MAX_AGE_SECONDS = 300;
+/** Slack への応答の時間の上限（ミリ秒）。G1 の「測る値」。 */
+export const SLACK_RESPONSE_LIMIT_MS = 3000;
+/** `受け付けた`・`課題に書いた` のまま待つ時間（秒）。共通「依頼の状態」・G2 の「測る値」。 */
+export const STUCK_LIMIT_SECONDS = 3600;
+
+/**
+ * 署名の時刻が新しいか。差は受付の時計の時刻（ミリ秒まで）から X-Slack-Request-Timestamp（秒の整数）を引いた値の大きさで、
+ * 300 秒ちょうどまでを受け付け、秒未満を切り捨てずに超えたら受け付けない（未来の時刻も差の大きさで見る）。
+ */
+export function slackTimestampFresh(header: string | null, nowMs: number): boolean {
+  if (header === null || !/^\d{1,12}$/.test(header)) return false;
+  return Math.abs(nowMs - Number(header) * 1000) <= SIGNATURE_MAX_AGE_SECONDS * 1000;
+}
+
+/** Slack への応答の時間の合否。ミリ秒未満を切り捨て、3000 ミリ秒ちょうどを合格に含める。 */
+export function slackResponseOnTime(elapsedMs: number): boolean {
+  return Math.floor(elapsedMs) <= SLACK_RESPONSE_LIMIT_MS;
+}
+
+/** 見回りで止まったとみなすか。経過時間の秒未満を切り捨て、3600 秒ちょうどは過ぎていないとする。 */
+export function stuckTooLong(acceptedAt: number, nowMs: number): boolean {
+  return Math.floor((nowMs - acceptedAt) / 1000) > STUCK_LIMIT_SECONDS;
+}
+
+/**
+ * 結果の返信に、「課題 #N を作りました」が届かなかった依頼なら課題へのリンクを添える（G1 の「呼ぶ側の分岐」・G3）。
+ * 結果を返す G3 がこの関数で返す文を作る。
+ */
+export function withIssueLink(text: string, record: Pick<RequestRecord, "issue" | "createdNoticeDelivered">): string {
+  if (record.createdNoticeDelivered || record.issue === undefined) return text;
+  return `${text}\n課題 #${record.issue.number} <${record.issue.url}>`;
+}
+
+/** handle の結果。after は応答を返した後に走らせる処理（Durable Object が ctx.waitUntil に渡す）。 */
+export interface Handled {
+  response: Response;
+  after?: (() => Promise<void>) | undefined;
+  /** 受けてから応答までの時間（ミリ秒）。 */
+  elapsedMs: number;
+}
+
+function empty(status: number): Response {
+  return new Response(null, { status });
+}
+
+function str(v: unknown): string | undefined {
+  return typeof v === "string" && v !== "" ? v : undefined;
+}
+
+/** 受付（G1）。Durable Object に 1 つ作る。 */
+export class Receptionist {
+  /** 発言の判定と記録の書き込みを 1 件ずつ決める順番待ち（同時に届いた同じ発言でも、課題は 1 件）。 */
+  private chain: Promise<unknown> = Promise.resolve();
+  /** 応答の後の処理が動いている発言の鍵。動いている間に届いた送り直しは、前に失敗した発言でも受け付け直さない（課題を 2 件立てない）。 */
+  private readonly inFlight = new Set<string>();
+
+  constructor(
+    private readonly deps: WorkerDeps,
+    private readonly settings: SettingsResult,
+    private readonly logger: Logger,
+  ) {}
+
+  private log(line: string): void {
+    this.logger.log(`受付: ${line}`);
+  }
+
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(fn, fn);
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+
+  /** 受付の URL に届いたリクエスト 1 件。GitHub の知らせ（X-GitHub-Event がある）か Slack のリクエストかを見出しで分ける。 */
+  async handle(request: Request): Promise<Handled> {
+    const start = this.deps.clock.now().getTime();
+    let result: { response: Response; after?: (() => Promise<void>) | undefined };
+    try {
+      const body = await request.text();
+      result = request.headers.has("X-GitHub-Event") ? await this.handleGitHub(request, body) : await this.handleSlack(request, body);
+    } catch (error) {
+      this.log(`リクエストを扱えなかった（${errorText(error)}）`);
+      result = { response: empty(500) };
+    }
+    const elapsedMs = this.deps.clock.now().getTime() - start;
+    if (!slackResponseOnTime(elapsedMs)) this.log(`応答に ${elapsedMs} ミリ秒かかった（上限 ${SLACK_RESPONSE_LIMIT_MS} ミリ秒）`);
+    return { ...result, elapsedMs };
+  }
+
+  private async handleGitHub(request: Request, body: string): Promise<{ response: Response }> {
+    const ok = await this.deps.verifyGitHub.verify({ signature: request.headers.get("X-Hub-Signature-256"), body });
+    if (!ok) {
+      this.log("GitHub の知らせを受け付けない（署名が無いか誤り）");
+      return { response: empty(401) };
+    }
+    const event = request.headers.get("X-GitHub-Event") ?? "";
+    // ping など扱わない種類の知らせには成功を返し、何もしない（共通「連携」）。workflow_run は G2 が受ける。
+    this.log(`GitHub の知らせ（${event}）には何もしない`);
+    return { response: empty(200) };
+  }
+
+  private async handleSlack(request: Request, body: string): Promise<{ response: Response; after?: (() => Promise<void>) | undefined }> {
+    const timestamp = request.headers.get("X-Slack-Request-Timestamp");
+    const ok = await this.deps.verifySlack.verify({ timestamp, signature: request.headers.get("X-Slack-Signature"), body });
+    if (!ok) {
+      this.log("Slack のリクエストを受け付けない（署名が無いか誤り）");
+      return { response: empty(401) };
+    }
+    if (!slackTimestampFresh(timestamp, this.deps.clock.now().getTime())) {
+      this.log(`Slack のリクエストを受け付けない（署名の時刻が受付の時計と ${SIGNATURE_MAX_AGE_SECONDS} 秒を超えて違う）: timestamp=${timestamp ?? "?"}`);
+      return { response: empty(401) };
+    }
+    let payload: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(body);
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("オブジェクトでない");
+      payload = parsed as Record<string, unknown>;
+    } catch {
+      this.log("Slack のリクエストの本文が JSON のオブジェクトでないので何もしない");
+      return { response: empty(200) };
+    }
+    if (payload["type"] === "url_verification") {
+      return { response: new Response(String(payload["challenge"] ?? ""), { status: 200, headers: { "Content-Type": "text/plain" } }) };
+    }
+    const event = payload["event"] as Record<string, unknown> | undefined;
+    if (payload["type"] !== "event_callback" || typeof event !== "object" || event === null || event["type"] !== "app_mention") {
+      this.log(`扱わない種類のイベントには何もしない: ${String(payload["type"])}/${String(event?.["type"] ?? "")}`);
+      return { response: empty(200) };
+    }
+    const after = await this.serial(() => this.acceptMention(payload, event));
+    return { response: empty(200), after };
+  }
+
+  private botUserId(payload: Record<string, unknown>): string | undefined {
+    const auths = payload["authorizations"];
+    if (Array.isArray(auths)) {
+      const id = str((auths[0] as Record<string, unknown> | undefined)?.["user_id"]);
+      if (id !== undefined) return id;
+    }
+    const authed = payload["authed_users"];
+    return Array.isArray(authed) ? str(authed[0]) : undefined;
+  }
+
+  /** メンション 1 件の判定と記録。応答の後にする処理を返す。判定は保存の操作だけで済ませる（順番待ちの中で呼ぶ）。 */
+  private async acceptMention(payload: Record<string, unknown>, event: Record<string, unknown>): Promise<(() => Promise<void>) | undefined> {
+    const channel = str(event["channel"]);
+    const user = str(event["user"]);
+    const ts = str(event["ts"]);
+    const threadTs = str(event["thread_ts"]);
+    if (channel === undefined || user === undefined || ts === undefined || !/^\d+(\.\d+)?$/.test(ts)) {
+      this.log(`反応しない（チャンネルの ID か発言した人か時刻が取れない）: channel=${channel ?? "?"} user=${user ?? "?"} ts=${ts ?? "?"}`);
+      return undefined;
+    }
+    const where = `channel=${channel} user=${user} ts=${ts}`;
+    const key = messageKey(channel, ts);
+    const storage = this.deps.storage;
+    const previous = await storage.get<MessageRecord>(key);
+    if (previous !== undefined && !(previous.kind === "request" && previous.createFailed && !this.inFlight.has(key))) {
+      this.log(`同じ発言なので何も書かない: ${where}`);
+      return undefined;
+    }
+    const seen = async (reason: string): Promise<void> => {
+      await storage.put<MessageRecord>(key, { kind: "seen", reason });
+    };
+
+    if (!this.settings.ok) {
+      await seen("設定が読めない");
+      this.log(`反応しない（設定が読めない: ${this.settings.reason}）: ${where}`);
+      return undefined;
+    }
+    const settings = this.settings.settings;
+    const setting: ChannelSetting | undefined = settings.channels.find((c) => c.id.toLowerCase() === channel.toLowerCase());
+    if (setting === undefined) {
+      await seen("チャンネルが設定に無い");
+      this.log(`反応しない（チャンネルが設定に無い）: ${where}`);
+      return undefined;
+    }
+    if (!settings.allowedUsers.some((u) => u.toLowerCase() === user.toLowerCase())) {
+      await seen("許可リストに無い");
+      this.log(`反応しない（許可リストに無い）: ${where}`);
+      return undefined;
+    }
+
+    if (threadTs !== undefined && threadTs !== ts) {
+      const parent = await storage.get<MessageRecord>(messageKey(channel, threadTs));
+      if (parent !== undefined && parent.kind === "request" && parent.issue !== undefined && parent.threadTs === parent.ts) {
+        // 課題のあるスレッドへのメンションは続きの依頼（G4・#106）。
+        await seen("続きの依頼");
+        this.log(`続きの依頼は G4 で受け付ける（G1 では何もしない）: ${where} thread=${threadTs} issue=#${parent.issue.number}`);
+        return undefined;
+      }
+      // この受付が立てた課題が無い（PC の形の課題・課題を作り終えていない親を含む）。本文が空でもこちらを返す（G1-31）。
+      await seen("課題の無いスレッド");
+      this.log(`課題の無いスレッド: ${where} thread=${threadTs}`);
+      return () => this.reply(channel, threadTs, REPLIES.noIssueThread).then(() => undefined);
+    }
+
+    const botUserId = this.botUserId(payload);
+    const text = requestText(str(event["text"]) ?? "", botUserId ?? "");
+    if (isBlank(text)) {
+      await seen("依頼文が空");
+      this.log(`依頼文が空: ${where}`);
+      return () => this.reply(channel, ts, REPLIES.empty).then(() => undefined);
+    }
+
+    const record: RequestRecord = {
+      kind: "request",
+      channel,
+      ts,
+      threadTs: ts,
+      user,
+      repo: setting.repo,
+      text,
+      state: "受け付けた",
+      acceptedAt: this.deps.clock.now().getTime(),
+      createdNoticeDelivered: false,
+      createFailed: false,
+      marker: resultMarker(channel, ts),
+    };
+    await storage.put<MessageRecord>(key, record);
+    this.log(`受け付けた: ${where} repo=${setting.repo}${previous !== undefined ? "（前に課題を作れなかった発言を受け付け直す）" : ""}`);
+    return () => this.proceed(key);
+  }
+
+  /** 記録を読み、終わりの状態でなければ fn で書き換えて保存する。書き換えたら新しい記録を返す。 */
+  private update(key: string, fn: (r: RequestRecord) => boolean): Promise<RequestRecord | undefined> {
+    return this.serial(async () => {
+      const r = await this.deps.storage.get<MessageRecord>(key);
+      if (r === undefined || r.kind !== "request" || TERMINAL_STATES.has(r.state)) return undefined;
+      if (!fn(r)) return undefined;
+      await this.deps.storage.put<MessageRecord>(key, r);
+      return r;
+    });
+  }
+
+  /** 見回りが課題の無いまま `失敗した` にした依頼に、後から立った課題を記録する（終わりの状態は変えない）。 */
+  private adoptOrphanIssue(key: string, issue: { number: number; url: string }): Promise<RequestRecord | undefined> {
+    return this.serial(async () => {
+      const r = await this.deps.storage.get<MessageRecord>(key);
+      if (r === undefined || r.kind !== "request" || r.state !== "失敗した" || r.issue !== undefined) return undefined;
+      r.issue = issue;
+      r.createFailed = false;
+      await this.deps.storage.put<MessageRecord>(key, r);
+      return r;
+    });
+  }
+
+  /** スレッドに返す。届かなければログに残して false（送り直さない）。 */
+  private async reply(channel: string, threadTs: string, text: string): Promise<boolean> {
+    try {
+      const res = await this.deps.slack.call("chat.postMessage", { channel, thread_ts: threadTs, text });
+      if (res.status === 200 && res.body["ok"] === true) return true;
+      this.log(`スレッドに返せなかった: channel=${channel} thread=${threadTs}（${res.status} ${String(res.body["error"] ?? "")}）`);
+    } catch (error) {
+      this.log(`スレッドに返せなかった: channel=${channel} thread=${threadTs}（${errorText(error)}）`);
+    }
+    return false;
+  }
+
+  /** 発言へのリンク。取れなければ理由をログに残して undefined。 */
+  private async permalink(r: RequestRecord): Promise<string | undefined> {
+    try {
+      const res = await this.deps.slack.call("chat.getPermalink", { channel: r.channel, message_ts: r.ts });
+      const link = res.body["permalink"];
+      if (res.status === 200 && res.body["ok"] === true && typeof link === "string" && /^https:\/\//.test(link)) return link;
+      this.log(`課題を作れなかった（発言へのリンクを取れない: ${res.status} ${String(res.body["error"] ?? "")}）: channel=${r.channel} ts=${r.ts}`);
+    } catch (error) {
+      this.log(`課題を作れなかった（発言へのリンクを取れない: ${errorText(error)}）: channel=${r.channel} ts=${r.ts}`);
+    }
+    return undefined;
+  }
+
+  private async createIssue(r: RequestRecord): Promise<{ number: number; url: string } | undefined> {
+    const where = `channel=${r.channel} ts=${r.ts} repo=${r.repo}`;
+    const link = await this.permalink(r);
+    if (link === undefined) return undefined;
+    try {
+      const res = await this.deps.github.request("POST", `/repos/${r.repo}/issues`, { title: issueTitle(r.text), body: issueBody(r.text, link) });
+      const body = res.body as Record<string, unknown> | null;
+      const number = body?.["number"];
+      const url = body?.["html_url"];
+      if (res.status === 201 && typeof number === "number" && Number.isInteger(number) && typeof url === "string") return { number, url };
+      this.log(`課題を作れなかった（GitHub が ${res.status} を返した: ${githubMessage(res.body)}）: ${where}`);
+    } catch (error) {
+      this.log(`課題を作れなかった（${errorText(error)}）: ${where}`);
+    }
+    return undefined;
+  }
+
+  private async commentOnIssue(r: RequestRecord, issueNumber: number, body: string, what: string): Promise<boolean> {
+    try {
+      const res = await this.deps.github.request("POST", `/repos/${r.repo}/issues/${issueNumber}/comments`, { body });
+      if (res.status === 201) return true;
+      this.log(`${what}を課題に付けられなかった（GitHub が ${res.status} を返した: ${githubMessage(res.body)}）: channel=${r.channel} ts=${r.ts} repo=${r.repo} issue=#${issueNumber}`);
+    } catch (error) {
+      this.log(`${what}を課題に付けられなかった（${errorText(error)}）: channel=${r.channel} ts=${r.ts} repo=${r.repo} issue=#${issueNumber}`);
+    }
+    return false;
+  }
+
+  /** 失敗した依頼をスレッドに 1 回返し、課題があれば課題にも同じ文（リンク無し）を書く。 */
+  private async reportFailure(r: RequestRecord): Promise<void> {
+    await this.reply(r.channel, r.threadTs, failedReply(r.issue));
+    if (r.issue !== undefined) await this.commentOnIssue(r, r.issue.number, failedText(r.issue), "失敗の文");
+  }
+
+  /** 応答の後の処理: 課題を立て、「課題を作りました」を返し、作業を頼むコメントを付ける。 */
+  async proceed(key: string): Promise<void> {
+    this.inFlight.add(key);
+    try {
+      await this.proceedOnce(key);
+    } finally {
+      this.inFlight.delete(key);
+    }
+  }
+
+  private async proceedOnce(key: string): Promise<void> {
+    const first = await this.deps.storage.get<MessageRecord>(key);
+    if (first === undefined || first.kind !== "request" || first.state !== "受け付けた") return;
+    const issue = await this.createIssue(first);
+    if (issue === undefined) {
+      const failed = await this.update(key, (r) => {
+        if (r.state !== "受け付けた") return false;
+        r.state = "失敗した";
+        r.createFailed = true;
+        return true;
+      });
+      if (failed !== undefined) await this.reportFailure(failed);
+      return;
+    }
+    const written = await this.update(key, (r) => {
+      if (r.state !== "受け付けた") return false;
+      r.issue = issue;
+      r.state = "課題に書いた";
+      return true;
+    });
+    if (written === undefined) {
+      // 課題を立てている間に見回りが `失敗した` にした（応答の後の処理が待つ時間を超えた）。失敗の文はスレッドに 1 回返してあるので
+      // スレッドには書かず、立った課題を記録に残し（同じ発言が届いても課題を立て直さない）、課題に失敗の文を書く（作業は頼まない）。
+      const orphan = await this.adoptOrphanIssue(key, issue);
+      this.log(`課題 #${issue.number} を立てたが、依頼は既に終わっていた（課題に失敗の文を書く）: channel=${first.channel} ts=${first.ts}`);
+      if (orphan !== undefined) await this.commentOnIssue(orphan, issue.number, failedText(issue), "失敗の文");
+      return;
+    }
+    this.log(`課題を立てた: channel=${written.channel} ts=${written.ts} repo=${written.repo} issue=#${issue.number}`);
+    const delivered = await this.reply(written.channel, written.threadTs, REPLIES.created(issue.number, issue.url));
+    const working = await this.update(key, (r) => {
+      if (r.state !== "課題に書いた") return false;
+      r.createdNoticeDelivered = delivered;
+      r.state = "作業中";
+      r.workingAt = this.deps.clock.now().getTime();
+      return true;
+    });
+    if (working === undefined) return;
+    const commented = await this.commentOnIssue(working, issue.number, workComment(issue.number, working.marker), "作業を頼むコメント");
+    if (commented) {
+      await this.update(key, (r) => {
+        r.commentedAt = this.deps.clock.now().getTime();
+        return true;
+      });
+      this.log(`作業を頼んだ: channel=${working.channel} ts=${working.ts} issue=#${issue.number}`);
+      return;
+    }
+    const failed = await this.update(key, (r) => {
+      if (r.state !== "作業中") return false;
+      r.state = "失敗した";
+      return true;
+    });
+    if (failed !== undefined) await this.reportFailure(failed);
+  }
+
+  /** 見回り（Cron Triggers）。`受け付けた`・`課題に書いた` のまま待つ時間を過ぎた依頼を `失敗した` にして返す。 */
+  async patrol(tick: ScheduledTick): Promise<void> {
+    const now = this.deps.clock.now().getTime();
+    const all = await this.deps.storage.list<MessageRecord>({ prefix: MESSAGE_PREFIX });
+    let failedCount = 0;
+    for (const [key, record] of all) {
+      if (record.kind !== "request" || (record.state !== "受け付けた" && record.state !== "課題に書いた")) continue;
+      if (!stuckTooLong(record.acceptedAt, now)) continue;
+      const failed = await this.update(key, (r) => {
+        if ((r.state !== "受け付けた" && r.state !== "課題に書いた") || !stuckTooLong(r.acceptedAt, now)) return false;
+        r.state = "失敗した";
+        r.createFailed = r.issue === undefined;
+        return true;
+      });
+      if (failed === undefined) continue;
+      failedCount++;
+      this.log(`見回り: 応答の後の処理が止まった依頼を失敗にした: channel=${failed.channel} ts=${failed.ts}${failed.issue ? ` issue=#${failed.issue.number}` : ""}`);
+      await this.reportFailure(failed);
+    }
+    this.log(`見回り（${tick.cron}）: 失敗にした依頼 ${failedCount} 件`);
+  }
+}
+
+function githubMessage(body: unknown): string {
+  if (typeof body === "object" && body !== null && typeof (body as Record<string, unknown>)["message"] === "string") {
+    return (body as Record<string, string>)["message"]!;
+  }
+  return typeof body === "string" ? body.slice(0, 200) : "";
+}
