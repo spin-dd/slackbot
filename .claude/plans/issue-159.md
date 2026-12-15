@@ -44,7 +44,7 @@
 ## 仕様の穴（差し戻し）
 
 - 穴: C5 は止める知らせを受けて deploy が失敗したときだけを決め、受けたのに deploy が通ったとき（1）と、`wrangler` を起こす前に受けたとき（2）を決めていない。利用者に見える結果（終了コード・知らせ・受付が書き換わるか）が変わるので、共有の表に `Q-D-104` で起票する（main の最大は Q-D-103）。
-- 選択肢と推奨は Issue の受入条件のとおり（A 推奨・B・C）。B の「起こす前に受けたとき」は Issue が決めていないので、B の中身を変えない読み（今のまま deploy を始める）を明記した。
+- 選択肢と推奨は Issue の受入条件のとおり（A 推奨・B・C）。B は起こす前に受けたときの扱いを決めない（Issue の B のとおり）——推奨の理由にそう書いた（1 パス目 CR1-1 で、B に足していた「今のまま deploy を始める」を外した）。
 - この周の受入基準のどれも Q-D-104 の回答に依らない（起票そのものが成果物）ので、PR は draft にせず、PR コメントに「仕様の穴（差し戻し）」の見出しで No と、回答に依る作業（反映の周）を名指す。
 
 ## 受入基準
@@ -71,10 +71,21 @@
 ## 関門の進捗（再開点）
 
 - 周の在り処: ブランチ `issue/159-c5-stop-signal-gap`・worktree `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-159`・起点 b6604d4・base の参照 `origin/main` → `b6604d4ac5f16a6d22009136263c27cdbc4a84e2`。
-- 割り目（手順 4・手順 6）: 割らない（親に委譲された周）。
+- 割り目（手順 4・手順 6）: 割らない（親に委譲された周）。手順 4 の割り目で「このまま続ける」。
+- 実装のコミット: f95fd2a。著者の確かめ: `check-qa-csv.py docs/v1/shared/qa.csv` OK（114 行）・`check-design-csv.py docs/v1` の出力が base（b6604d4）と同じ・`npm run verify`（run-serial 越し。`npm ci --ignore-scripts` の後）exit 0（tests 650 / pass 650 / fail 0、smoke:pack・smoke:git 緑）。
+- 形式検査: `formal-sync.py touched b6604d4…` は「触れたモデルは無い」（cloud-flow・decision-table・pc-flow は対応の無いモデル）。この周はコードを触らない。
+- Issue #159 に調べた結果をコメントした（https://github.com/spin-dd/slackbot/issues/159#issuecomment-7729239971）。
+- 1 パス目の指摘対応の起点: f95fd2a59a5ac4cd67cdcd29004e720803e59a5c（1 パス目の関門に渡した時点の HEAD）。
+- Verifier 1 パス目: `dev-loop:dev-loop-verifier`・sonnet、報告 `/private/tmp/claude-503/s/682501019404/scratchpad/gate-159-verifier-1-20261215T085605Z.md`。
+- /code-review 1 パス目: 報告 `/private/tmp/claude-503/s/682501019404/scratchpad/gate-159-code-review-1-20261215T085605Z.md`（受け渡しの全文は `/private/tmp/claude-503/s/682501019404/scratchpad/review-159-1.txt`）。
+
+- 1 パス目の結果（どちらも f95fd2a に当てた）: Verifier 反証 0 件（実際に起動した体は `dev-loop:dev-loop-verifier`・sonnet。verifier.md を 261 行読んだと報告——`wc -l` は 260。`---` を 21 行目と正しく挙げ、終わりの改行の数え方の違いと読んだ）。/code-review 指摘 1 件（CR1-1）。採否は下の表。手順 4 への差し戻し: CR1-1 を直した。
+- 2 つ目の割り目: 割らない（親に委譲された周）。「このまま続ける」。残っているのは手順 5 の当て直し（Verifier 2 パス目）と /code-review 2 パス目の両方。
 
 ```dev-loop-gates
 周の base: b6604d4ac5f16a6d22009136263c27cdbc4a84e2
+関門: Verifier 1 f95fd2a59a5ac4cd67cdcd29004e720803e59a5c 反証=0
+関門: /code-review 1 f95fd2a59a5ac4cd67cdcd29004e720803e59a5c 指摘=1
 マージの反映: なし
 ```
 
@@ -85,3 +96,11 @@
 - K3: 確認の Issue を立てない——決着: 立てない。理由: 利用者の指示（親の委譲文）。利用者が qa.csv の行で答える。
 - K4: Issue の「状態は `未回答`、回答は空」を `回答` = `未回答`・`状態` = `確認中` と読んだ——決着: その形。理由: `qa-csv.md` の列の決まりで空と `未回答` の状態は許されない。先例 Q-D-103 の起票も同じ形。
 - 決着の理由が誤っていると判断したなら、それは新しい反証である。
+
+### 1 パス目の採否の表（直す線: 既定）
+
+| 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- |
+| CR1-1 選択肢 B に Issue の B に無い「起こす前に受けたときは今のまま deploy を始める」を足し、推奨の理由がその部分で B を退けている（A に有利な比べ方） | 示せる——f95fd2a の qa.csv 115 行の選択肢の列と推奨の理由、`gh issue view 159` の受入条件の B | 159-2 | 直す（B を Issue のとおりに戻し、推奨の理由を「B は起こす前に受けたときの扱いを決めない」に替えた） |
+
+- 効いた行: CR1-1 は review-handoff.md の「とくに見てほしいこと」2（記述の存在確認と事実確認は別）。
