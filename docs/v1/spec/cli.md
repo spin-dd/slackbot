@@ -441,8 +441,8 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 - `wrangler` が無い・Cloudflare にログインしていない・deploy に失敗したときは、知らせて 0 以外で終わる。
 - 起動の検査の項目のうち Slack か GitHub に届かなくて確かめられなかった項目は、C4 と同じく誤りに数え、何も載せずに 0 以外で終わる。
 - 受付のコードと秘密と `channels.yml` は 1 回の deploy で一緒に切り替える。
-- deploy が、`wrangler` が版を切り替えた印（出力の `Uploaded`・`Current Version ID:`）を出す前に失敗したとき（`wrangler deploy` の呼び出しで `wrangler` を起動できないときを含む。それより前の段——`wrangler` が無い・ログインしていない・一時のフォルダに書けない——で止まったときは何も載せず、上の項のとおり知らせて止まる）は、前の受付が、前のコード・前の秘密・前の `channels.yml` で動き続ける。受付は前のままと知らせる（はじめての deploy なら、受付はまだ無いと添える）（Q-D-103）。
-- 印を出した後に失敗したときと、deploy の最中に止める知らせ（Ctrl-C など）を受けて失敗したときは、前のまま動き続けるとは約束しない。新しい版が動いているかもしれないので、受付が前の版（前のコード・前の秘密・前の `channels.yml`）のままかは分からないと知らせ、`wrangler deployments list --name spin-slackbot`（か Cloudflare の画面の Workers の `spin-slackbot`）で、いま動いている版を確かめるよう案内する（Q-D-103）。
+- deploy が、`wrangler` が版を切り替えた印（出力の `Uploaded`・`Current Version ID:`）を出す前に失敗したとき（`wrangler deploy` の呼び出しで `wrangler` を起動できないときを含む）で、止める知らせを受けていないときは、前の受付が、前のコード・前の秘密・前の `channels.yml` で動き続ける。受付は前のままと知らせる（はじめての deploy なら、受付はまだ無いと添える）（Q-D-103）。`wrangler deploy` を呼ぶより前の段（`wrangler` が無い・版が古い・ログインしていない・一時のフォルダに書けない、など）で止まったときは、何も載せずに止まったと知らせて 0 以外で終わる。
+- 印を出した後に失敗したときと、deploy の最中に止める知らせ（Ctrl-C など）を受けて失敗したとき（印の有無と、`wrangler` を起動できたかに依らない）は、前のまま動き続けるとは約束しない。新しい版が動いているかもしれないので、受付が前の版（前のコード・前の秘密・前の `channels.yml`）のままかは分からないと知らせ、`wrangler deployments list --name spin-slackbot`（か Cloudflare の画面の Workers の `spin-slackbot`）で、いま動いている版を確かめるよう案内する（Q-D-103）。
 - 未確認（本物の Cloudflare では確かめていない。Q-D-103）: 1. `wrangler` が版を切り替えた後に Cron の設定を別に送り、その失敗で新しい版が動いたまま終わること 2. 本物の `wrangler` が切り替えの後に印を出すこと 3. 印の前の失敗（通信の切断など）でも、Cloudflare が既に新しい版にしていることがあるか 4. コード・秘密・設定が Cloudflare の側で 1 つの版としてまとめて切り替わるか。1・2 は `wrangler` 4.173.1 を読んだだけで、受け付ける 4.74.0 以上のほかの版でも同じかは見ていない。印の前の失敗で前のまま動き続ける約束は、3 が無く 4 が成り立つ限りのものである。
 
 ### 境界値
@@ -487,14 +487,14 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | C5-3 | 設定が正しい | deploy した後に受付のコードとリポジトリを見る | 秘密の値がどこにも書かれていない | 要求「クラウドの形」 |
 | C5-4 | `wrangler` にログインしていない | `spin-slackbot cloud deploy` | 知らせて 0 以外で終わる | C5 エラー |
 | C5-5 | `channels.yml` に許可リストの人を足した | `spin-slackbot cloud deploy` | 足した人の依頼に受付が反応する | Q-R-023 |
-| C5-6 | 動いている受付がある・`channels.yml` から許可リストの人を 1 人消した | deploy が、`wrangler` が版を切り替えた印を出す前に失敗する（`wrangler deploy` の呼び出しで `wrangler` を起動できないときを含む） | 受付は前の許可リストのまま動き、消した人の依頼にも反応する。受付は前のままと知らせて 0 以外で終わる | C5 エラー・Q-D-103 |
+| C5-6 | 動いている受付がある・`channels.yml` から許可リストの人を 1 人消した | 止める知らせを受けずに、deploy が `wrangler` が版を切り替えた印を出す前に失敗する（`wrangler deploy` の呼び出しで `wrangler` を起動できないときを含む） | 受付は前の許可リストのまま動き、消した人の依頼にも反応する。受付は前のままと知らせて 0 以外で終わる | C5 エラー・Q-D-103 |
 | C5-7 | クラウドの形・webhook の鍵が空 | `spin-slackbot cloud deploy` | webhook の鍵を名指しして止まり、何も載せない | 共通「設定の検査の項目」 |
 | C5-8 | クラウドの形の設定が正しい | `spin-slackbot cloud deploy` | 設定したチャンネルに発言が無く、作業のリポジトリに課題・コメント・webhook が増えず、設定のファイルは変わっていない | C5 入出力 |
 | C5-9 | クラウドの形の設定が正しい・GitHub に届かない | `spin-slackbot cloud deploy` | GitHub のトークンの項目を誤りとして名指しし、何も載せずに 0 以外で終わる | C5 エラー |
 | C5-11 | `~/.config/slackbot/cloud/` に設定のファイルが無い | `spin-slackbot cloud deploy` | `spin-slackbot init --cloud` を走らせるよう知らせて 0 以外で終わり、何も載せない | C5 呼ぶ側の分岐・Q-S-018 |
 | C5-10 | クラウドの形の設定が正しい・Slack に届かない | `spin-slackbot cloud deploy` | Slack への接続の項目を誤りとして名指しし、何も載せずに 0 以外で終わる | C5 エラー |
 | C5-12 | 動いている受付がある・`channels.yml` から許可リストの人を 1 人消した | deploy が、`wrangler` が版を切り替えた印（`Uploaded`・`Current Version ID:`）を出した後に失敗する | 受付は前のままと言い切らず、前の版のままかは分からないと知らせ、`wrangler deployments list --name spin-slackbot` で動いている版を確かめるよう案内して 0 以外で終わる | C5 エラー・Q-D-103 |
-| C5-13 | 動いている受付がある・`channels.yml` から許可リストの人を 1 人消した | deploy の最中に止める知らせ（Ctrl-C など）を受け、deploy が失敗する（`wrangler` が 0 以外で終わる） | 版を切り替えた印が無くても受付は前のままと言い切らず、前の版のままかは分からないと知らせ、`wrangler deployments list --name spin-slackbot` で動いている版を確かめるよう案内して 0 以外で終わる | C5 エラー・Q-D-103 |
+| C5-13 | 動いている受付がある・`channels.yml` から許可リストの人を 1 人消した | deploy の最中に止める知らせ（Ctrl-C など）を受け、deploy が失敗する（`wrangler` が 0 以外で終わるか、`wrangler` を起動できない） | 版を切り替えた印が無くても受付は前のままと言い切らず、前の版のままかは分からないと知らせ、`wrangler deployments list --name spin-slackbot` で動いている版を確かめるよう案内して 0 以外で終わる | C5 エラー・Q-D-103 |
 
 ## D1 配るもの
 
