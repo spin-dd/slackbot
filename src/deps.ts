@@ -6,6 +6,16 @@
 export interface Clock {
   now(): Date;
   sleep(ms: number): Promise<void>;
+  /**
+   * 単調時計の読み（ミリ秒。起点は口ごとに決まる）。sleep と同じ時計で数え、PC のスリープ・時刻の補正では飛ばない。
+   * 無い口（テストの偽物の一部）では、壁の時計（now）で代える（monotonicNow）。
+   */
+  monotonic?(): number;
+}
+
+/** 単調時計の読み（口が monotonic を持たなければ壁の時計のミリ秒）。 */
+export function monotonicNow(clock: Clock): number {
+  return clock.monotonic?.() ?? clock.now().getTime();
 }
 
 export interface RunOptions {

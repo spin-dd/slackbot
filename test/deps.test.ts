@@ -8,6 +8,7 @@ import {
   createRealProcessRunner,
   createRealSlack,
 } from "../src/real.js";
+import { monotonicNow } from "../src/deps.js";
 import { createFakeDeps } from "./fakes.js";
 
 test("npm test は本物の口を作らせない（SLACKBOT_NO_REAL=1 で走る）", () => {
@@ -67,4 +68,15 @@ test("Slack は差し替えられ、送った文を偽物が受け取る", async
   const deps = createFakeDeps();
   await deps.slack.postMessage({ channel: "C1", text: "受け付けた", threadTs: "1.2" });
   assert.deepEqual(deps.slack.posted, [{ channel: "C1", text: "受け付けた", threadTs: "1.2" }]);
+});
+
+test("F7-21: （本物の時計）止める処理の待つ期限を数える単調時計の読み（monotonic）を本物の時計が持ち、sleep の間に進み、壁の時計とは別の読みである", async () => {
+  const clock = createRealClock({});
+  assert.equal(typeof clock.monotonic, "function");
+  const m0 = monotonicNow(clock);
+  assert.ok(Math.abs(m0 - Date.now()) > 1e9, "壁の時計（Date.now）の読みではない");
+  await clock.sleep(20);
+  const m1 = monotonicNow(clock);
+  assert.ok(m1 - m0 >= 15, `sleep(20) の間に進む: ${m1 - m0}`);
+  assert.ok(monotonicNow(clock) >= m1, "戻らない");
 });
