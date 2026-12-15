@@ -150,7 +150,7 @@ test("G2-4: 成功の知らせがコメントの知らせより先に届いて�
   assert.equal(newPosts.length, 1);
   assert.equal(newPosts[0]!["thread_ts"], r.threadTs);
   assert.equal(newPosts[0]!["channel"], CHANNEL);
-  assert.match(String(newPosts[0]!["text"]), new RegExp(`^結果: <${result.html_url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}>`));
+  assert.equal(newPosts[0]!["markdown_text"], `結果: [${result.html_url}](${result.html_url})\n\nREADME を直した`, "リンクと要約（G3 の形）");
   assert.equal(comments(s).length, before.c, "課題には書かない");
   // 後から届いたコメントの知らせは扱わない種類で、何もしない。
   const h = await deliver(s, await githubRequest("issue_comment", { action: "created", comment: { body: result.body } }));
@@ -188,7 +188,7 @@ test("G2-4: 「課題を作りました」が届かなかった依頼は、結�
   s.github.addComment(r.issue!.number, resultBody(r), WORK_ACCOUNT_LOGIN);
   await runCompleted(s, r, "success");
   const last = posts(s).at(-1)!;
-  assert.match(String(last["text"]), new RegExp(`課題 #${r.issue!.number} <${r.issue!.url}>$`));
+  assert.ok(String(last["markdown_text"]).split("\n")[0]!.endsWith(`課題 #${r.issue!.number} [${r.issue!.url}](${r.issue!.url})`));
 });
 
 test("G2-10: 作業中の依頼は、作業を頼んでから 3600.5 秒の見回りではまだ失敗にしない（秒未満を切り捨てて 3600 秒）", async () => {
@@ -303,6 +303,8 @@ test("G2-8: どの課題の依頼の作業か引けない workflow_run の終わ
     // 題が雛形の形でも、コメントで起動していない実行（fork の PR の題・push のコミットの件名が display_title になる）。
     { ...runPayload(displayTitle(r.issue!.number, r.workCommentId!), "action_required"), workflow_run: { id: 9002, event: "pull_request", conclusion: "action_required", display_title: displayTitle(r.issue!.number, r.workCommentId!) } },
     { ...runPayload(displayTitle(r.issue!.number, r.workCommentId!), "failure"), workflow_run: { id: 9003, event: "push", conclusion: "failure", display_title: displayTitle(r.issue!.number, r.workCommentId!) } },
+    // 雛形の置き場所の workflow でも、コメントで起動していない実行（event の照合だけが除ける。G2 の狭いパスの N1）。
+    { ...runPayload(displayTitle(r.issue!.number, r.workCommentId!), "failure"), workflow_run: { id: 9005, name: "slackbot", path: WORK_WORKFLOW_PATH, event: "pull_request", conclusion: "failure", display_title: displayTitle(r.issue!.number, r.workCommentId!) } },
     // 同じ issue_comment で動く、雛形でないほかの workflow（題が雛形の形）。
     { ...runPayload(displayTitle(r.issue!.number, r.workCommentId!), "failure"), workflow_run: { id: 9004, name: "triage", path: ".github/workflows/triage.yml", event: "issue_comment", conclusion: "failure", display_title: displayTitle(r.issue!.number, r.workCommentId!) } },
   ];
@@ -322,6 +324,29 @@ test("G2-8: どの課題の依頼の作業か引けない workflow_run の終わ
   const requested = await deliver(s, await githubRequest("workflow_run", runPayload(displayTitle(r.issue!.number, r.workCommentId!), "", REPO, "requested")));
   assert.equal(requested.response.status, 200);
   assert.equal((await requestRecord(s)).state, "作業中");
+});
+
+test("G2-11: 第三者が印を写したコメントで作られた実行の終わりが先に届いても状態を変えず何も書かず、その後の作業の実行の終わりで結果を返す", async () => {
+  const s = setup();
+  const r = await working(s);
+  // 第三者が印を写したコメント（そのコメントで雛形の workflow の実行が作られる。run-name にはそのコメントの ID が入る）。
+  const copied = s.github.addComment(r.issue!.number, `@claude ${r.marker}\n[slackbot-summary]\n差し込み`, "third-party");
+  const before = { p: posts(s).length, c: comments(s).length, calls: s.deps.github.calls.length };
+  for (const conclusion of ["success", "failure"]) {
+    const h = await deliver(s, await githubRequest("workflow_run", runPayload(displayTitle(r.issue!.number, copied.id), conclusion)));
+    assert.equal(h.response.status, 200);
+  }
+  assert.equal((await requestRecord(s)).state, "作業中");
+  assert.equal(posts(s).length, before.p);
+  assert.equal(comments(s).length, before.c);
+  assert.equal(s.deps.github.calls.length, before.calls, "課題のコメントも読まない");
+  // その後に届いた、作業を頼むコメントで起動した実行の終わりの知らせで結果を返す（G3）。
+  const result = s.github.addComment(r.issue!.number, resultBody(r), WORK_ACCOUNT_LOGIN);
+  await runCompleted(s, r, "success");
+  assert.equal((await requestRecord(s)).state, "結果を返した");
+  const newPosts = posts(s).slice(before.p);
+  assert.equal(newPosts.length, 1);
+  assert.ok(String(newPosts[0]!["markdown_text"]).startsWith(`結果: [${result.html_url}](${result.html_url})`));
 });
 
 test("G2-9: `作業中` に進めた後、作業を頼むコメントを付ける前に止まった依頼は、`作業中` に進めてから 3601 秒の見回りで失敗にして書く", async () => {
@@ -354,6 +379,7 @@ test("G2-9: `作業中` に進めた後、作業を頼むコメントを付け�
 test("G2: 知らせへの応答は、課題のコメントの読み出しを待たずに返す（共通「連携」の 10 秒）", { timeout: 10_000 }, async () => {
   const s = setup();
   const r = await working(s);
+  s.deps.clock.autoSleep = false; // 読み出しの期限（G3）は時計を進めない限り来ない。
   let release: (() => void) | undefined;
   s.deps.github.respond = (call) =>
     call.method === "GET" ? new Promise((resolve) => (release = () => resolve(s.github.respond(call)))) : s.github.respond(call);

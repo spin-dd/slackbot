@@ -3,9 +3,11 @@
 // 課題を立てて作業を頼むコメントを付けるのは応答の後（after）に回す。依頼の状態は Durable Objects の保存（StateStorage）に残す。
 // 見回り（Cron Triggers）は、応答の後の処理が途中で止まった `受け付けた`・`課題に書いた` の依頼と、作業の終わりの知らせが来ないまま
 // 待つ時間を過ぎた `作業中` の依頼（G2）を失敗にする。GitHub の作業の終わりの知らせ（workflow_run）は G2 が受け、応答の後に処理する。
+// 作業が成功で終わったら（G3）、課題のコメントを読み直しつつ結果のコメントを見つけ、リンクと 3 行の要約（伏せた後）をスレッドに返し、届かなければ送り直す。
 // 外の世界は口（deps.ts の WorkerDeps）だけを通して呼ぶ。
 import type { ScheduledTick, WorkerDeps } from "./deps.js";
-import { errorText, type Logger } from "./log.js";
+import { errorText, redact, type Logger } from "./log.js";
+import { codePoints, RESULT_REPLY_LIMIT, resultHeadline, resultReplyText, summaryLines } from "./result.js";
 import type { ChannelSetting, SettingsResult } from "./settings.js";
 import { failedReply, failedText, isBlank, issueBody, issueTitle, REPLIES, requestText, resultMarker, workComment } from "./text.js";
 import { findResultComment, parseWorkRunName, readIssueComments, readWorkflowRun, workOutcome, type IssueCommentLike, type WorkflowRunCompleted } from "./workflow.js";
@@ -75,6 +77,8 @@ export function attemptOf(record: Pick<RequestRecord, "attempt">): number {
 export const SIGNATURE_MAX_AGE_SECONDS = 300;
 /** Slack への応答の時間の上限（ミリ秒）。G1 の「測る値」。 */
 export const SLACK_RESPONSE_LIMIT_MS = 3000;
+/** GitHub の知らせへの応答の時間の上限（ミリ秒）。共通「連携」（G2・G3・G5 の知らせに共通）。 */
+export const GITHUB_RESPONSE_LIMIT_MS = 10_000;
 /** `受け付けた`・`課題に書いた` のまま待つ時間（秒）。共通「依頼の状態」・G2 の「測る値」。 */
 export const STUCK_LIMIT_SECONDS = 3600;
 
@@ -90,6 +94,11 @@ export function slackTimestampFresh(header: string | null, nowMs: number): boole
 /** Slack への応答の時間の合否。ミリ秒未満を切り捨て、3000 ミリ秒ちょうどを合格に含める。 */
 export function slackResponseOnTime(elapsedMs: number): boolean {
   return Math.floor(elapsedMs) <= SLACK_RESPONSE_LIMIT_MS;
+}
+
+/** GitHub の知らせへの応答の時間の合否（共通「連携」の境界の細部）。ミリ秒未満を切り捨て、10000 ミリ秒ちょうどを合格に含める。 */
+export function githubResponseOnTime(elapsedMs: number): boolean {
+  return Math.floor(elapsedMs) <= GITHUB_RESPONSE_LIMIT_MS;
 }
 
 /** 見回りで止まったとみなすか。経過時間の秒未満を切り捨て、3600 秒ちょうどは過ぎていないとする。 */
@@ -117,14 +126,32 @@ function patrolDue(r: RequestRecord, nowMs: number): boolean {
 const COMMENTS_PER_PAGE = 100;
 const COMMENT_PAGES_LIMIT = 30;
 
+// G3 の内部の値（仕様の穴ではない。計画ファイルの「内部の値」）。
+/** 受付が知らせへの応答の後に処理を続けられる長さ（ミリ秒。cloud.md の設計メモの 30 秒）。成功の知らせの処理はこれを予算にする。 */
+export const AFTER_BUDGET_MS = 30_000;
+/** 課題のコメントの読み直しを諦めるまでの長さ（ミリ秒。予算のうち、スレッドへの返信の 1 回の送信の長さ（REPLY_TIMEOUT_MS）を残す）。 */
+export const READ_BUDGET_MS = 20_000;
+/** 課題のコメントの 1 回の読み出しを打ち切るまでの長さ（ミリ秒。G3-8 の 15 秒の読み出しは通す）。 */
+export const READ_TIMEOUT_MS = 16_000;
+/** 課題のコメントを読み直すまでの間（ミリ秒）。 */
+export const READ_RETRY_INTERVAL_MS = 1_000;
+/** スレッドへの結果の返信を送り直すまでの間（ミリ秒）。 */
+export const REPLY_RETRY_INTERVAL_MS = 2_000;
+/** スレッドへの結果の返信の 1 回の送信を打ち切るまでの長さ（ミリ秒）。 */
+export const REPLY_TIMEOUT_MS = 10_000;
+
 /**
- * 結果の返信に、「課題 #N を作りました」が届かなかった依頼なら課題へのリンクを添える（G1 の「呼ぶ側の分岐」・G3）。
- * 結果を返す G3 がこの関数で返す文を作る。
+ * 結果の返信の 1 行目（G3・request.md の F3）。「課題 #N を作りました」が届かなかった依頼なら課題へのリンクを添える（G1 の「呼ぶ側の分岐」・G3 の「エラー」）。
  */
-export function withIssueLink(text: string, record: Pick<RequestRecord, "issue" | "createdNoticeDelivered">): string {
-  if (record.createdNoticeDelivered || record.issue === undefined) return text;
-  return `${text}\n課題 #${record.issue.number} <${record.issue.url}>`;
+export function resultHeadlineFor(commentUrl: string, record: Pick<RequestRecord, "issue" | "createdNoticeDelivered">): string {
+  return resultHeadline(commentUrl, record.createdNoticeDelivered ? undefined : record.issue);
 }
+
+/** 期限で打ち切った印。 */
+const TIMED_OUT: unique symbol = Symbol("timed out");
+
+/** Slack への 1 回の送信の結果。refused は Slack が通信の失敗・混雑でない理由で断った（F3 の「エラー」・Q-S-053）。 */
+type ReplyOutcome = "delivered" | "refused" | "unreachable";
 
 /** handle の結果。after は応答を返した後に走らせる処理（Durable Object が ctx.waitUntil に渡す）。 */
 export interface Handled {
@@ -147,11 +174,17 @@ export class Receptionist {
   /** 発言の判定と記録の書き込みを 1 件ずつ決める順番待ち（同時に届いた同じ発言でも、課題は 1 件）。 */
   private chain: Promise<unknown> = Promise.resolve();
 
+  /** 結果の要約で伏せる値（受付の秘密。原則 P-1・G3 の入出力）。 */
+  private readonly secrets: readonly string[];
+
   constructor(
     private readonly deps: WorkerDeps,
     private readonly settings: SettingsResult,
     private readonly logger: Logger,
-  ) {}
+    options: { secrets?: readonly string[] } = {},
+  ) {
+    this.secrets = options.secrets ?? [];
+  }
 
   private log(line: string): void {
     this.logger.log(`受付: ${line}`);
@@ -167,15 +200,18 @@ export class Receptionist {
   async handle(request: Request): Promise<Handled> {
     const start = this.deps.clock.now().getTime();
     let result: { response: Response; after?: (() => Promise<void>) | undefined };
+    const fromGitHub = request.headers.has("X-GitHub-Event");
     try {
       const body = await request.text();
-      result = request.headers.has("X-GitHub-Event") ? await this.handleGitHub(request, body) : await this.handleSlack(request, body);
+      result = fromGitHub ? await this.handleGitHub(request, body) : await this.handleSlack(request, body);
     } catch (error) {
       this.log(`リクエストを扱えなかった（${errorText(error)}）`);
       result = { response: empty(500) };
     }
     const elapsedMs = this.deps.clock.now().getTime() - start;
-    if (!slackResponseOnTime(elapsedMs)) this.log(`応答に ${elapsedMs} ミリ秒かかった（上限 ${SLACK_RESPONSE_LIMIT_MS} ミリ秒）`);
+    // GitHub の知らせは 10000 ミリ秒（共通「連携」）、Slack のリクエストは 3000 ミリ秒（G1 の「測る値」）で測る。
+    const onTime = fromGitHub ? githubResponseOnTime(elapsedMs) : slackResponseOnTime(elapsedMs);
+    if (!onTime) this.log(`応答に ${elapsedMs} ミリ秒かかった（上限 ${fromGitHub ? GITHUB_RESPONSE_LIMIT_MS : SLACK_RESPONSE_LIMIT_MS} ミリ秒）`);
     return { ...result, elapsedMs };
   }
 
@@ -437,10 +473,23 @@ export class Receptionist {
     return false;
   }
 
-  /** 失敗した依頼をスレッドに 1 回返し、課題があれば課題にも同じ文（リンク無し）を書く。 */
-  private async reportFailure(r: RequestRecord): Promise<void> {
-    await this.reply(r.channel, r.threadTs, failedReply(r.issue));
-    if (r.issue !== undefined) await this.commentOnIssue(r, r.issue.number, failedText(r.issue), "失敗の文");
+  /**
+   * 失敗した依頼をスレッドに 1 回返し、課題があれば課題にも同じ文（リンク無し）を書く。
+   * deadline を渡したら（G3 の応答の後の処理）、どちらの呼び出しもその時刻までで打ち切る（応答の後に処理を続けられる長さを越えない）。
+   */
+  private async reportFailure(r: RequestRecord, deadline?: number): Promise<void> {
+    const bounded = async <T>(what: string, p: () => Promise<T>): Promise<void> => {
+      if (deadline === undefined) {
+        await p();
+        return;
+      }
+      const remaining = deadline - this.deps.clock.now().getTime();
+      const res = remaining > 0 ? await this.withTimeout(remaining, p()) : TIMED_OUT;
+      if (res === TIMED_OUT) this.log(`${what}を書き終える前に、応答の後の処理の予算を過ぎた: channel=${r.channel} ts=${r.ts}`);
+    };
+    await bounded("失敗の文（スレッド）", () => this.reply(r.channel, r.threadTs, failedReply(r.issue)));
+    const issue = r.issue;
+    if (issue !== undefined) await bounded("失敗の文（課題）", () => this.commentOnIssue(r, issue.number, failedText(issue), "失敗の文"));
   }
 
   /** 応答の後の処理: 課題を立て、「課題を作りました」を返し、作業を頼むコメントを付ける。受け付けた回の記録だけを書き換える。 */
@@ -564,6 +613,8 @@ export class Receptionist {
 
   /** 作業の終わりの知らせ（G2）。run-name から依頼を引き、終わり方で分ける。応答の後に呼ぶ。 */
   async workflowRunCompleted(run: WorkflowRunCompleted): Promise<void> {
+    // 応答の後に処理を続けられる長さ（G3 の読み直しと送り直しの予算）は、ここ（応答の直後）から数える。
+    const startedAt = this.deps.clock.now().getTime();
     const where = `repo=${run.repo} run=${run.runId ?? "?"}`;
     const ref = parseWorkRunName(run.displayTitle);
     if (ref === undefined) {
@@ -602,14 +653,14 @@ export class Receptionist {
       return;
     }
     if (outcome === "failure") {
-      await this.failWork(key, record, `作業が失敗で終わった: ${what}`);
+      await this.failWork(key, record, `作業が失敗で終わった: ${what}`, startedAt + AFTER_BUDGET_MS);
       return;
     }
-    await this.returnResult(key, record, what);
+    await this.returnResult(key, record, what, startedAt);
   }
 
   /** `作業中` の依頼を `失敗した` にし、書き換えた側だけがスレッドと課題に書く。 */
-  private async failWork(key: string, record: RequestRecord, reason: string): Promise<void> {
+  private async failWork(key: string, record: RequestRecord, reason: string, deadline?: number): Promise<void> {
     const failed = await this.update(key, (r) => {
       if (r.state !== "作業中" || r.workCommentId !== record.workCommentId) return false;
       r.state = "失敗した";
@@ -617,18 +668,34 @@ export class Receptionist {
     });
     if (failed === undefined) return;
     this.log(reason);
-    await this.reportFailure(failed);
+    await this.reportFailure(failed, deadline);
   }
 
-  /** 課題のコメントを全部読む。読めなければ undefined。 */
-  private async readComments(r: RequestRecord, issueNumber: number): Promise<IssueCommentLike[] | undefined> {
+  /** p を ms ミリ秒まで待つ。決着しなければ TIMED_OUT（p は捨てる）。 */
+  private async withTimeout<T>(ms: number, p: Promise<T>): Promise<T | typeof TIMED_OUT> {
+    void p.catch(() => undefined); // 期限の後に p が投げても、決着していない例外にしない。
+    const stop = new AbortController();
+    try {
+      return await Promise.race([p, this.deps.clock.sleep(Math.max(0, ms), stop.signal).then((): typeof TIMED_OUT => TIMED_OUT)]);
+    } finally {
+      stop.abort();
+    }
+  }
+
+  /** 課題のコメントを全部読む（1 回）。1 回の呼び出しは期限（readDeadline と READ_TIMEOUT_MS の早いほう）で打ち切る。読めなければ undefined。 */
+  private async readComments(r: RequestRecord, issueNumber: number, readDeadline: number): Promise<IssueCommentLike[] | undefined> {
     const out: IssueCommentLike[] = [];
     for (let page = 1; page <= COMMENT_PAGES_LIMIT; page++) {
       let res;
       try {
-        res = await this.deps.github.request("GET", `/repos/${r.repo}/issues/${issueNumber}/comments?per_page=${COMMENTS_PER_PAGE}&page=${page}`);
+        const timeout = Math.min(READ_TIMEOUT_MS, readDeadline - this.deps.clock.now().getTime());
+        res = await this.withTimeout(timeout, this.deps.github.request("GET", `/repos/${r.repo}/issues/${issueNumber}/comments?per_page=${COMMENTS_PER_PAGE}&page=${page}`));
       } catch (error) {
         this.log(`課題のコメントを読めなかった（${errorText(error)}）: repo=${r.repo} issue=#${issueNumber}`);
+        return undefined;
+      }
+      if (res === TIMED_OUT) {
+        this.log(`課題のコメントを読めなかった（GitHub が応えない）: repo=${r.repo} issue=#${issueNumber}`);
         return undefined;
       }
       const comments = res.status === 200 ? readIssueComments(res.body) : undefined;
@@ -643,21 +710,27 @@ export class Receptionist {
   }
 
   /**
-   * 成功の知らせ: 知らせを受けた時点の課題のコメントを読み、その依頼の結果のコメントがあれば結果を返して `結果を返した` にし、
-   * 無ければ失敗にする（G2 の「エラー」・Q-S-020）。返す中身（要約・伏せ方・長さ・送り直し）は G3 が受け持ち、ここではリンクだけを返す。
+   * 成功の知らせ（G3）: 知らせを受けた時点の課題のコメントを読み（読めなければ予算の中で読み直す）、その依頼の結果のコメントがあれば
+   * `結果を返した` にしてリンクと 3 行の要約を返し、無ければ失敗にする（G2 の「エラー」・Q-S-020）。読めないまま諦めたら状態を変えない
+   * （待つ時間を過ぎた見回りが失敗にする。G3 の「呼ぶ側の分岐」）。
    */
-  private async returnResult(key: string, record: RequestRecord, what: string): Promise<void> {
+  private async returnResult(key: string, record: RequestRecord, what: string, startedAt: number): Promise<void> {
     const issue = record.issue;
     if (issue === undefined) return;
-    const comments = await this.readComments(record, issue.number);
-    if (comments === undefined) {
-      // 読めなければ状態を変えない。待つ時間を過ぎたら見回りが失敗にする（G3 の「呼ぶ側の分岐」）。
-      this.log(`作業が成功で終わったが、課題のコメントを読めないので待つ: ${what}`);
-      return;
+    const readDeadline = startedAt + READ_BUDGET_MS;
+    let comments: IssueCommentLike[] | undefined;
+    for (;;) {
+      comments = await this.readComments(record, issue.number, readDeadline);
+      if (comments !== undefined) break;
+      if (this.deps.clock.now().getTime() + READ_RETRY_INTERVAL_MS >= readDeadline) {
+        this.log(`作業が成功で終わったが、課題のコメントを読めないまま読み直しを諦めた（待つ時間を過ぎたら見回りが失敗にする）: ${what}`);
+        return;
+      }
+      await this.deps.clock.sleep(READ_RETRY_INTERVAL_MS);
     }
     const result = findResultComment(comments, record.marker, record.workCommentId);
     if (result === undefined) {
-      await this.failWork(key, record, `作業が成功で終わったが、その依頼の結果のコメントが無い: ${what}`);
+      await this.failWork(key, record, `作業が成功で終わったが、その依頼の結果のコメントが無い: ${what}`, startedAt + AFTER_BUDGET_MS);
       return;
     }
     const done = await this.update(key, (r) => {
@@ -667,7 +740,66 @@ export class Receptionist {
     });
     if (done === undefined) return;
     this.log(`結果を返す: ${what} result=${result.url}`);
-    await this.reply(done.channel, done.threadTs, withIssueLink(`結果: <${result.url}>`, done));
+
+    // 返す文（F3 の入出力・エラー・境界の細部）: 1 行目はリンク（GitHub が返した URL だけなので伏せない）、要約は伏せてから逃がす。
+    // 全文（伏せた後）が上限を超えるなら、初めから要約を付けずにリンクだけを返す。
+    const headline = resultHeadlineFor(result.url, done);
+    const summary = summaryLines(result.body).map((line) => redact(line, this.secrets));
+    const linkOnly = resultReplyText(headline, []);
+    let text = linkOnly;
+    if (summary.length > 0) {
+      const full = resultReplyText(headline, summary);
+      if (codePoints(full) <= RESULT_REPLY_LIMIT) text = full;
+      else this.log(`要約つきの返信が上限（${RESULT_REPLY_LIMIT} 字）を超えるので、リンクだけを返す（${codePoints(full)} 字）: ${what}`);
+    }
+    await this.deliverResult(done, text, linkOnly, startedAt + AFTER_BUDGET_MS, what);
+  }
+
+  /**
+   * 結果の返信を送る。Slack が要約つきの返信を通信の失敗・混雑でない理由で断れば、リンクだけで送り直す。
+   * 届かなければ時間をおいて送り直し、予算を過ぎたら諦めてログに残す（G3 の「エラー」。依頼の状態は `結果を返した` のまま）。
+   */
+  private async deliverResult(r: RequestRecord, first: string, linkOnly: string, replyDeadline: number, what: string): Promise<void> {
+    let text = first;
+    for (;;) {
+      const outcome = await this.postResult(r, text, replyDeadline);
+      if (outcome === "delivered") {
+        this.log(`スレッドに結果を返した: ${what}`);
+        return;
+      }
+      if (outcome === "refused" && text !== linkOnly) {
+        this.log(`Slack が要約つきの返信を断ったので、リンクだけで送り直す: ${what}`);
+        text = linkOnly;
+        continue;
+      }
+      if (this.deps.clock.now().getTime() + REPLY_RETRY_INTERVAL_MS >= replyDeadline) {
+        this.log(`スレッドに結果を返せないまま、送り直しを諦めた（課題の結果のコメントは残る）: ${what}`);
+        return;
+      }
+      await this.deps.clock.sleep(REPLY_RETRY_INTERVAL_MS);
+    }
+  }
+
+  /** 結果の返信を 1 回送る（Markdown として渡す。F3 の入出力・Q-S-048）。 */
+  private async postResult(r: RequestRecord, text: string, replyDeadline: number): Promise<ReplyOutcome> {
+    const where = `channel=${r.channel} thread=${r.threadTs}`;
+    try {
+      // 1 回の送信も予算の残りで打ち切る（予算を越えて処理を続けない）。読み直しは予算の残りに 1 回の送信の長さを残して諦めるので、最初の 1 回は REPLY_TIMEOUT_MS まで待てる。
+      const timeout = Math.min(REPLY_TIMEOUT_MS, Math.max(1, replyDeadline - this.deps.clock.now().getTime()));
+      const res = await this.withTimeout(timeout, this.deps.slack.call("chat.postMessage", { channel: r.channel, thread_ts: r.threadTs, markdown_text: text }));
+      if (res === TIMED_OUT) {
+        this.log(`スレッドに結果を返せなかった（Slack が応えない）: ${where}`);
+        return "unreachable";
+      }
+      if (res.status === 200 && res.body["ok"] === true) return "delivered";
+      this.log(`スレッドに結果を返せなかった: ${where}（${res.status} ${String(res.body["error"] ?? "")}）`);
+      // 通信の失敗・混雑は、応答が届かないこと（例外・期限切れ。JSON の読めない応答は口が投げる）と、混雑を理由に断ること（429）だけ。
+      // Slack が応答を返して断ったほかの理由は、状態が 5xx でも「通信の失敗・混雑でない理由」（F3 の「エラー」・F3-25 の internal_error・service_unavailable）。
+      return res.status === 429 ? "unreachable" : "refused";
+    } catch (error) {
+      this.log(`スレッドに結果を返せなかった: ${where}（${errorText(error)}）`);
+      return "unreachable";
+    }
   }
 }
 
