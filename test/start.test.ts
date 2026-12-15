@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { EXIT_FAILURE, EXIT_UNREACHABLE, EXIT_USAGE, main } from "../src/cli.js";
-import { abortedIssueText } from "../src/journal.js";
+import { abortedIssueText, abortedReply } from "../src/journal.js";
 import { NOT_STOPPED_REPLY } from "../src/limit.js";
 import {
   APP_TOKEN,
@@ -974,6 +974,82 @@ test("I7: 課題を作っている途中で止めると、課題が立つのを�
   assert.equal(await again.stop(), 0);
   assert.equal(abortedPosts(w, A, 1).length, 1);
   assert.equal(abortedComments(w, "octo/one", 1).length, 1);
+});
+
+/**
+ * 止める処理が依頼の記録（requests.json）を書きはじめたところで、その書き込みを待たせる門（#170）。
+ * 本物では負荷のある機械でファイルの書き込みが遅れ、その間に課題が立つ。release で書かせる。
+ */
+function holdStopSave(w: World): { held: () => boolean; release: () => void } {
+  let held = false;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  w.fileWriteGate = (path) => {
+    if (held || !path.endsWith("requests.json")) return undefined;
+    held = true;
+    return gate;
+  };
+  return { held: () => held, release: () => release() };
+}
+
+test("F7-21: 課題を作っている途中で止め、止める処理の記録の書き込みが課題の立つのより遅れても、「課題 #1 を作りました」を返した後に「打ち切った」を書く（#170）", async (t) => {
+  const { w, bot } = await startRunning(t);
+  let created!: () => void;
+  w.ghCreateGate = new Promise<void>((resolve) => (created = resolve));
+  w.mention({ channel: A, ts: ts(1) });
+  await bot.waitFor(() => creates(w, bot) === 1, "課題を作りはじめる");
+  const save = holdStopSave(w);
+  bot.signal();
+  await bot.waitFor(save.held, "止める処理が記録を書きはじめる");
+  created();
+  // 課題が立ち、スレッドの記録を書き終えた（その後で依頼の記録が `打ち切った` の依頼を足す。止める処理の書き込みはまだ終わっていない）。
+  await bot.waitFor(() => w.fileWrites.some((f) => f.path.endsWith("threads.json") && f.text.includes(ts(1))), "課題が立ってスレッドの記録を書く");
+  save.release();
+  await bot.waitFor(() => bot.code !== undefined, "終わる");
+  assert.equal(bot.code, 0);
+  assert.equal(w.issues.length, 1, "課題が立った");
+  assert.equal(w.claudeRuns.length, 0, "対応を頼まない");
+  const url = "https://github.com/octo/one/issues/1";
+  assert.deepEqual(
+    w.postsTo(A, ts(1)).map((p) => p.text),
+    [`課題 #1 を作りました <${url}>`, abortedReply(1, url)],
+    "「課題 #1 を作りました」の後に「打ち切った」を 1 回だけ書く",
+  );
+  assert.equal(abortedComments(w, "octo/one", 1).length, 1, "課題に 1 回だけ書く");
+});
+
+test("F7-22: 続きの依頼を課題に書いている途中で止め、止める処理の記録の書き込みがコメントの付くのより遅れても、「続きの依頼を書きました」を返した後に「打ち切った」を書く（#170）", async (t) => {
+  const { w, bot } = await startRunning(t);
+  await request(w, bot, A, 1, 1);
+  assert.equal(await bot.stop(), 0);
+  const again = w.bot();
+  void again.start();
+  await again.untilReady();
+  const before = w.postsTo(A, ts(1)).length;
+  let commented!: () => void;
+  let gated = false;
+  w.ghCommentGate = () => {
+    if (gated) return undefined;
+    gated = true;
+    return new Promise<void>((resolve) => (commented = resolve));
+  };
+  w.mention({ channel: A, ts: ts(2), thread_ts: ts(1), text: "<@UBOT> テストも足して" });
+  await again.waitFor(() => gated, "続きの依頼を課題に書きはじめる");
+  const save = holdStopSave(w);
+  again.signal();
+  await again.waitFor(save.held, "止める処理が記録を書きはじめる");
+  commented();
+  // コメントが付いた（ログの直後に依頼の記録が `打ち切った` の依頼を足す。止める処理の書き込みはまだ終わっていない）。
+  await again.waitFor(() => again.output().includes("続きの依頼を課題に書いた"), "続きの依頼を課題に書く");
+  save.release();
+  await again.waitFor(() => again.code !== undefined, "終わる");
+  assert.equal(again.code, 0);
+  assert.equal(w.claudeRuns.filter((r) => r.bot === again).length, 0, "対応を頼まない");
+  const url = "https://github.com/octo/one/issues/1";
+  const thread = w.postsTo(A, ts(1)).slice(before).map((p) => p.text);
+  assert.equal(thread.length, 2, thread.join("\n"));
+  assert.match(thread[0]!, /^課題 #1 に続きの依頼を書きました </, "先に「続きの依頼を書きました」");
+  assert.equal(thread[1], abortedReply(1, url), "その後に「打ち切った」を 1 回だけ書く");
 });
 
 test("I7: 課題を作っている途中で止めて、課題を立てた後のスレッドへの書き込みが失敗したら、記録に残して次の起動で書く", async (t) => {
