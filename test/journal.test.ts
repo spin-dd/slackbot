@@ -48,7 +48,7 @@ const abortedToParent = (w: World) => w.postsTo(A, ts(1), "打ち切りました
 const abortedToFollowUp = (w: World) => w.posts.filter((p) => p.channel === A && p.threadTs === ts(2)).length;
 const abortedComments = (w: World) => w.comments.filter((c) => c.repo === "octo/one" && c.number === "1" && c.body === abortedIssueText(1)).length;
 
-test("続きの依頼の打ち切り（#74）: （slackbot start から）続きの依頼の対応中に止める（SIGINT）と、「打ち切りました」はスレッドの親に 1 回だけ届き、続きの発言には宛てない", async (t) => {
+test("続きの依頼の打ち切り（#74）: （spin-slackbot start から）続きの依頼の対応中に止める（SIGINT）と、「打ち切りました」はスレッドの親に 1 回だけ届き、続きの発言には宛てない", async (t) => {
   const { w, bot } = await followUpWorking(t);
   // 依頼 1 は 1 回目に止めたときに打ち切った（親に 1 回・課題 #1 に 1 回）。
   assert.equal(abortedToParent(w), 1);
@@ -66,7 +66,7 @@ test("続きの依頼の打ち切り（#74）: （slackbot start から）続き
   assert.equal(abortedToParent(w), 2);
 });
 
-test("続きの依頼の打ち切り（#74）: （slackbot start から）続きの依頼の対応中に何も書けずに止まった後に起動すると、「打ち切りました」はスレッドの親に 1 回だけ届く", async (t) => {
+test("続きの依頼の打ち切り（#74）: （spin-slackbot start から）続きの依頼の対応中に何も書けずに止まった後に起動すると、「打ち切りました」はスレッドの親に 1 回だけ届く", async (t) => {
   const { w, bot } = await followUpWorking(t);
   bot.crash();
   assert.equal(abortedToParent(w), 1);
@@ -79,7 +79,7 @@ test("続きの依頼の打ち切り（#74）: （slackbot start から）続き
   assert.equal(abortedToFollowUp(w), 0);
 });
 
-test("続きの依頼の打ち切り（#74）: （slackbot start から）止まるときに Slack へ書けなかった続きの依頼は、次の起動でスレッドの親に 1 回だけ書く", async (t) => {
+test("続きの依頼の打ち切り（#74）: （spin-slackbot start から）止まるときに Slack へ書けなかった続きの依頼は、次の起動でスレッドの親に 1 回だけ書く", async (t) => {
   const { w, bot } = await followUpWorking(t);
   w.failPost = (p) => p.text.startsWith("打ち切りました");
   assert.equal(await bot.stop(), 0);

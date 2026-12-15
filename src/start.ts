@@ -129,7 +129,7 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
   const selfStarted = (await deps.table.startedAt(deps.pid)) ?? deps.clock.now();
   const lock = await acquireLock(deps.store.dir, { pid: deps.pid, startedAt: selfStarted.toISOString() }, deps.table);
   if (lock.kind === "既に動いている") {
-    err(`同じ設定の slackbot start が既に動いている（pid ${lock.owner.pid}）。2 つ目は起動せずに終わる。\n`);
+    err(`同じ設定の spin-slackbot start が既に動いている（pid ${lock.owner.pid}）。2 つ目は起動せずに終わる。\n`);
     return EXIT_FAILURE;
   }
   if (lock.kind === "取れない") {
@@ -149,20 +149,20 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
       err(
         `起動の検査に通らない項目があるので、Slack につながずに止まった。\n${[...bad, ...unreached].map(formatLine).join("\n")}\n` +
           (noFile
-            ? "slackbot init を走らせて設定の雛形を作り、欄を書いてから、もう一度 slackbot start を走らせる。\n"
-            : "直してから slackbot check で確かめ、もう一度 slackbot start を走らせる。\n"),
+            ? "spin-slackbot init を走らせて設定の雛形を作り、欄を書いてから、もう一度 spin-slackbot start を走らせる。\n"
+            : "直してから spin-slackbot check で確かめ、もう一度 spin-slackbot start を走らせる。\n"),
       );
       return EXIT_FAILURE;
     }
     if (unreached.length > 0) {
-      err(`Slack につながらないので止まった。\n${unreached.map(formatLine).join("\n")}\nネットワークがつながってから、もう一度 slackbot start を走らせる。\n`);
+      err(`Slack につながらないので止まった。\n${unreached.map(formatLine).join("\n")}\nネットワークがつながってから、もう一度 spin-slackbot start を走らせる。\n`);
       return EXIT_UNREACHABLE;
     }
 
     // 3. 設定から受付・F2・F3・F5 の設定を作る。
     const settings = readSettings((await deps.store.read(".env")) ?? "", (await deps.store.read("channels.yml")) ?? "");
     if (settings === undefined) {
-      err("設定のファイルが起動の検査の後に変わったので止まった。slackbot check で確かめてから、もう一度 slackbot start を走らせる。\n");
+      err("設定のファイルが起動の検査の後に変わったので止まった。spin-slackbot check で確かめてから、もう一度 spin-slackbot start を走らせる。\n");
       return EXIT_FAILURE;
     }
     const web = createSlackWebClient(deps.http, settings.botToken);
@@ -174,7 +174,7 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
         err(`SLACK_BOT_TOKEN を Slack が受け付けない（${error.error}）。Slack のアプリの画面でトークンを取り直して .env に書く。\n`);
         return EXIT_FAILURE;
       }
-      err(`Slack につながらないので止まった（${errorText(error)}）。ネットワークがつながってから、もう一度 slackbot start を走らせる。\n`);
+      err(`Slack につながらないので止まった（${errorText(error)}）。ネットワークがつながってから、もう一度 spin-slackbot start を走らせる。\n`);
       return EXIT_UNREACHABLE;
     }
 
@@ -262,7 +262,7 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
         await lock.release();
         return finishEarly(EXIT_FAILURE);
       }
-      err("Slack につながらないので止まった（Socket Mode の接続ができない）。ネットワークがつながってから、もう一度 slackbot start を走らせる。\n");
+      err("Slack につながらないので止まった（Socket Mode の接続ができない）。ネットワークがつながってから、もう一度 spin-slackbot start を走らせる。\n");
       await lock.release();
       return finishEarly(EXIT_UNREACHABLE);
     }

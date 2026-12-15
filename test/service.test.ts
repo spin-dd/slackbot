@@ -530,7 +530,7 @@ test("service に知らないサブコマンド・余分な指定・サブコマ
     let err = "";
     const code = await main(argv, { stdout: () => {}, stderr: (s) => (err += s) });
     assert.equal(code, EXIT_USAGE, argv.join(" "));
-    assert.match(err, /使い方: slackbot/);
+    assert.match(err, /使い方: spin-slackbot/);
   }
 });
 

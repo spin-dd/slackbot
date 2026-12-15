@@ -173,7 +173,7 @@ test("F1-7: GitHub が課題の作成を拒むと、失敗と次にすること�
   assert.equal(t.slack.posted.length, 1);
   const reply = t.slack.posted[0]!;
   assert.equal(reply.text, REPLIES.createFailed);
-  assert.ok(reply.text.includes("slackbot check"), "次にすることを案内する");
+  assert.ok(reply.text.includes("spin-slackbot check"), "次にすることを案内する");
   assert.doesNotMatch(reply.text, /\/Users|\/home|ghp_|xox[bpa]-|token/i);
   assert.equal(t.started.length, 0);
   assert.equal(t.receiver.requests()[0]!.state, "失敗した");

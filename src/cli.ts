@@ -40,7 +40,7 @@ export const EXIT_USAGE = 2;
 /** コマンドが止まった（使い方の誤りでない）ときの終了コード。値は実装で決める（cli.md「共通」）。 */
 export const EXIT_FAILURE = 1;
 
-export const USAGE = `使い方: slackbot <コマンド> [指定]
+export const USAGE = `使い方: spin-slackbot <コマンド> [指定]
 
 Slack の依頼を、チャンネルごとの GitHub リポジトリの課題にして Claude Code に実行させる。
 
@@ -118,8 +118,8 @@ function init(args: readonly string[], io: CliIo, env: CliEnv): number {
   for (const p of result.leftovers) lines.push(`途中の一時のファイルを消せなかった。手で消す: ${p}`);
   lines.push(
     form === "cloud"
-      ? "雛形の欄を書いてから、slackbot cloud deploy を走らせる。"
-      : "雛形の欄を書いてから、slackbot check で確かめ、slackbot start で動かす。",
+      ? "雛形の欄を書いてから、spin-slackbot cloud deploy を走らせる。"
+      : "雛形の欄を書いてから、spin-slackbot check で確かめ、spin-slackbot start で動かす。",
   );
   io.stdout(`${lines.join("\n")}\n`);
   return 0;
@@ -247,7 +247,7 @@ async function serviceInstallOrUninstall(sub: "install" | "uninstall", io: CliIo
     const { runInstall, runUninstall } = await import("./service.js");
     return await (sub === "install" ? runInstall(io, deps) : runUninstall(io, deps));
   } catch (error) {
-    io.stderr(`slackbot service ${sub} が途中で止まった: ${error instanceof Error ? error.message : String(error)}\n`);
+    io.stderr(`spin-slackbot service ${sub} が途中で止まった: ${error instanceof Error ? error.message : String(error)}\n`);
     return EXIT_FAILURE;
   }
 }
@@ -271,7 +271,7 @@ async function serviceRun(io: CliIo, env: CliEnv): Promise<number> {
     const { runSupervisor } = await import("./service.js");
     return await runSupervisor(deps);
   } catch (error) {
-    io.stderr(`slackbot service: 見張り役が途中で止まった: ${error instanceof Error ? error.message : String(error)}\n`);
+    io.stderr(`spin-slackbot service: 見張り役が途中で止まった: ${error instanceof Error ? error.message : String(error)}\n`);
     return EXIT_FAILURE;
   }
 }

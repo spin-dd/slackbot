@@ -199,13 +199,13 @@ export async function runInstall(io: CliIo, deps: ServiceDeps): Promise<number> 
   if (fromNpx(deps.scriptPath)) {
     err(
       "npx で取得した slackbot からは常駐の設定を作らない（npx の置き場所は消えることがある）。何も作らずに止まった。\n" +
-        "npm install -g github:spin-dd/slackbot#<タグ> で入れてから、slackbot service install を走らせる。\n",
+        "npm install -g github:spin-dd/slackbot#<タグ> で入れてから、spin-slackbot service install を走らせる。\n",
     );
     return EXIT_FAILURE;
   }
   // 2. macOS か（Q-S-007）。
   if (deps.platform !== "darwin") {
-    err(`slackbot service は macOS だけに対応している（この PC は ${deps.platform}）。何も作らずに止まった。手で slackbot start を動かす。\n`);
+    err(`spin-slackbot service は macOS だけに対応している（この PC は ${deps.platform}）。何も作らずに止まった。手で spin-slackbot start を動かす。\n`);
     return EXIT_FAILURE;
   }
   // 3. 設定の値の誤り（Q-S-057）: 起動の検査の項目のうち Slack への接続を除いたもの。Slack・GitHub には届かせない。
@@ -223,8 +223,8 @@ export async function runInstall(io: CliIo, deps: ServiceDeps): Promise<number> 
     err(
       `設定に誤りがあるので、常駐の設定を作らずに止まった（既に入っている常駐の設定と動いている bot には触れていない）。\n${bad.map(formatLine).join("\n")}\n` +
         (noFile
-          ? "slackbot init を走らせて設定の雛形を作り、欄を書いてから、もう一度 slackbot service install を走らせる。\n"
-          : "直してから slackbot check で確かめ、もう一度 slackbot service install を走らせる。\n"),
+          ? "spin-slackbot init を走らせて設定の雛形を作り、欄を書いてから、もう一度 spin-slackbot service install を走らせる。\n"
+          : "直してから spin-slackbot check で確かめ、もう一度 spin-slackbot service install を走らせる。\n"),
     );
     return EXIT_FAILURE;
   }
@@ -283,7 +283,7 @@ export async function runInstall(io: CliIo, deps: ServiceDeps): Promise<number> 
     // 起動し直しを待っている見張り役（bot は動いていない）が残っていれば、終わるのを待ってから読み込ませる。
     if (!(await waitGone(deps, job.pid))) {
       const restored = await restore();
-      err(`launchd から外した前の常駐（pid ${job.pid}）が終わらないので止まった。${restored}もう一度 slackbot service install を走らせる。\n`);
+      err(`launchd から外した前の常駐（pid ${job.pid}）が終わらないので止まった。${restored}もう一度 spin-slackbot service install を走らせる。\n`);
       return EXIT_FAILURE;
     }
   }
@@ -296,7 +296,7 @@ export async function runInstall(io: CliIo, deps: ServiceDeps): Promise<number> 
   io.stdout(
     `常駐の設定を${before === undefined ? "作った" : "作り直した"}: ${path}\n` +
       "bot を起動した（ログインのたびに起動し、つながらずに止まったときと異常終了したときは起動し直す）。\n" +
-      `起動した bot が止まった理由は、ログと slackbot check で分かる。常駐の bot のログ: ${log}\n`,
+      `起動した bot が止まった理由は、ログと spin-slackbot check で分かる。常駐の bot のログ: ${log}\n`,
   );
   return 0;
 }
@@ -306,7 +306,7 @@ export async function runUninstall(io: CliIo, deps: ServiceDeps): Promise<number
   const err = (text: string) => io.stderr(text);
   // macOS 以外（仕様の穴 Q-D-081 で推奨の A に決めた: install と同じく対応していないと知らせて 0 以外）。
   if (deps.platform !== "darwin") {
-    err(`slackbot service は macOS だけに対応している（この PC は ${deps.platform}）。何もせずに止まった。\n`);
+    err(`spin-slackbot service は macOS だけに対応している（この PC は ${deps.platform}）。何もせずに止まった。\n`);
     return EXIT_FAILURE;
   }
   const path = plistPath(deps.home);
@@ -326,13 +326,13 @@ export async function runUninstall(io: CliIo, deps: ServiceDeps): Promise<number
   if (job.loaded) {
     const out = await launchctl(deps, ["bootout", target(deps)]);
     if (out.code !== 0) {
-      err(`常駐を止められなかった（launchd から外せない: ${failText(out)}）。常駐の設定は残した: ${path}\nもう一度 slackbot service uninstall を走らせる。\n`);
+      err(`常駐を止められなかった（launchd から外せない: ${failText(out)}）。常駐の設定は残した: ${path}\nもう一度 spin-slackbot service uninstall を走らせる。\n`);
       return EXIT_FAILURE;
     }
     if (!(await waitGone(deps, job.pid))) {
       err(
         `常駐を止められなかった（launchd から外したが、常駐の bot（pid ${job.pid}）がまだ動いている）。常駐の設定は残した: ${path}\n` +
-          "止まるのを待ってから、もう一度 slackbot service uninstall を走らせる。\n",
+          "止まるのを待ってから、もう一度 spin-slackbot service uninstall を走らせる。\n",
       );
       return EXIT_FAILURE;
     }
@@ -343,7 +343,7 @@ export async function runUninstall(io: CliIo, deps: ServiceDeps): Promise<number
   } catch (error) {
     err(
       `常駐の設定を消せなかった: ${path}（${errorText(error)}）。${job.loaded ? "常駐は止めた。" : ""}` +
-        "消せるようにしてから、もう一度 slackbot service uninstall を走らせる。設定のフォルダ（.env・channels.yml）は消していない。\n",
+        "消せるようにしてから、もう一度 spin-slackbot service uninstall を走らせる。設定のフォルダ（.env・channels.yml）は消していない。\n",
     );
     return EXIT_FAILURE;
   }
@@ -379,10 +379,10 @@ export async function runSupervisor(deps: SupervisorDeps): Promise<number> {
   const unsubscribe = deps.signals((signal) => {
     // 2 回目からは何もしない: 子への SIGTERM は 1 回だけ（bot は 2 回目のシグナルで止める処理を待たずに終わる）。
     if (stopping) {
-      deps.log(`slackbot service: もう一度 ${signal} を受けたが、bot は止める途中なので、もう送らない`);
+      deps.log(`spin-slackbot service: もう一度 ${signal} を受けたが、bot は止める途中なので、もう送らない`);
       return;
     }
-    deps.log(`slackbot service: ${signal} を受けたので、bot を止めて終わる`);
+    deps.log(`spin-slackbot service: ${signal} を受けたので、bot を止めて終わる`);
     stopping = true;
     if (child !== undefined) deps.terminate(child.pid);
     wake?.();
@@ -396,10 +396,10 @@ export async function runSupervisor(deps: SupervisorDeps): Promise<number> {
       if (stopping) return 0;
       if (code === 0) return 0;
       if (code === EXIT_FAILURE) {
-        deps.log("slackbot service: bot が設定の誤りか、同じ PC で既に動いていることで止まったので、起動し直さない（理由は上のログと slackbot check で分かる）");
+        deps.log("spin-slackbot service: bot が設定の誤りか、同じ PC で既に動いていることで止まったので、起動し直さない（理由は上のログと spin-slackbot check で分かる）");
         return EXIT_FAILURE;
       }
-      deps.log(`slackbot service: bot が終了コード ${code} で止まったので、${RESTART_DELAY_MS / 1000} 秒後に起動し直す`);
+      deps.log(`spin-slackbot service: bot が終了コード ${code} で止まったので、${RESTART_DELAY_MS / 1000} 秒後に起動し直す`);
       await Promise.race([deps.clock.sleep(RESTART_DELAY_MS), new Promise<void>((resolve) => (wake = resolve))]);
       wake = undefined;
     }

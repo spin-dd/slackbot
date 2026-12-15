@@ -108,12 +108,12 @@ export const REPLIES = {
   empty: "依頼の内容を書いて、もう一度メンションしてください",
   noIssueThread: "スレッドの外で依頼してください",
   /** 課題を作れなかったとき（P-2）。パス・トークンを含めない。課題が無いのでリンクは無い。 */
-  createFailed: "依頼を課題にできませんでした。`slackbot check` で設定を確かめてから、もう一度依頼してください",
+  createFailed: "依頼を課題にできませんでした。`spin-slackbot check` で設定を確かめてから、もう一度依頼してください",
   /** 続きの依頼を受け付けた（F4）。 */
   followUpWritten: (n: number, commentUrl: string) => `課題 #${n} に続きの依頼を書きました <${commentUrl}>`,
   /** 続きの依頼を課題に書けなかったとき（P-2・Q-S-059）。パス・トークンを含めない。課題へのリンクを添える。 */
   followUpFailed: (n: number, issueUrl: string) =>
-    `続きの依頼を課題 #${n} に書けませんでした。\`slackbot check\` で設定を確かめ、課題を確かめてから、もう一度依頼してください <${issueUrl}>`,
+    `続きの依頼を課題 #${n} に書けませんでした。\`spin-slackbot check\` で設定を確かめ、課題を確かめてから、もう一度依頼してください <${issueUrl}>`,
 } as const;
 
 export const TITLE_PREFIX = "Slack からの依頼: ";

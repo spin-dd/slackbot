@@ -149,7 +149,7 @@ test("F7-1: 課題の作成がトークンの誤りで失敗しても、スレ�
   for (const secret of [token, envValue, home]) assert.ok(!issueText.includes(secret), `課題に ${secret} が出た: ${issueText}`);
 });
 
-test("F7-4: （部品）伏せる部品を通したログには、誤りの文に出たトークンの値が出ない（パスは残す。slackbot start への結線は #36）", async () => {
+test("F7-4: （部品）伏せる部品を通したログには、誤りの文に出たトークンの値が出ない（パスは残す。spin-slackbot start への結線は #36）", async () => {
   const token = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
   const bot = newBot();
   bot.gh.createResult = () => ({ code: 1, stdout: "", stderr: `HTTP 401: Bad credentials (token ${token}) in /Users/someone/.config/gh` });
