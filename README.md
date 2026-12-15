@@ -216,7 +216,8 @@ PC の形とは別のアプリ（別の名前の bot）にする。
 
 - `@claude` を付けた課題へのコメントで起動する（課題の本文・題では起動しない）。
 - 時間の上限は 30 分（`timeout-minutes`）。変えるときも 60 分より短くする（[注意](#注意)）。
-- 作業のリポジトリの権限の設定に無い操作を拒み、ファイルの編集だけを許す（`--permission-mode acceptEdits`）。許す道具を足す指定は書かない。
+- 作業のリポジトリの権限の設定に無い操作を拒み、作業フォルダのファイルの編集を許す（`--permission-mode acceptEdits`）。許す道具を足す指定は書かない。
+  ただし作業の結果の commit と新しいブランチへの push は claude-code-action が自分の仕組みで行い、作業のリポジトリの権限の設定の「拒む」はこれに効かない（claude-code-action の資料 docs/security.md）。
 - claude-code-action に `github_token` を渡さない（作業のコメントを `claude[bot]` が書く）。
 - `run-name` に課題の番号と作業を頼むコメントの ID が入り、受付が作業の終わりの知らせからどの依頼の作業かを引く。
 

@@ -78,6 +78,9 @@
 - 周の在り処: ブランチ `issue/109-d1-distribution`・worktree `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-109`・起点 0083926・切った元の参照 `origin/main`（refs/remotes/origin/HEAD）・base `0083926e386bb02de493252b055d6ec0422d7c2d`
 - 割り目（手順 4・手順 6）: 割らない（cruise の周）
 - 交絡: 実験なし（テストはリポジトリのファイルを読むだけ）
+- 関門の 1 パス目（起点 = 1 パス目の関門に渡した HEAD: 59b6287135754df0fec852deab58aeacb550f1f9）:
+  - Verifier 1 パス目（dev-loop:dev-loop-verifier・sonnet。起動したのは指定どおりの dev-loop-verifier）: 反証 3 件。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-109-verifier-1-20261215T051225Z.md`
+  - /code-review 1 パス目（high）: 指摘 8 件（important 4・nit 4）。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-109-code-review-1-20261215T051225Z.md`
 
 ## 既知の限界・決着済みの論点
 
@@ -85,3 +88,18 @@
 | --- | --- | --- |
 | D1-5・D1-6 のテストが「欄がある」までしか見ない | 採った（BLOCKED として申告） | 試した結果は人が本物の Slack で試すもので、テストで代えられない（scope.md） |
 | manifest のテストが Slack でアプリを作らない | 採った（U1） | テストで本物に繋がない（CLAUDE.md） |
+| README のテストは手順・注意の言葉があるかを見るだけで、手順の中身の正しさ（逆の意味に書き換えても緑）は見ない | 採った（U3 に含め、人のレビューに回す） | 文をまるごと比べるテストは README を直すたびに落ちるだけで、画面と手順の正しさは本物の画面でしか確かめられない |
+
+1 パス目の採否の表（直す線: 既定）:
+
+| 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- |
+| V1・CR1: D1-3 のテストは `if` の `&&` を `||` にしても緑 | 示せる（pc109 の複製で、直す前のテスト 10/10 緑・直した後 9/1） | D1-3 | 直す（`if` を式まるごとで比べる） |
+| CR2: `--permission-mode acceptEdits --permission-mode auto` でも緑 | 示せる（同上。直す前 緑・直した後 赤） | D1-3 | 直す（`claude_args` をまるごとで比べる） |
+| V2・CR6: manifest に `user_events`・`interactivity`（`is_enabled: true`・`request_url`）を足しても緑 | 示せる（同上） | D1-2・D1-11（守り方の「app_mention だけ」「送信先の URL なし」） | 直す（`user_events` 無し・`interactivity` は `{is_enabled: false}`・`features` は `bot_user` だけ・URL の鍵の場所を全体で数える） |
+| CR3: README・雛形の注釈・safety の S8 が acceptEdits を「ファイルの編集だけを許す」と書くが、claude-code-action は自分の仕組みで commit・push する（docs/security.md: "Claude can still read and edit files, commit and push"・"To stop Claude's pushes … add --disallowedTools"） | 示せる（一次ソースの行。`cca-docs/security.md` の 106・118 行） | D1-3・D1-4（文面が主張する事実の真偽） | 直す（README・雛形の注釈・safety/cloud.md S8 の文を事実に合わせる。雛形の値は変えない）。仕様の文（cli.md D1「ファイルの編集だけを許す指定」）の同じ言い回しは、利用者の判断として報告に回す |
+| CR4: ハーネスの例の allow に Edit・commit・push・PR 作成が無く、`local` では CLAUDE.md の例の指示が実行できない | 示せない（`claude -p` をこの機械で本物の作業のリポジトリに当てていない） | 無し（例は受入基準の外） | 残課題 |
+| CR5: README のテストは言葉があるかだけで、意味を逆にしても緑 | 示せる（変異で緑） | 無し（受入基準は手順・注意が「ある」こと。正しさは U3） | 残課題（既知の限界に足した） |
+| CR7: 用語の 2 つの表を 1 つとして読み、同じ語は後の表が勝つ | 示せない（当てていない。今の README では起きない） | 無し | 残課題 |
+| CR8: fine-grained PAT の手順に「Resource owner」（組織）を選ぶ手順が無い | 示せない（本物の GitHub の画面で確かめていない） | 無し | 残課題 |
+| V3: `差分テスト: なし` と D1-12「既存の振る舞いを変えない」 | 示せない（差分に `src/`・`worker/src/`・`package.json` が無く、比べる旧い実装の振る舞いの変更が無い） | 無し | 捨てる（D1-12 は既存のテストと verify が緑であることを見る基準で、差分テストの対象の書き直し・移行ではない） |

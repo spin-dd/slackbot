@@ -49,7 +49,7 @@ function table(text: string): Record<string, string>[] {
   });
 }
 
-function manifest(path: string): { settings: Obj; events: Obj; scopes: Obj; name: string; botName: string } {
+function manifest(path: string): { raw: Obj; settings: Obj; events: Obj; scopes: Obj; features: Obj; name: string; botName: string } {
   const m = obj(parse(read(path)), path);
   const settings = obj(m["settings"], "settings");
   const events = obj(settings["event_subscriptions"], "settings.event_subscriptions");
@@ -58,11 +58,23 @@ function manifest(path: string): { settings: Obj; events: Obj; scopes: Obj; name
   const botName = obj(obj(m["features"], "features")["bot_user"], "features.bot_user")["display_name"];
   assert.equal(typeof name, "string");
   assert.equal(typeof botName, "string");
-  return { settings, events, scopes, name: name as string, botName: botName as string };
+  return { raw: m, settings, events, scopes, features: obj(m["features"], "features"), name: name as string, botName: botName as string };
+}
+
+/** manifest の中の、URL を持つ鍵（request_url・url・〜_url）の場所の並び。 */
+function urlKeys(value: unknown, path = ""): string[] {
+  if (typeof value !== "object" || value === null) return [];
+  return Object.entries(value as Obj).flatMap(([k, v]) => [
+    ...(/(^|_)url$/.test(k) ? [`${path}${k}`] : []),
+    ...urlKeys(v, `${path}${k}.`),
+  ]);
 }
 
 function assertMentionAndScopes(m: ReturnType<typeof manifest>): void {
   assert.deepEqual(m.events["bot_events"], ["app_mention"], "受ける知らせは app_mention だけ");
+  assert.equal(m.events["user_events"], undefined, "人のイベントを受けない");
+  assert.deepEqual(m.settings["interactivity"], { is_enabled: false }, "ボタンなどの操作を受けない");
+  assert.deepEqual(Object.keys(m.features), ["bot_user"], "bot のほかの機能（slash コマンドなど）を持たない");
   assert.ok(Array.isArray(m.scopes["bot"]));
   assert.deepEqual([...(m.scopes["bot"] as string[])].sort(), BOT_SCOPES, "bot の権限は 4 つだけ");
   assert.equal(m.scopes["user"], undefined, "user の権限を持たない");
@@ -82,7 +94,7 @@ test("D1-1: .env.example（PC の形とクラウドの形）は欄の名前が�
 test("D1-2: PC の形の manifest は Socket Mode で app_mention を受け、bot の権限は 4 つだけである", () => {
   const m = manifest(PC_MANIFEST);
   assert.equal(m.settings["socket_mode_enabled"], true, "Socket Mode でつなぐ");
-  assert.equal(m.events["request_url"], undefined, "送信先の URL を持たない");
+  assert.deepEqual(urlKeys(m.raw), [], "送信先の URL を持たない（どこにも URL の鍵が無い）");
   assertMentionAndScopes(m);
 });
 
@@ -90,6 +102,7 @@ test("D1-11: クラウドの形の manifest は送信先の URL で app_mention 
   const m = manifest(CLOUD_MANIFEST);
   assert.equal(m.settings["socket_mode_enabled"], false, "Socket Mode を使わない");
   assert.match(String(m.events["request_url"]), /^https:\/\/\S+$/, "送信先の URL（https）");
+  assert.deepEqual(urlKeys(m.raw), ["settings.event_subscriptions.request_url"], "URL は Events API の送信先だけ");
   assertMentionAndScopes(m);
   // PC の形とは別のアプリ（別の名前の bot）にする（Q-R-019）。
   const pc = manifest(PC_MANIFEST);
@@ -116,9 +129,12 @@ test("D1-3: workflow の雛形は @claude の利用者本人のコメントで�
   assert.equal(jobs.length, 1);
   const job = jobs[0]!;
   assert.equal(job["timeout-minutes"], 30, "時間の上限は 30 分");
-  const cond = String(job["if"]);
-  assert.ok(cond.includes("contains(github.event.comment.body, '@claude')"), "@claude を付けたコメントで起動する");
-  assert.match(cond, /github\.event\.comment\.user\.login == 'YOUR_GITHUB_USERNAME'/, "利用者本人のコメントだけで起動する");
+  // @claude を付けた、利用者本人のコメントのときだけ（2 つの条件の両方。式をまるごと比べ、|| や足した項で緩まないようにする）。
+  assert.equal(
+    job["if"],
+    "contains(github.event.comment.body, '@claude') && github.event.comment.user.login == 'YOUR_GITHUB_USERNAME'",
+    "@claude を付けた利用者本人のコメントのときだけ起動する",
+  );
 
   const steps = (job["steps"] as unknown[]).map((s) => obj(s, "step"));
   const action = steps.filter((s) => String(s["uses"]).startsWith("anthropics/claude-code-action@"));
@@ -128,8 +144,8 @@ test("D1-3: workflow の雛形は @claude の利用者本人のコメントで�
   for (const key of ["github_token", "allowed_tools", "allowed_bots", "allowed_non_write_users", "settings"]) {
     assert.equal(withs[key], undefined, `${key} を書かない`);
   }
-  const args = String(withs["claude_args"]);
-  assert.match(args, /--permission-mode acceptEdits\b/, "権限の設定に無い操作を拒み、ファイルの編集だけを許す");
+  // 権限の設定に無い操作を拒み、ファイルの編集を許す。値をまるごと比べ、後ろに足した指定（--permission-mode auto など）で上書きされないようにする。
+  assert.equal(withs["claude_args"], "--permission-mode acceptEdits");
   // 注釈の行を除いた本文に、許す道具を足す・権限を飛ばす指定が無い。
   const body = raw
     .split("\n")
