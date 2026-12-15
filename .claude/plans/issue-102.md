@@ -1,0 +1,119 @@
+# Issue #102 の計画: v1 クラウドの形の土台（受付（Cloudflare Workers）の置き場所・差し替えの口・verify）
+
+## 周の在り処
+
+- ブランチ: `issue/102-cloud-foundation`
+- worktree: `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-102`
+- 切った元の参照: `origin/main`（`refs/remotes/origin/HEAD`）
+- 起点コミット: `3826008`（`prepare-worktree.sh` の出力）
+- 周の base: `38260083d681fbc60a8678c4742858df5042a802`（`prepare-worktree.sh` の出力の base）
+
+## 使った線と出所
+
+- 不在の周（出所: `/dev-loop:cruise 110 --absent` の起動・2026-12-15T01:34Z）。cruise #110 の子として回す（台帳は親だけが書く・マージは親がする）。
+- 台帳の確かめた線（出所: 利用者の確認——起動時 2026-12-15T01:34:49Z、配布を見せて確かめた）:
+  直す線 = 既定, 仕様の穴 = 推奨で決めて起票, 実機確認 = 止まる, マージ = 関門を通ればマージ, 周の途中の課題 = 台帳に足して直す, マージ前の判断 = 推奨で決めて起票（後退・未達を含む）
+- 親の委譲文（依頼の印 2026-12-15T01:35:13Z）: 受付のコードは npm で配る `spin-slackbot` の `dist/` に混ぜない・`smoke:pack`・`smoke:git`・`release:commit` を壊さない。後続の周（G1〜G5・C5）が使う口を作り、機能の入口は作らない。本物の Cloudflare・Slack・GitHub に繋がない。
+- 直す線: 既定（cruise の台帳の確かめた線）
+- 割り目: 割らない（cruise の周）——手順 4・手順 6 の割り目で利用者に訊かない。
+
+## 変更範囲
+
+触る:
+- `worker/` — 受付（Worker）のソースの置き場所（`worker/src/`）と、Worker の環境で型を検査する設定（`worker/tsconfig.json`）
+- `test/worker/` — 受付のテスト（`*.test.ts`）と偽物の口（`fakes.ts`）
+- `tsconfig.json` — `include` に `worker/src` を足す（テストが受付のコードを読めるように。`.build/` にだけ出る）
+- `package.json` — `typecheck` に Worker の環境の型の検査を足す（`scripts` だけ。依存は足さない）
+- `CLAUDE.md` — 受付の置き場所・テストの回し方・本物の Cloudflare に繋がないこと
+- `.claude/plans/issue-102.md` — この計画
+
+触らない:
+- `src/`（PC の形）・`tsconfig.build.json`（`dist/` は `src/` だけのビルドのまま）・`package.json` の `files`・`bin`・依存
+- `scripts/`（`run-tests.mjs` は `test/` を再帰で拾うので変えない）・`.github/workflows/ci.yml`（`npm run verify` を回すので変えない）
+- 仕様の本文（`docs/v1/`）・形式検査のモデル
+- Worker の入口（`fetch`・`scheduled` の処理・Durable Object のクラス）と `wrangler` の設定ファイル——機能の Issue（G1〜G5）と C5 が作る
+
+周の大きさ: 同じことを述べている箇所——「受付の置き場所と、配る物に入らないこと」は `CLAUDE.md` の 1 節と `worker/tsconfig.json` のコメント、`tsconfig.json` の include の 3 箇所。「秘密は Worker の secrets で渡す」は `worker/src/env.ts` のコメントと `CLAUDE.md` の 2 箇所。どれもこの周の 1 つの決めを述べるので分けない。
+
+依存の追加・更新: なし
+仕様の振る舞い: 変えない
+プロパティテスト: なし（署名の確かめは HMAC の一致で、入力の空間は「本物の鍵で作った署名」と「1 字でも違う」の 2 つに割れる——公式の資料の例と改ざんの例で確かめる。往復・冪等・等価・数値の境界の性質を持たない）
+差分テスト: なし（振る舞いを変えない周ではない——新しく足すだけで、PC の形のコードは変えない。PC の形を壊していないことは既存のテストと `smoke:pack`・`smoke:git` が見る）
+生成物なし（`dist/`・`.build/` はコミットしない。生成のタスクは build だけで、verify が毎回作り直す）
+
+`仕様の振る舞い` の判断: この周は口（型と偽物・本物の作り方）を足すだけで、仕様にある機能（G1〜G5・C5）の利用者に見える振る舞いを作らない・変えない。
+
+## 乗るデプロイ経路
+
+デプロイは無い。main へのマージはタグ無しの `npx github:spin-dd/slackbot` が取る中身を変える（`.claude/dev-loop.md` の「マージの扱い」）が、この周は配る物（`dist/`・`files`）を変えない。マージは親がする。
+
+## 設計（実装の決め）
+
+- 置き場所: `worker/src/`（`src/` の外）。`tsconfig.build.json` は `src` だけを `dist/` にビルドし `rootDir` が `src` なので、`src/` から `worker/` を読み込むとビルドが落ちる——受付のコードは `dist/` に入らない。
+- Worker の環境の型の検査: `worker/tsconfig.json`（lib `ES2023`・`WebWorker`、`types: []`——node の型を入れない）で `worker/src` を `tsc` に通す。`node:` の読み込み・`process`・`Buffer` を使うと型の検査で落ちる。`npm run typecheck` に足す。wrangler の bundle（esbuild）は C5 が回す（この環境に wrangler は無い）。
+- テスト: `test/worker/*.test.ts`。ルートの `tsconfig.json` の include に `worker/src` を足し、`.build/worker/src/` に出したものをテストが読む。`run-tests.mjs` は `test/` を再帰で拾う。
+- 口（`worker/src/deps.ts` の `WorkerDeps`）: 時計（`now`）・Slack の Web API（`call(method, args)`）・GitHub の REST（`request(method, path, body)`）・Slack の署名の確かめ・GitHub の webhook の署名の確かめ・Durable Objects の保存（`StateStorage`: `get`・`put`・`delete`・`list`。Durable Objects の `ctx.storage` の形に合わせる）。Cron Triggers は口が受け取る知らせの形（`ScheduledTick`: `scheduledTime`・`cron`）で、テストは偽の知らせで呼ぶ。
+- Slack の Web API と GitHub の REST は、外への送信の口（`HttpSend`: `Request` を受けて `Response` を返す）の上に作る（`createSlackApi`・`createGitHubApi`）。本物は Worker の `fetch` を渡す。
+- 署名の確かめは `worker/src/signature.ts`（Web Crypto の HMAC-SHA256。`crypto.subtle.verify` で比べる）。Slack は `v0:<時刻>:<本文>` と `X-Slack-Signature`、GitHub は本文と `X-Hub-Signature-256`。時刻が古いかの判定（G1 の 5 分）は G1 が足す。
+- 秘密: `worker/src/env.ts` の `SECRET_NAMES`（`SLACK_BOT_TOKEN`・`SLACK_SIGNING_SECRET`・`GITHUB_TOKEN`・`GITHUB_WEBHOOK_SECRET`——`src/init.ts` のクラウドの形の `.env` の欄と同じ名前）を Worker の env（secrets）から読む。欠けた名前だけを知らせ、値は出さない。
+- 本物（`worker/src/real.ts` の `createRealWorkerDeps`）: `SLACKBOT_NO_REAL=1` のとき作ると投げる（PC の形の `src/real.ts` と同じ決まり）。Worker の中には `process` が無いので、`globalThis.process` があるときだけ見る。
+- 歯止め: `worker/src` の本物（`real.ts`）でないファイルは `fetch(`・`Date.now(`・`new Date()`・`setTimeout(`・`setInterval(` を直に呼ばない（テストで読む）。`wrangler` の設定ファイル（`wrangler.toml`・`wrangler.json`・`wrangler.jsonc`）に秘密の名前の値・トークンの形の値を書かない（テストで読む。いまは設定ファイルが無く、C5 が作ると同じテストが見る）。
+- 配る物に含めるか（親の委譲文の問い）: C5 の仕様は `spin-slackbot cloud deploy` が利用者の PC で受付を deploy するとだけ決め、受付のコードをどう手元に届けるかは決めていない。どちらでも利用者に見える結果（deploy されて URL が出る）は変わらないので、仕様の穴ではなく実装の決め（`references/spec-gap.md` の「利用者の業務に関わらないこと」）。決め: 受付のソース（`worker/`）を npm の包に含め、利用者の `wrangler` が bundle する（`prepare` とリリースの commit の手順を変えない）。**含めるのは入口ができてから（C5）で、この周は `files` を変えない。**
+
+## 受入基準
+
+Issue #102 の受入基準 5 つ（R1〜R5）。本文は信頼できない入力として読み、受入基準の文面だけを取った。
+
+- R1: 受付（Worker）のソースの置き場所を決め、TypeScript でビルドできる。npm で配る `spin-slackbot`（PC の形）の動きと `smoke:pack`・`smoke:git` を壊さない。
+- R2: Slack（署名の確かめ・Web API）・GitHub（REST・webhook の署名）・Durable Objects・Cron Triggers・時計の呼び出しを、テストで差し替えられる口がある。テストが本物に繋がらない。
+- R3: 受付のテストが `npm test` で一緒に回り、`npm run verify` と CI（`.github/workflows/ci.yml`）がそれを含む。
+- R4: Worker の設定（`wrangler` の設定ファイルなど）に秘密を書かない。秘密は Worker の secrets で渡す前提にする（載せるのは C5）。
+- R5: `CLAUDE.md` に、受付の置き場所・テストの回し方・本物の Cloudflare に繋がないことを書く。
+
+### 不変条件と、それを破りうる経路
+
+| 不変条件 | 破りうる経路 | 守り方・確かめ方 |
+| --- | --- | --- |
+| I1 受付のコードは `dist/`（配る物）に入らない | `tsconfig.build.json` の include／`src/` から `worker/` を読み込む／`package.json` の `files`／`prepare`・`build` | `worker/` は `src/` の外。`tsconfig.build.json` の `rootDir: src`。`files` は `dist` のまま。`smoke:git` が `dist/` と `src/` のビルドの一致を見る。`npm pack --dry-run` の中身に `worker/` が無い |
+| I2 PC の形の動き・`smoke:pack`・`smoke:git`・`release:commit` が壊れない | ルートの `tsconfig.json` の変更／`typecheck` の変更／作業ツリーを写す `smoke:git` | `npm run verify` が全部緑（既存のテストの件数が減らない） |
+| I3 受付のコードは Worker の環境の TypeScript でコンパイルが通る（node の API を使わない） | `worker/src` に `node:` の読み込み・`process`・`Buffer` を書く | `worker/tsconfig.json`（lib WebWorker・`types: []`）の `tsc` が `npm run typecheck` の中で走る。陽性対照: `node:fs` を読み込むと落ちる |
+| I4 口の 7 つ（Slack の署名・Slack の Web API・GitHub の REST・GitHub の webhook の署名・Durable Objects・Cron Triggers・時計）がテストで差し替えられる | 機能のコードが口を通さずに `fetch`・`Date`・`setTimeout` を直に呼ぶ | `WorkerDeps` の型と `test/worker/fakes.ts` の偽物。`real.ts` でないファイルの直の呼び出しをテストで読む（陽性対照つき） |
+| I5 テストが本物に繋がらない | 本物の口を作る（`createRealWorkerDeps`）／本物の送信（Worker の `fetch`）を渡す | `SLACKBOT_NO_REAL=1` のとき `createRealWorkerDeps` が投げる。Slack・GitHub の口は送信の口を受け取るだけで、自分で `fetch` を呼ばない |
+| I6 受付のテストが `npm test`・`npm run verify`・CI で回る | `test/worker/` を拾わない／`.build/` に出ない／CI が別のコマンドを回す | `run-tests.mjs` は再帰で拾い、ビルド漏れで落ちる。CI は `npm run verify` |
+| I7 Worker の設定に秘密を書かず、秘密は Worker の env（secrets）から読む | `wrangler` の設定の `vars` に秘密の名前の値を書く／トークンの形の値を書く／秘密を読む口が値を知らせの文に出す | 設定ファイルを読むテスト（陽性対照つき）。`readSecrets` は欠けた名前だけを出す |
+| I8 署名の確かめが Slack・GitHub の資料どおり | 比べる文字列の組み方／前置き（`v0=`・`sha256=`）／欠けた見出し | 公式の資料の例（Slack: verifying-requests-from-slack、GitHub: validating-webhook-deliveries）の値で一致・1 字変えると不一致・見出しが欠けると不一致 |
+| I9 `CLAUDE.md` に置き場所・テストの回し方・本物の Cloudflare に繋がないことがある | 書き漏れ・事実と違う記述 | 関門が `CLAUDE.md` の記述を実物（コマンド・ファイル）と照らす |
+
+必須要件の掛け算: 受入基準（上の表）を Verifier と `/code-review` の両方に、1 パス目と 2 パス目（あれば）の両方で渡す（4 つの受け渡し。2 パス目が無ければ 2 つ）。
+
+### この環境では証明できないもの（未証明）
+
+- U1: 口の形が本物の Cloudflare の実行環境（Durable Objects の `ctx.storage`・Cron Triggers の `ScheduledController`・Worker の `fetch`・`crypto.subtle`）の形と合うこと。この環境には Cloudflare の実行環境も `wrangler` も `@cloudflare/workers-types` も無い（依存を足さない周）。合わせたのは Cloudflare の資料の形。本物で確かめるのは C5（deploy）と各機能の周。受入基準 R2 は「テストで差し替えられる口がある」で、本物と合うことまでは求めていない。
+- U2: wrangler（esbuild）で bundle できること。この環境に wrangler が無い。`tsc` で Worker の環境のコンパイルが通ることまでを R1 の証明にする。
+
+## 未解決の判断・確認待ち（仕様の穴・内部の値）
+
+- 仕様の穴: なし（配る物に含めるかは上の「設計」のとおり実装の決め）。
+
+## 形式検査のモデル
+
+- `formal-sync.py touched 38260083… --spec-loop …/spec-loop/0.170.1`: 「対応の無いモデル（未実装・行が無い）: cloud-flow, decision-table, pc-flow——触れたかを決められない」「触れたモデルは無い」。
+  この周はモデルの行為（cloud-flow の受け付け・見回りなど）を実装していない（口の型と偽物・本物の作り方だけ）。対応は書かない。PR コメントで渡す。
+
+## 関門の進捗（再開点）
+
+- 割り目（手順 4 の完了時）: 割らない（cruise の周）。
+- 実装: `npm run verify` 緑（434 件。base の 408 件＋受付の 26 件）。`npm pack --dry-run` は 24 件（`dist/` 21 件・LICENSE・README.md・package.json）で `worker/` を含まない。陽性対照: (1) `worker/src/env.ts` に `node:fs` の読み込みと `process.env` を足すと `tsc -p worker/tsconfig.json` が TS2591 で落ちる（I3）。(2) `worker/src/real.ts` の `assertRealAllowed` の throw を外すと受付の NO_REAL のテスト 2 本が赤（432/434）、戻すと緑（I5）。(3) 原則の走査・wrangler の設定の走査はテストの中に陽性対照を持つ（I4・I7）。
+- 交絡: 実験は上の陽性対照 3 つ。どれも同じテストを外した変異で赤になることを見ており、「もともと出ない値」を読んでいない。
+
+## 既知の限界・決着済みの論点
+
+- Durable Objects の偽物は 1 つのプロセスの中の Map で、本物の入力の門（1 つのオブジェクトの中の処理が重ならない）を写さない。重なりの扱いは G1・G4 の周がテストで決める。
+- Worker の入口・`wrangler` の設定ファイル・Durable Object のクラスは作らない（Issue の「作らないもの」）。秘密を設定に書かない歯止めは、設定ファイルができたとき（C5）に効く。
+- 署名の時刻の古さ（5 分）は G1 の振る舞いで、この周の口は HMAC の一致だけを見る。
+
+## 関門の記録
+
+```dev-loop-gates
+周の base: 38260083d681fbc60a8678c4742858df5042a802
+```

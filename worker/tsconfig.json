@@ -1,0 +1,19 @@
+{
+  // 受付（クラウドの形の Worker）のソースを、Worker の環境の型で検査する（npm run typecheck が回す）。
+  // node の型を入れない（types: []）ので、node: の読み込み・process・Buffer を使うと落ちる。
+  // 受付のコードは src/ の外に置き、配る物（dist/。tsconfig.build.json は src だけ）に入れない。bundle は wrangler がする（C5）。
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023", "WebWorker"],
+    "types": [],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "noEmit": true
+  },
+  "include": ["src"]
+}

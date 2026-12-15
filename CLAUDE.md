@@ -73,7 +73,7 @@ npm run verify
 
 `npm run verify` は次を順に全部回し、どれかが落ちれば 0 以外で終わる:
 
-1. `npm run typecheck` — 型の検査（`tsc --noEmit`。`src/` と `test/`）
+1. `npm run typecheck` — 型の検査（`tsc --noEmit`。`src/`・`test/`・`worker/src/`。続けて `worker/tsconfig.json` で受付のソースを Worker の環境の型で検査する——下の「受付（クラウドの形の Worker）」）
 2. `npm test` — テストを全部回す（`.build/` にビルドしてから `node --test`。`scripts/run-tests.mjs` が `test/` の `*.test.ts` を 1 つも落とさずに渡す。`*.test.ts` が無い・`*.test.ts` でないのに `*.spec.ts`・`*.test.mts` のような名前か `node:test` を読み込むファイルがある・ビルド漏れ・通ったテストが 0 件のどれでも落ちる）
 3. `npm run build` — 配る物のビルド（`dist/`）
 4. `npm run smoke:pack` — `npm pack` した物を一時のフォルダに `-g --prefix` で入れ、`spin-slackbot --help` が 0 で終わるかと、入れ直しを挟んだ `spin-slackbot init`（一時の HOME）が設定をホームに残し、入れた先のフォルダと cwd に何も置かないかを見る
@@ -89,6 +89,17 @@ CI（`.github/workflows/ci.yml`）も同じ形で回す: PR と main への push
 - **テストは本物に繋がない。** `npm test` は `SLACKBOT_NO_REAL=1` で走り、そのとき本物の口を作ると投げる。
 - **設定と秘密は `~/.config/slackbot/` に置き、入れた先のフォルダ（`dist/` の隣）と cwd には置かない。** 読む口は `src/config.ts`。
 - **機能の Issue のテストの名前は、仕様のテストケースの番号で始める**——`test("F1-3: …")`・`test("C1-4: …")`。番号は `docs/v<n>/spec/` のテストケースの表の第 1 列のまま書き、1 つのテストに 1 つの番号を置く（2 つのケースを確かめるなら、テストを分ける）。
+
+### 受付（クラウドの形の Worker）
+
+- **受付（Cloudflare Workers）のソースは `worker/src/` に置く。`src/`（PC の形）の外で、配る物（`dist/`）に入らない**——`tsconfig.build.json` は `src` だけを `dist/` にビルドする（`rootDir` が `src` なので、`src/` から `worker/` を読み込むとビルドが落ちる）。`package.json` の `files` にも入れていない（#102）。
+  受付のソースを配る物に含めるのは、入口ができて `spin-slackbot cloud deploy`（C5）が載せるとき——ソースのまま含め、利用者の `wrangler` が bundle する（`prepare` とリリースの commit の手順は変えない）。
+- **受付のソースは Worker の環境の型で検査する**——`worker/tsconfig.json`（lib `WebWorker`・node の型なし）を `npm run typecheck` が回す。`node:` の読み込み・`process`・`Buffer` を使うと落ちる。bundle（wrangler）は C5 が回す。
+- **外の世界（Slack の署名の確かめと Web API・GitHub の REST と webhook の署名・Durable Objects の保存・Cron Triggers の知らせ・時計）は `worker/src/deps.ts` の口（`WorkerDeps`）を通す。** 受付の機能のコードは `fetch`・`Date.now()`・`new Date()`・`setTimeout`・`setInterval` を直に呼ばない（`real.ts` のほかで書くと `test/worker/principles.test.ts` が落ちる）。
+  本物は `worker/src/real.ts` の `createRealWorkerDeps` が作り、Worker の入口（と Durable Object）だけが呼ぶ。Durable Objects の保存は `ctx.storage` をそのまま渡し、Cron Triggers は `scheduled` が受けた知らせ（`ScheduledTick`）を渡す。
+- **受付のテストは `test/worker/` に `*.test.ts` で置き、`npm test` が PC の形のテストと一緒に回す**（ルートの `tsconfig.json` の include に `worker/src` があり、`.build/` にビルドしたものを読む）。偽物は `test/worker/fakes.ts`（`createFakeWorkerDeps`・`FakeStateStorage`・`createFakeSend`・`scheduledTick`）。`npm test` は `SLACKBOT_NO_REAL=1` で走り、そのとき受付の本物の口を作ると投げる。
+- **本物の Cloudflare に繋がない。** `wrangler deploy`・`wrangler dev --remote`・本物のトークンでの API の呼び出しを、テストでも手元の確かめでもしない（deploy は利用者が `spin-slackbot cloud deploy` で行う）。
+- **秘密（`SLACK_BOT_TOKEN`・`SLACK_SIGNING_SECRET`・`GITHUB_TOKEN`・`GITHUB_WEBHOOK_SECRET`）は Worker の secrets で渡し、受付のコードと `wrangler` の設定ファイルに書かない。** 読む口は `worker/src/env.ts` の `readSecrets`。`wrangler` の設定ファイル（`wrangler.toml`・`wrangler.json`・`wrangler.jsonc`。C5 が作る）に秘密の名前の値かトークンの形の値があると `test/worker/secrets.test.ts` が落ちる。
 
 ### マージの扱い
 
