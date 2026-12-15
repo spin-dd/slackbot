@@ -34,8 +34,8 @@ export interface SlackCall {
 
 export class FakeSlackApi implements SlackApi {
   readonly calls: SlackCall[] = [];
-  /** 応答を決める（既定は ok: true）。投げれば、届かなかったことになる。 */
-  respond: (call: SlackCall) => SlackApiResult = () => ({ status: 200, body: { ok: true } });
+  /** 応答を決める（既定は ok: true）。投げれば、届かなかったことになる。Promise を返せば、応答を遅らせられる。 */
+  respond: (call: SlackCall) => SlackApiResult | Promise<SlackApiResult> = () => ({ status: 200, body: { ok: true } });
   async call(method: string, args: Readonly<Record<string, unknown>>): Promise<SlackApiResult> {
     const call = { method, args: structuredClone(args) };
     this.calls.push(call);
@@ -51,8 +51,8 @@ export interface GitHubCall {
 
 export class FakeGitHubApi implements GitHubApi {
   readonly calls: GitHubCall[] = [];
-  /** 応答を決める（既定は 200 で本文なし）。投げれば、届かなかったことになる。 */
-  respond: (call: GitHubCall) => GitHubApiResult = () => ({ status: 200, body: null });
+  /** 応答を決める（既定は 200 で本文なし）。投げれば、届かなかったことになる。Promise を返せば、応答を遅らせられる。 */
+  respond: (call: GitHubCall) => GitHubApiResult | Promise<GitHubApiResult> = () => ({ status: 200, body: null });
   async request(method: GitHubMethod, path: string, body?: unknown): Promise<GitHubApiResult> {
     const call = { method, path, body: body === undefined ? undefined : structuredClone(body) };
     this.calls.push(call);
