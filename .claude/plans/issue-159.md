@@ -94,6 +94,10 @@
 - 狭いパスの結果（f220483 → 4ea2384 に当てた）: 反証 0 件（verifier.md 260 行と報告）。Verifier の変異 2 本はどちらも赤（素通り 0）——M1: 一時のフォルダを消せなくても 0 を返す変異で C5-3 が赤、M2: 起こす前に受けたら deploy しない変異で EXP159-2 の出力が変わる。観察 2 件（N-1・N-2。下の表。採否は人間が決める）。
 - 最後の `npm run verify`（run-serial 越し）: 872700e の木で exit 0（tests 650 / pass 650 / fail 0、smoke:pack・smoke:git 緑）。
 
+- PR #163（Fixes #159・Refs #156 #157）。PR 側の CI: verify（Node.js 22・lts/*）とも pass（head c6adbaa）・MERGEABLE。外部レビュー: 該当なし（`external-reviews.py` が 3——`.claude/dev-loop.md` に宣言なし）。`check-gates.py` は c6adbaa で照合を通った。
+- main（d3b8c79。#158 のテストと spec-review 周 16 の Q-S-068 の書き換え）は取り込んでいない——`git merge-tree` で衝突なし、main の Q-D の最大は Q-D-103 のまま、`src/` と `cli.md` は変わっていない。
+- 手順 7（マージ）は親がする。
+
 ```dev-loop-gates
 周の base: b6604d4ac5f16a6d22009136263c27cdbc4a84e2
 関門: Verifier 1 f95fd2a59a5ac4cd67cdcd29004e720803e59a5c 反証=0
