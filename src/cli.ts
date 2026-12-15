@@ -1,7 +1,9 @@
 // slackbot のコマンドの入口。サブコマンド（init・start など）は機能の Issue が足す。
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { realpath } from "node:fs/promises";
 import type { CheckDeps, CheckForm } from "./check.js";
+import type { CloudDeployDeps } from "./cloud-deploy.js";
 import { createConfigStore } from "./config.js";
 import { createTemplates, nodeInitFs, type InitForm, type InitFs } from "./init.js";
 import { createRealClock, createRealExit, createRealHttp, createRealProcessRunner, createRealProcessTable, createRealStopSignals } from "./real.js";
@@ -24,6 +26,8 @@ export interface CliEnv {
   start?: Partial<Omit<StartDeps, "store" | "home">>;
   /** service（C3）が使う口。省けば本物。 */
   service?: CliServiceEnv;
+  /** cloud deploy（C5）が使う口（設定のフォルダを読む口はホームのフォルダから作る）。省けば本物。 */
+  cloud?: Partial<Omit<CloudDeployDeps, "store">>;
 }
 
 /** service（C3）の install・uninstall・見張り役（run）・常駐の bot（bot）が使う口。省けば本物。 */
@@ -52,6 +56,7 @@ Slack の依頼を、チャンネルごとの GitHub リポジトリの課題に
   start           PC の形の bot を動かす（設定を確かめ、Slack につないで依頼を待つ。止めるときは Ctrl-C）
   service install    ログインしたら bot が起動する常駐の設定を作り、bot を起動する（macOS）
   service uninstall  常駐を止めて、常駐の設定を消す（.env・channels.yml は残す）
+  cloud deploy    クラウドの形の設定を確かめ、受付（Cloudflare Workers）に設定と秘密を載せて deploy する（wrangler を使う）
 
 指定:
   -h, --help    この使い方を表示する
@@ -75,6 +80,7 @@ export function main(argv: readonly string[], io: CliIo, env: CliEnv = {}): numb
   if (first === "check") return check(rest, io, env);
   if (first === "start") return start(rest, io, env);
   if (first === "service") return service(rest, io, env);
+  if (first === "cloud") return cloud(rest, io, env);
   io.stderr(`知らないコマンドか指定: ${first}\n\n${USAGE}`);
   return EXIT_USAGE;
 }
@@ -286,4 +292,35 @@ async function serviceBot(io: CliIo, env: CliEnv): Promise<number> {
     return EXIT_FAILURE;
   }
   return start([], io, env);
+}
+
+// ---- C5 spin-slackbot cloud deploy（#108）。上の塊を書き換えずに、末尾に別の塊で置く。----
+
+function cloud(args: readonly string[], io: CliIo, env: CliEnv): number | Promise<number> {
+  if (args.length !== 1 || args[0] !== "deploy") {
+    io.stderr(`知らないコマンドか指定: cloud${args.length > 0 ? ` ${args.join(" ")}` : ""}\n\n${USAGE}`);
+    return EXIT_USAGE;
+  }
+  return cloudDeploy(io, env);
+}
+
+async function cloudDeploy(io: CliIo, env: CliEnv): Promise<number> {
+  try {
+    const c = env.cloud ?? {};
+    const { createNodeDeployFs, runCloudDeploy } = await import("./cloud-deploy.js");
+    const deps: CloudDeployDeps = {
+      store: createConfigStore({ home: env.home ?? homedir() }),
+      proc: c.proc ?? createRealProcessRunner(),
+      http: c.http ?? createRealHttp(),
+      realpath: c.realpath ?? ((p: string) => realpath(p)),
+      fs: c.fs ?? (await createNodeDeployFs()),
+      tmpRoot: c.tmpRoot ?? tmpdir(),
+      // 入れた先の dist/cli.js から見た worker/（package.json の files に入れてある）。
+      workerDir: c.workerDir ?? fileURLToPath(new URL("../worker", import.meta.url)),
+    };
+    return await runCloudDeploy(io, deps);
+  } catch (error) {
+    io.stderr(`spin-slackbot cloud deploy が途中で止まった: ${error instanceof Error ? error.message : String(error)}\n`);
+    return EXIT_FAILURE;
+  }
 }

@@ -92,14 +92,17 @@ CI（`.github/workflows/ci.yml`）も同じ形で回す: PR と main への push
 
 ### 受付（クラウドの形の Worker）
 
-- **受付（Cloudflare Workers）のソースは `worker/src/` に置く。`src/`（PC の形）の外で、配る物（`dist/`）に入らない**——`tsconfig.build.json` は `src` だけを `dist/` にビルドする（`rootDir` が `src` なので、`src/` から `worker/` を読み込むとビルドが落ちる）。`package.json` の `files` にも入れていない（#102）。
-  受付のソースを配る物に含めるのは、入口ができて `spin-slackbot cloud deploy`（C5）が載せるとき——ソースのまま含め、利用者の `wrangler` が bundle する（`prepare` とリリースの commit の手順は変えない）。
+- **受付（Cloudflare Workers）のソースは `worker/src/` に置く。`src/`（PC の形）の外で、ビルドした物（`dist/`）に入らない**——`tsconfig.build.json` は `src` だけを `dist/` にビルドする（`rootDir` が `src` なので、`src/` から `worker/` を読み込むとビルドが落ちる）。
+  受付のソースは `package.json` の `files`（`worker/src`・`worker/wrangler.json`）で**ソースのまま配り**、`spin-slackbot cloud deploy`（C5・`src/cloud-deploy.ts`）が利用者の `wrangler` で bundle して載せる（`prepare` とリリースの commit の手順は変えない。#108）。`npm run smoke:pack` が tarball と入れた先にそれがあるかを見る。
+- **wrangler の設定の元は `worker/wrangler.json`**（入口 `src/index.ts`・Durable Object `Reception`（binding `RECEPTION`）・Cron）。`cloud deploy` はこれに入口の絶対パスと平文の変数 `SLACKBOT_SETTINGS`（`channels.yml` の `allowed_users` と `channels` の `id`・`repo` の JSON）を足した設定と、秘密 4 つの JSON を OS の一時のフォルダ（0600）に書き、
+  `wrangler deploy --config … --secrets-file …` の **1 回**でコード・秘密・設定を一緒に載せ、一時のフォルダを成否に依らず消す。秘密を `wrangler secret put` で別に載せない（途中で失敗すると混ざる。C5「エラー」）。
+  `wrangler` は依存に入れず利用者の PATH のものを使い、`--secrets-file` のある 4.74.0 以上を求める。ログインは `wrangler whoami --json`（素の `whoami` はログインしていなくても 0 で終わる）で見る。
 - **受付のソースは Worker の環境の型で検査する**——`worker/tsconfig.json`（lib `WebWorker`・node の型なし）の `tsc` を `test/worker/typecheck.test.ts` が回す（`npm test` の中。`package.json` の `scripts` は変えていない）。`node:` の読み込み・素の `process`・`Buffer` を使うと型の検査で落ちる。node の型を持ち込む書き方（三重スラッシュの参照 `/// <reference types="node" />`・`import "node"`）は型の検査を通ってしまうので、同じテストが `tsc --listFilesOnly` でプログラムに `@types/node` が入っていないことを見る（拡張子に依らない）。bundle（wrangler）は C5 が回す。
 - **外の世界（Slack の署名の確かめと Web API・GitHub の REST と webhook の署名・Durable Objects の保存・Cron Triggers の知らせ・時計）は `worker/src/deps.ts` の口（`WorkerDeps`）を通す。** 受付の機能のコードは `fetch`・`Date.now()`・`new Date()`・`setTimeout`・`setInterval` を直に呼ばない（`real.ts` のほかで書くと `test/worker/principles.test.ts` が落ちる）。
   本物は `worker/src/real.ts` の `createRealWorkerDeps` が作り、Worker の入口（と Durable Object）だけが呼ぶ。Durable Objects の保存は `ctx.storage` をそのまま渡し、Cron Triggers は `scheduled` が受けた知らせ（`ScheduledTick`）を渡す。
 - **受付のテストは `test/worker/` に `*.test.ts` で置き、`npm test` が PC の形のテストと一緒に回す**（ルートの `tsconfig.json` の include に `worker/src` があり、`.build/` にビルドしたものを読む）。偽物は `test/worker/fakes.ts`（`createFakeWorkerDeps`・`FakeStateStorage`・`createFakeSend`・`scheduledTick`）。`npm test` は `SLACKBOT_NO_REAL=1` で走り、そのとき受付の本物の口を作ると投げる。
 - **本物の Cloudflare に繋がない。** `wrangler deploy`・`wrangler dev --remote`・本物のトークンでの API の呼び出しを、テストでも手元の確かめでもしない（deploy は利用者が `spin-slackbot cloud deploy` で行う）。
-- **秘密（`SLACK_BOT_TOKEN`・`SLACK_SIGNING_SECRET`・`GITHUB_TOKEN`・`GITHUB_WEBHOOK_SECRET`）は Worker の secrets で渡し、受付のコードと `wrangler` の設定ファイルに書かない。** 読む口は `worker/src/env.ts` の `readSecrets`。`wrangler` の設定ファイル（`wrangler.toml`・`wrangler.json`・`wrangler.jsonc`。C5 が作る）に秘密の名前の値かトークンの形の値があると `test/worker/secrets.test.ts` が落ちる。
+- **秘密（`SLACK_BOT_TOKEN`・`SLACK_SIGNING_SECRET`・`GITHUB_TOKEN`・`GITHUB_WEBHOOK_SECRET`）は Worker の secrets で渡し、受付のコードと `wrangler` の設定ファイルに書かない。** 読む口は `worker/src/env.ts` の `readSecrets`。`wrangler` の設定ファイル（`wrangler.toml`・`wrangler.json`・`wrangler.jsonc`。`worker/wrangler.json` を含む）に秘密の名前の値かトークンの形の値があると `test/worker/secrets.test.ts` が落ちる。wrangler の手元の秘密のファイル（`.dev.vars`）は `.gitignore` に入れてある。
 
 ### マージの扱い
 

@@ -9,7 +9,9 @@
     "spin-slackbot": "dist/bin.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "worker/src",
+    "worker/wrangler.json"
   ],
   "engines": {
     "node": ">=22"

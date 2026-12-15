@@ -1,0 +1,491 @@
+import assert from "node:assert/strict";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import type { HttpClient, HttpRequest, HttpResponse } from "../src/check.js";
+import { main } from "../src/cli.js";
+import { createNodeDeployFs, DEPLOY_SECRET_NAMES, findWorkerUrl, parseWranglerVersion, SETTINGS_VAR, type DeployFs } from "../src/cloud-deploy.js";
+import type { RunResult } from "../src/deps.js";
+import { SECRET_NAMES as WORKER_SECRET_NAMES } from "../worker/src/env.js";
+import { FakeProcessRunner, type RecordedRun } from "./fakes.js";
+
+// .build/test/ から見たリポジトリの根。
+const root = fileURLToPath(new URL("../../", import.meta.url));
+
+// ---- 偽の世界（Slack・GitHub・wrangler と Cloudflare）----
+
+const SECRETS = {
+  SLACK_BOT_TOKEN: "xoxb-cloud-secret-1",
+  SLACK_SIGNING_SECRET: "sign-secret-value-2",
+  GITHUB_TOKEN: "github_pat_secret-value-3",
+  GITHUB_WEBHOOK_SECRET: "hook-secret-value-4",
+};
+const SECRET_VALUES = Object.values(SECRETS);
+
+/** Cloudflare で動いている受付の版（コード・秘密・変数を 1 つの版として持つ）。 */
+interface WorkerVersion {
+  /** 載せた wrangler の設定（vars を含む）。 */
+  config: Record<string, unknown>;
+  secrets: Record<string, string>;
+}
+
+interface World {
+  slack: "ok" | "down";
+  github: "ok" | "down";
+  /** 作られた Slack の発言・GitHub の課題・コメント・webhook の数（増えてはならない）。 */
+  created: number;
+  wrangler: { installed: boolean; version: string; loggedIn: boolean; failDeploy: boolean; url: string };
+  /** いま動いている受付（無ければ undefined）。 */
+  current: WorkerVersion | undefined;
+  /** deploy のたびに、wrangler が受け取った一時のファイル（中身と権限）。 */
+  deployed: { configText: string; secretsText: string; secretsMode: number; configMode: number; dir: string }[];
+}
+
+function newWorld(): World {
+  return {
+    slack: "ok",
+    github: "ok",
+    created: 0,
+    wrangler: { installed: true, version: " ⛅️ wrangler 4.80.1", loggedIn: true, failDeploy: false, url: "https://spin-slackbot.example-sub.workers.dev" },
+    current: undefined,
+    deployed: [],
+  };
+}
+
+class FakeHttp implements HttpClient {
+  readonly calls: HttpRequest[] = [];
+  constructor(private readonly world: World) {}
+  async request(req: HttpRequest): Promise<HttpResponse> {
+    this.calls.push(req);
+    const w = this.world;
+    const json = (status: number, body: unknown): HttpResponse => ({ status, body: JSON.stringify(body) });
+    if (req.url.startsWith("https://slack.com/api/")) {
+      if (w.slack === "down") throw new Error("fetch failed");
+      const method = req.url.slice("https://slack.com/api/".length);
+      if (method === "auth.test") return json(200, { ok: true, user: "mybot", user_id: "UBOT" });
+      if (method.startsWith("chat.")) w.created++;
+      return json(200, { ok: false, error: "unknown_method" });
+    }
+    if (req.url.startsWith("https://api.github.com/")) {
+      if (w.github === "down") throw new Error("fetch failed");
+      if (/\/hooks/.test(req.url) || /\/comments/.test(req.url)) {
+        if (req.method === "POST") w.created++;
+        return json(201, {});
+      }
+      const m = /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)\/issues(?:\?.*)?$/.exec(req.url);
+      if (m) {
+        if (req.method === "GET") return json(200, []);
+        const body = JSON.parse(req.body ?? "{}") as { title?: string };
+        if (body.title === undefined) return json(422, { message: "Validation Failed" });
+        w.created++;
+        return json(201, { number: 1 });
+      }
+    }
+    return json(404, {});
+  }
+}
+
+/** 偽の wrangler。deploy は、コード・秘密・変数を 1 つの版として切り替える（失敗させたら前の版のまま）。 */
+function fakeWrangler(world: World): FakeProcessRunner {
+  return new FakeProcessRunner((call: RecordedRun): RunResult => {
+    const w = world.wrangler;
+    if (call.command !== "wrangler") return { code: 127, stdout: "", stderr: `偽物が知らない呼び出し: ${call.command}` };
+    if (!w.installed) throw Object.assign(new Error("spawn wrangler ENOENT"), { code: "ENOENT" });
+    const a = call.args;
+    if (a[0] === "--version") return { code: 0, stdout: `${w.version}\n`, stderr: "" };
+    if (a[0] === "whoami" && a[1] === "--json") {
+      return w.loggedIn ? { code: 0, stdout: JSON.stringify({ loggedIn: true, authType: "OAuth Token", email: "x@example.com" }), stderr: "" } : { code: 1, stdout: JSON.stringify({ loggedIn: false }), stderr: "" };
+    }
+    if (a[0] === "deploy") {
+      const configPath = String(a[a.indexOf("--config") + 1]);
+      const secretsPath = String(a[a.indexOf("--secrets-file") + 1]);
+      const configText = readFileSync(configPath, "utf8");
+      const secretsText = readFileSync(secretsPath, "utf8");
+      world.deployed.push({
+        configText,
+        secretsText,
+        secretsMode: statSync(secretsPath).mode & 0o777,
+        configMode: statSync(configPath).mode & 0o777,
+        dir: String(call.options?.cwd ?? ""),
+      });
+      if (!w.loggedIn) return { code: 1, stdout: "", stderr: "✘ [ERROR] Not logged in." };
+      if (w.failDeploy) return { code: 1, stdout: "Uploading...", stderr: "✘ [ERROR] A request to the Cloudflare API failed. (network)" };
+      // 秘密は前の版に足し合わせる（wrangler の --secrets-file: 載せない秘密は消えない）。
+      world.current = {
+        config: JSON.parse(configText) as Record<string, unknown>,
+        secrets: { ...(world.current?.secrets ?? {}), ...(JSON.parse(secretsText) as Record<string, string>) },
+      };
+      return { code: 0, stdout: `Uploaded spin-slackbot (1.2 sec)\nDeployed spin-slackbot triggers (0.3 sec)\n  ${w.url}\n  schedule: */5 * * * *\nCurrent Version ID: 0000`, stderr: "" };
+    }
+    return { code: 1, stdout: "", stderr: `偽の wrangler が知らない指定: ${a.join(" ")}` };
+  });
+}
+
+/**
+ * 受付が依頼に反応するか——#103（G1）と合わせた形（平文の変数 SLACKBOT_SETTINGS の JSON。
+ * 許可リストとチャンネルの ID は大文字小文字を区別せずに比べる）で、動いている版の設定を読む。
+ */
+function reacts(version: WorkerVersion | undefined, channel: string, user: string): boolean {
+  if (version === undefined) return false;
+  const vars = version.config.vars as Record<string, unknown> | undefined;
+  const raw = vars?.[SETTINGS_VAR];
+  if (typeof raw !== "string") return false;
+  const settings = JSON.parse(raw) as { allowed_users: string[]; channels: { id: string; repo: string }[] };
+  const has = (list: readonly string[], v: string) => list.some((x) => x.toLowerCase() === v.toLowerCase());
+  return has(settings.allowed_users, user) && has(settings.channels.map((c) => c.id), channel);
+}
+
+// ---- 設定のファイル ----
+
+const CLOUD_ENV = Object.entries(SECRETS)
+  .map(([k, v]) => `${k}=${v}`)
+  .join("\n") + "\n";
+const CLOUD_CHANNELS = `allowed_users:
+  - U0123456789
+channels:
+  - id: C0000000001
+    repo: octo/one
+`;
+
+type T = { after(fn: () => void): void };
+
+function tempDir(t: T, prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function tempHome(t: T, files: Record<string, string>): string {
+  const home = tempDir(t, "slackbot-deploy-home-");
+  writeConfig(home, files);
+  return home;
+}
+
+function writeConfig(home: string, files: Record<string, string>): void {
+  for (const [name, text] of Object.entries(files)) {
+    const path = join(home, ".config", "slackbot", name);
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, text);
+  }
+}
+
+/** 配った受付のソースの代わり。wrangler の設定の元はリポジトリの worker/wrangler.json を写し、入口は空の入口を置く（入口は #103 が作る）。 */
+function workerDir(t: T, withEntry = true): string {
+  const dir = tempDir(t, "slackbot-deploy-worker-");
+  cpSync(join(root, "worker", "wrangler.json"), join(dir, "wrangler.json"));
+  if (withEntry) {
+    mkdirSync(join(dir, "src"));
+    writeFileSync(join(dir, "src", "index.ts"), "export default {};\n");
+  }
+  return dir;
+}
+
+interface Run {
+  code: number;
+  stdout: string;
+  stderr: string;
+  http: FakeHttp;
+  proc: FakeProcessRunner;
+  tmpRoot: string;
+}
+
+async function deploy(t: T, home: string, world: World, options: { worker?: string; fs?: DeployFs; argv?: string[] } = {}): Promise<Run> {
+  const http = new FakeHttp(world);
+  const proc = fakeWrangler(world);
+  const tmpRoot = tempDir(t, "slackbot-deploy-tmp-");
+  let stdout = "";
+  let stderr = "";
+  const code = await main(options.argv ?? ["cloud", "deploy"], { stdout: (s) => (stdout += s), stderr: (s) => (stderr += s) }, {
+    home,
+    cloud: { http, proc, realpath: async (p: string) => p, tmpRoot, workerDir: options.worker ?? workerDir(t), ...(options.fs ? { fs: options.fs } : {}) },
+  });
+  // 原則 P-1: どの終わり方でも、出力に秘密の値を出さない。
+  for (const s of SECRET_VALUES) assert.ok(!stdout.includes(s) && !stderr.includes(s), `秘密の値が出た: ${s}\n${stdout}${stderr}`);
+  return { code, stdout, stderr, http, proc, tmpRoot };
+}
+
+const wranglerCalls = (r: Run) => r.proc.calls.filter((c) => c.command === "wrangler").map((c) => c.args[0]);
+const deployCalls = (r: Run) => r.proc.calls.filter((c) => c.command === "wrangler" && c.args[0] === "deploy");
+
+/** 何も載せていない: wrangler deploy を 1 度も呼ばず、動いている受付が変わらない。 */
+function assertNothingDeployed(r: Run, world: World, before: WorkerVersion | undefined): void {
+  assert.equal(deployCalls(r).length, 0, "wrangler deploy を呼んだ");
+  assert.deepEqual(world.current, before);
+}
+
+// ---- テストケース（docs/v1/spec/cli.md の C5）----
+
+test("C5-1: クラウドの形の設定が正しければ、受付を deploy し、Slack と GitHub に登録する URL を表示して 0 で終わる", async (t) => {
+  const world = newWorld();
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+  const r = await deploy(t, home, world);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(wranglerCalls(r), ["--version", "whoami", "deploy"]);
+  assert.ok(world.current !== undefined, "受付が deploy されていない");
+  assert.deepEqual(world.current.secrets, SECRETS);
+  assert.match(r.stdout, /Slack のアプリの送信先[^\n]*https:\/\/spin-slackbot\.example-sub\.workers\.dev/);
+  assert.match(r.stdout, /GitHub の webhook[^\n]*https:\/\/spin-slackbot\.example-sub\.workers\.dev/);
+  // 載せた設定: 入口は配った受付のソースの絶対パス、名前・Durable Object・Cron は元の設定のまま。
+  const config = world.current.config;
+  assert.equal(config.name, "spin-slackbot");
+  assert.ok(typeof config.main === "string" && config.main.startsWith("/") && config.main.endsWith("/src/index.ts"), String(config.main));
+  assert.deepEqual(config.durable_objects, { bindings: [{ name: "RECEPTION", class_name: "Reception" }] });
+  assert.deepEqual(JSON.parse(String((config.vars as Record<string, unknown>)[SETTINGS_VAR])), { allowed_users: ["U0123456789"], channels: [{ id: "C0000000001", repo: "octo/one" }] });
+});
+
+test("C5-2: クラウドの形の channels.yml に実行の方法が書いてあれば、そのチャンネルを名指して止まり、何も載せない", async (t) => {
+  const world = newWorld();
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": `${CLOUD_CHANNELS}    mode: cloud\n` });
+  const r = await deploy(t, home, world);
+  assert.notEqual(r.code, 0);
+  assert.match(r.stderr, /\[誤り\] 実行の方法と作業フォルダ: チャンネル C0000000001（1 番目）/);
+  assertNothingDeployed(r, world, undefined);
+  assert.deepEqual(wranglerCalls(r), [], "wrangler を呼んだ");
+});
+
+test("C5-3: deploy した後、秘密の値は載せた受付の設定・コマンドの引数・出力に無く、秘密のファイルは持ち主だけが読め、一時のフォルダは消えている", async (t) => {
+  const world = newWorld();
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+  const r = await deploy(t, home, world);
+  assert.equal(r.code, 0, r.stderr);
+  const [d] = world.deployed;
+  assert.ok(d !== undefined);
+  for (const s of SECRET_VALUES) {
+    assert.ok(!d.configText.includes(s), `載せた wrangler の設定に秘密がある: ${s}`);
+    assert.ok(!JSON.stringify(world.current?.config).includes(s), `受付の設定に秘密がある: ${s}`);
+    for (const c of r.proc.calls) assert.ok(!c.args.some((a) => a.includes(s)), `コマンドの引数に秘密がある: ${c.args.join(" ")}`);
+  }
+  // 秘密は秘密（secrets）として載る。秘密の名前を平文の変数に入れない。
+  assert.deepEqual(JSON.parse(d.secretsText), SECRETS);
+  const vars = (world.current?.config.vars ?? {}) as Record<string, unknown>;
+  for (const name of DEPLOY_SECRET_NAMES) assert.ok(!(name in vars), `平文の変数に ${name} がある`);
+  assert.equal(d.secretsMode, 0o600);
+  assert.equal(d.configMode, 0o600);
+  // 一時のフォルダは消え、一時の場所に何も残らない。
+  assert.ok(!existsSync(d.dir), `一時のフォルダが残った: ${d.dir}`);
+  assert.deepEqual(readdirSync(r.tmpRoot), []);
+  // 載せる秘密の名前は、受付が読む秘密の名前と同じ。
+  assert.deepEqual([...DEPLOY_SECRET_NAMES], [...WORKER_SECRET_NAMES]);
+  // リポジトリ: wrangler の設定の元に秘密の名前の欄が無く、wrangler の手元の秘密のファイル（.dev.vars）は git が無視する。
+  const base = readFileSync(join(root, "worker", "wrangler.json"), "utf8");
+  for (const name of DEPLOY_SECRET_NAMES) assert.ok(!base.includes(name), `worker/wrangler.json に ${name} がある`);
+  const ignore = readFileSync(join(root, ".gitignore"), "utf8").split("\n");
+  assert.ok(ignore.includes(".dev.vars") && ignore.includes(".dev.vars.*"), ".gitignore に .dev.vars が無い");
+});
+
+test("C5-3: deploy に失敗しても、秘密を書いた一時のフォルダは消えている", async (t) => {
+  const world = newWorld();
+  world.wrangler.failDeploy = true;
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+  const r = await deploy(t, home, world);
+  assert.notEqual(r.code, 0);
+  assert.equal(world.deployed.length, 1);
+  assert.ok(!existsSync(world.deployed[0]!.dir));
+  assert.deepEqual(readdirSync(r.tmpRoot), []);
+});
+
+test("C5-4: wrangler が Cloudflare にログインしていなければ、知らせて 0 以外で終わり、deploy しない", async (t) => {
+  const world = newWorld();
+  world.wrangler.loggedIn = false;
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+  const r = await deploy(t, home, world);
+  assert.notEqual(r.code, 0);
+  assert.match(r.stderr, /ログインしていない/);
+  assert.match(r.stderr, /wrangler login/);
+  assert.deepEqual(wranglerCalls(r), ["--version", "whoami"]);
+  assertNothingDeployed(r, world, undefined);
+});
+
+test("C5-5: channels.yml の許可リストに人を足して deploy すると、足した人の依頼に受付が反応する", async (t) => {
+  const world = newWorld();
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+  assert.equal((await deploy(t, home, world)).code, 0);
+  assert.equal(reacts(world.current, "C0000000001", "U0000000NEW"), false);
+  writeConfig(home, { "cloud/channels.yml": CLOUD_CHANNELS.replace("  - U0123456789\n", "  - U0123456789\n  - U0000000NEW\n") });
+  const r = await deploy(t, home, world);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(reacts(world.current, "C0000000001", "U0000000NEW"), true);
+  assert.equal(reacts(world.current, "C0000000001", "U0123456789"), true);
+});
+
+test("C5-6: 動いている受付がある・許可リストから 1 人消した設定の deploy が途中で失敗すると、受付は前の許可リスト・コード・秘密のまま動き、消した人にも反応する", async (t) => {
+  const world = newWorld();
+  const two = CLOUD_CHANNELS.replace("  - U0123456789\n", "  - U0123456789\n  - U0000000OLD\n");
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": two });
+  assert.equal((await deploy(t, home, world)).code, 0);
+  const before = structuredClone(world.current);
+  assert.equal(reacts(before, "C0000000001", "U0000000OLD"), true);
+
+  writeConfig(home, { "cloud/channels.yml": CLOUD_CHANNELS, "cloud/.env": CLOUD_ENV.replace(SECRETS.GITHUB_TOKEN, "github_pat_rotated-value-5") });
+  world.wrangler.failDeploy = true;
+  const r = await deploy(t, home, world);
+  assert.notEqual(r.code, 0);
+  assert.match(r.stderr, /wrangler deploy に失敗した/);
+  assert.match(r.stderr, /前のコード・前の秘密・前のチャンネルの設定のまま/);
+  assert.ok(!r.stderr.includes("github_pat_rotated-value-5"));
+  // 秘密・設定・コードを別々に載せない: wrangler の書き込みは deploy の 1 回だけ（wrangler secret put・versions を呼ばない）。
+  assert.deepEqual(wranglerCalls(r), ["--version", "whoami", "deploy"]);
+  assert.deepEqual(world.current, before);
+  assert.equal(reacts(world.current, "C0000000001", "U0000000OLD"), true);
+});
+
+test("C5-7: クラウドの形で webhook の鍵が空なら、webhook の鍵を名指して止まり、何も載せない", async (t) => {
+  const world = newWorld();
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV.replace(`GITHUB_WEBHOOK_SECRET=${SECRETS.GITHUB_WEBHOOK_SECRET}`, "GITHUB_WEBHOOK_SECRET="), "cloud/channels.yml": CLOUD_CHANNELS });
+  const r = await deploy(t, home, world);
+  assert.notEqual(r.code, 0);
+  assert.match(r.stderr, /\[誤り\] GitHub の webhook の鍵: [^\n]*GITHUB_WEBHOOK_SECRET/);
+  assertNothingDeployed(r, world, undefined);
+  assert.deepEqual(wranglerCalls(r), []);
+});
+
+test("C5-8: 設定が正しければ、Slack に発言せず、課題・コメント・webhook を作らず、設定のファイルを変えない", async (t) => {
+  const world = newWorld();
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+  const dir = join(home, ".config", "slackbot");
+  const snapshot = () =>
+    readdirSync(dir, { recursive: true, encoding: "utf8" })
+      .sort()
+      .map((p) => {
+        const full = join(dir, p);
+        return statSync(full).isDirectory() ? `${p}/` : `${p}=${readFileSync(full, "utf8")}@${statSync(full).mtimeMs}`;
+      });
+  const before = snapshot();
+  const r = await deploy(t, home, world);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(world.created, 0, "Slack の発言か GitHub の課題・コメント・webhook が増えた");
+  const touched = r.http.calls.map((c) => `${c.method} ${c.url.replace(/\?.*$/, "")}`);
+  assert.deepEqual(touched, ["POST https://slack.com/api/auth.test", "GET https://api.github.com/repos/octo/one/issues", "POST https://api.github.com/repos/octo/one/issues"]);
+  assert.deepEqual(snapshot(), before);
+});
+
+test("C5-9: GitHub に届かなければ、GitHub のトークンの項目を誤りとして名指し、何も載せずに 0 以外で終わる", async (t) => {
+  const world = newWorld();
+  world.github = "down";
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+  const r = await deploy(t, home, world);
+  assert.notEqual(r.code, 0);
+  assert.match(r.stderr, /\[誤り\] GitHub のトークン: 届かなかった/);
+  assertNothingDeployed(r, world, undefined);
+  assert.deepEqual(wranglerCalls(r), []);
+});
+
+test("C5-11: ~/.config/slackbot/cloud/ に設定のファイルが無ければ、spin-slackbot init --cloud を案内して 0 以外で終わり、何も載せない", async (t) => {
+  const world = newWorld();
+  // PC の形の設定だけがある（クラウドの形の設定は無い）。
+  const home = tempHome(t, { ".env": "SLACK_BOT_TOKEN=xoxb-pc\n", "channels.yml": CLOUD_CHANNELS });
+  const r = await deploy(t, home, world);
+  assert.notEqual(r.code, 0);
+  assert.match(r.stderr, /\[誤り\] 設定のファイル: 無い: [^\n]*cloud\/\.env、[^\n]*cloud\/channels\.yml/);
+  assert.match(r.stderr, /spin-slackbot init --cloud/);
+  assert.doesNotMatch(r.stderr.replaceAll("spin-slackbot init --cloud", ""), /spin-slackbot init/);
+  assertNothingDeployed(r, world, undefined);
+  assert.deepEqual(wranglerCalls(r), []);
+});
+
+test("C5-10: Slack に届かなければ、Slack への接続の項目を誤りとして名指し、何も載せずに 0 以外で終わる", async (t) => {
+  const world = newWorld();
+  world.slack = "down";
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+  const r = await deploy(t, home, world);
+  assert.notEqual(r.code, 0);
+  assert.match(r.stderr, /\[誤り\] Slack への接続: 届かなかった/);
+  assertNothingDeployed(r, world, undefined);
+  assert.deepEqual(wranglerCalls(r), []);
+});
+
+// ---- 仕様の「エラー」「境界値」「呼ぶ側の分岐」の付随（受入基準の表の外）----
+
+test("C5: wrangler が無ければ、入れ方を知らせて 0 以外で終わり、何も載せない", async (t) => {
+  const world = newWorld();
+  world.wrangler.installed = false;
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+  const r = await deploy(t, home, world);
+  assert.notEqual(r.code, 0);
+  assert.match(r.stderr, /wrangler（Cloudflare の CLI）を走らせられない/);
+  assert.equal(world.current, undefined);
+});
+
+test("C5: wrangler が --secrets-file を持たない古い版なら、知らせて 0 以外で終わり、何も載せない", async (t) => {
+  const world = newWorld();
+  world.wrangler.version = " ⛅️ wrangler 4.73.9";
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+  const r = await deploy(t, home, world);
+  assert.notEqual(r.code, 0);
+  assert.match(r.stderr, /wrangler の版が古い（4\.73\.9。4\.74\.0 以上が要る）/);
+  assert.deepEqual(wranglerCalls(r), ["--version"]);
+  assert.equal(world.current, undefined);
+});
+
+test("C5: 入れた spin-slackbot に受付の入口が無ければ、知らせて 0 以外で終わり、wrangler を呼ばない", async (t) => {
+  const world = newWorld();
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+  const r = await deploy(t, home, world, { worker: workerDir(t, false) });
+  assert.notEqual(r.code, 0);
+  assert.match(r.stderr, /受付のソースが無い/);
+  assert.deepEqual(wranglerCalls(r), []);
+});
+
+test("C5: 一時のフォルダに書けなければ、知らせて 0 以外で終わり、wrangler deploy を呼ばず、一時のフォルダを消す", async (t) => {
+  const world = newWorld();
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+  const real = await createNodeDeployFs();
+  let made: string | undefined;
+  const fs: DeployFs = {
+    ...real,
+    makeTempDir: async (r) => (made = await real.makeTempDir(r)),
+    writeFile: async (path, text, mode) => {
+      if (path.endsWith("secrets.json")) throw new Error("ENOSPC: no space left on device");
+      await real.writeFile(path, text, mode);
+    },
+  };
+  const r = await deploy(t, home, world, { fs });
+  assert.notEqual(r.code, 0);
+  assert.match(r.stderr, /一時のフォルダに書けない/);
+  assert.equal(deployCalls(r).length, 0);
+  assert.ok(made !== undefined && !existsSync(made));
+});
+
+test("C5: 同じ設定で 2 回走らせると、同じ物を載せ、受付の振る舞いは変わらない（境界値）", async (t) => {
+  const world = newWorld();
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+  const worker = workerDir(t);
+  assert.equal((await deploy(t, home, world, { worker })).code, 0);
+  const first = structuredClone(world.current);
+  const r = await deploy(t, home, world, { worker });
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(world.current, first);
+  const [a, b] = world.deployed;
+  assert.equal(a!.secretsText, b!.secretsText);
+  assert.equal(a!.configText, b!.configText);
+});
+
+test("C5: wrangler の出力に受付の URL が無くても deploy は成功として 0 で終わり、Cloudflare の画面で見るよう知らせる", async (t) => {
+  const world = newWorld();
+  world.wrangler.url = "(no workers.dev route)";
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+  const r = await deploy(t, home, world);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /URL（workers\.dev）が見つからなかった/);
+});
+
+test("C5: cloud の知らないサブコマンド・余計な指定は使い方の誤りで、何も呼ばない", async (t) => {
+  const world = newWorld();
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+  for (const argv of [["cloud"], ["cloud", "publish"], ["cloud", "deploy", "--force"]]) {
+    const r = await deploy(t, home, world, { argv });
+    assert.equal(r.code, 2, argv.join(" "));
+    assert.match(r.stderr, /使い方: spin-slackbot/);
+    assert.equal(r.proc.calls.length + r.http.calls.length, 0);
+  }
+});
+
+test("C5: wrangler の版と URL の読み方", () => {
+  assert.deepEqual(parseWranglerVersion(" ⛅️ wrangler 4.74.0 (update available 4.80.0)"), [4, 74, 0]);
+  assert.deepEqual(parseWranglerVersion("4.173.1\n"), [4, 173, 1]);
+  assert.equal(parseWranglerVersion("wrangler"), undefined);
+  assert.equal(findWorkerUrl("Deployed\n  https://spin-slackbot.abc.workers.dev\n"), "https://spin-slackbot.abc.workers.dev");
+  assert.equal(findWorkerUrl("https://example.com/"), undefined);
+});

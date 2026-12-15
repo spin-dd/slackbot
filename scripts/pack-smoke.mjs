@@ -63,8 +63,11 @@ try {
   } else {
     const [info] = JSON.parse(pack.stdout.slice(pack.stdout.indexOf("[")));
     const files = info.files.map((f) => f.path).sort();
-    const outside = files.filter((f) => !f.startsWith("dist/") && !["package.json", "README.md", "LICENSE"].includes(f));
+    // 受付（Worker）のソースと wrangler の設定の元も配る（spin-slackbot cloud deploy が利用者の wrangler で bundle して載せる。C5）。
+    const isWorker = (f) => (f.startsWith("worker/src/") && f.endsWith(".ts")) || f === "worker/wrangler.json";
+    const outside = files.filter((f) => !f.startsWith("dist/") && !isWorker(f) && !["package.json", "README.md", "LICENSE"].includes(f));
     if (!files.includes("dist/bin.js")) fail(`tarball に dist/bin.js が無い: ${files.join(", ")}`);
+    else if (!files.includes("worker/wrangler.json") || !files.some((f) => f.startsWith("worker/src/"))) fail(`tarball に受付のソース（worker/src・worker/wrangler.json）が無い: ${files.join(", ")}`);
     else if (outside.length > 0) fail(`tarball に配らない物が入っている: ${outside.join(", ")}`);
     else {
       const prefix = join(work, "prefix");
@@ -81,6 +84,8 @@ try {
         const bad = run(bin, ["--no-such-option"], { cwd: work });
         if (help.status !== 0 || !help.stdout.includes("使い方: spin-slackbot")) fail("spin-slackbot --help", help);
         else if (bad.status === 0) fail("知らない指定で 0 で終わった", bad);
+        // C5: spin-slackbot cloud deploy は、入れた先の dist/ の隣の worker/ から受付のソースを読む。
+        else if (!existsSync(join(prefix, "lib", "node_modules", "slackbot", "worker", "wrangler.json"))) fail("入れた先の dist/ の隣に worker/wrangler.json が無い");
         else {
           // C1-4: 入れた物で slackbot init を走らせ、入れ直した後も設定がホームに残り、入れた先のフォルダに何も置かれないかを見る。
           const problem = initAcrossReinstall({ prefix, bin, tarball: join(work, info.filename) });
