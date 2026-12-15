@@ -9,7 +9,9 @@
 # - on: 起動は課題へのコメント（issue_comment の created）だけ。課題の本文・題では起動しない。
 # - timeout-minutes: 作業の時間の上限（分）。受付が作業の終わりを待つ 60 分より短くする。
 # - claude_args の --permission-mode acceptEdits: 作業のリポジトリの権限の設定に無い操作を拒み、作業フォルダのファイルの編集を許す。
-#   作業の結果の commit と新しいブランチへの push は、claude-code-action が自分の仕組みで行う（作業のリポジトリの権限の設定の「拒む」はこれに効かない。claude-code-action の資料 docs/security.md）。
+#   claude-code-action が自分で許す操作（ファイルの読み書き・読むだけの git・コメント・基本の GitHub の操作）は、権限の設定に無くても行われる。
+#   作業の結果の commit と push（新しいブランチへ。PR の会話へのコメントで起動したときはその PR のブランチへ）は claude-code-action が自分の仕組みで行う
+#   （作業のリポジトリの権限の設定の「拒む」はこれに効かない。claude-code-action の資料 docs/configuration.md・docs/security.md）。
 # - 許す道具を足す指定（--allowedTools など）・allowed_bots・allowed_non_write_users・github_token は書かない
 #   （github_token を渡さないので、claude-code-action は Claude の GitHub アプリの認証でコメントを書き、書き手は claude[bot] になる）。
 name: slackbot

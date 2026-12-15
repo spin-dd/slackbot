@@ -103,3 +103,21 @@
 | CR7: 用語の 2 つの表を 1 つとして読み、同じ語は後の表が勝つ | 示せない（当てていない。今の README では起きない） | 無し | 残課題 |
 | CR8: fine-grained PAT の手順に「Resource owner」（組織）を選ぶ手順が無い | 示せない（本物の GitHub の画面で確かめていない） | 無し | 残課題 |
 | V3: `差分テスト: なし` と D1-12「既存の振る舞いを変えない」 | 示せない（差分に `src/`・`worker/src/`・`package.json` が無く、比べる旧い実装の振る舞いの変更が無い） | 無し | 捨てる（D1-12 は既存のテストと verify が緑であることを見る基準で、差分テストの対象の書き直し・移行ではない） |
+
+## 関門の進捗（2 パス目）
+
+- 1 パス目の指摘対応の差分: `git diff 59b6287135754df0fec852deab58aeacb550f1f9 5a6f0f0`（5 ファイル。0 行でない）
+- 割り目（手順 6 の 2 パス目の前）: 割らない（cruise の周）
+- 2 パス目（起点 = 2 パス目の関門に渡した HEAD: 5a6f0f0）:
+  - Verifier 2 パス目（dev-loop:dev-loop-verifier・sonnet）: 報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-109-verifier-2-20261215T052545Z.md`
+  - /code-review 2 パス目（high）: 報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-109-code-review-2-20261215T052545Z.md`
+  - Verifier 2 パス目: 受入基準を破る反証 0 件・弱点 3 件（W1 `redirect_urls` 素通り・W2「新しいブランチ」だけ・W3 job の permissions・run step・prompt を見ない）
+  - /code-review 2 パス目（high）: 指摘 3 件（important 3）
+
+2 パス目の採否の表（直す線: 既定。狭いパスの起点 = 5a6f0f0f523b7fc8c2f5de4fb00e1e00e9c450e6）:
+
+| 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- |
+| CR2-1・W3: D1-3 のテストは step の追加（作業の前に `.claude/settings.local.json` に allow を書く run）・with の鍵（`plugins` など）・env を足しても緑 | 示せる（pc109b の複製で、直す前のテスト 緑・直した後 赤） | D1-3（許す道具を足す指定が無い） | 直す（job の鍵・step の並び・run と env が無いこと・with の鍵をまるごと比べる） |
+| CR2-2・W1: manifest に `oauth_config.redirect_urls`・`outgoing_domains` を足しても緑 | 示せる（同上） | D1-2・D1-11（守り方の「送信先の URL なし」「app_mention だけ」） | 直す（URL の鍵を複数形も数える・manifest の上の鍵と settings・oauth_config の鍵をまるごと比べる） |
+| CR2-3・W2: README・雛形の注釈・S8 が「新しいブランチへ」だけを書くが、PR の会話のコメントで起動すると PR のブランチへ push する。acceptEdits でもアクションが自分で許す操作がある | 示せる（一次ソース: cca-docs/security.md 176 行・configuration.md 227–231 行） | D1-3・D1-4（文面が主張する事実の真偽） | 直す（文を事実に合わせる。雛形の `if` に PR を除く条件は足さない——仕様に無い起動の条件なので、利用者の判断として報告に回す） |

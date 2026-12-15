@@ -65,12 +65,16 @@ function manifest(path: string): { raw: Obj; settings: Obj; events: Obj; scopes:
 function urlKeys(value: unknown, path = ""): string[] {
   if (typeof value !== "object" || value === null) return [];
   return Object.entries(value as Obj).flatMap(([k, v]) => [
-    ...(/(^|_)url$/.test(k) ? [`${path}${k}`] : []),
+    ...(/(^|_)urls?$/.test(k) ? [`${path}${k}`] : []),
     ...urlKeys(v, `${path}${k}.`),
   ]);
 }
 
 function assertMentionAndScopes(m: ReturnType<typeof manifest>): void {
+  // manifest の鍵の並びをまるごと比べ、ほかの受け口（functions・outgoing_domains・function_runtime など）を足しても通らないようにする。
+  assert.deepEqual(Object.keys(m.raw).sort(), ["_metadata", "display_information", "features", "oauth_config", "settings"]);
+  assert.deepEqual(Object.keys(obj(m.raw["oauth_config"], "oauth_config")), ["scopes"], "oauth_config は bot の権限だけ");
+  assert.deepEqual(Object.keys(m.settings).sort(), ["event_subscriptions", "interactivity", "org_deploy_enabled", "socket_mode_enabled", "token_rotation_enabled"]);
   assert.deepEqual(m.events["bot_events"], ["app_mention"], "受ける知らせは app_mention だけ");
   assert.equal(m.events["user_events"], undefined, "人のイベントを受けない");
   assert.deepEqual(m.settings["interactivity"], { is_enabled: false }, "ボタンなどの操作を受けない");
@@ -136,10 +140,20 @@ test("D1-3: workflow の雛形は @claude の利用者本人のコメントで�
     "@claude を付けた利用者本人のコメントのときだけ起動する",
   );
 
+  // job の形をまるごと見る: 足した step（作業の前に権限の設定を書き足す run など）・env・with の鍵で、許す操作を広げても通らないようにする。
+  assert.deepEqual(Object.keys(job).sort(), ["if", "permissions", "runs-on", "steps", "timeout-minutes"]);
   const steps = (job["steps"] as unknown[]).map((s) => obj(s, "step"));
-  const action = steps.filter((s) => String(s["uses"]).startsWith("anthropics/claude-code-action@"));
-  assert.equal(action.length, 1, "claude-code-action を 1 回使う");
-  const withs = obj(action[0]!["with"], "with");
+  assert.deepEqual(
+    steps.map((s) => String(s["uses"]).replace(/@.*$/, "")),
+    ["actions/checkout", "anthropics/claude-code-action"],
+    "step は checkout と claude-code-action の 2 つだけ",
+  );
+  for (const step of steps) {
+    assert.equal(step["run"], undefined, "run の step を持たない");
+    assert.equal(step["env"], undefined, "step の env を持たない");
+  }
+  const withs = obj(steps[1]!["with"], "with");
+  assert.deepEqual(Object.keys(withs).sort(), ["claude_args", "claude_code_oauth_token"], "claude-code-action に渡すのは 2 つだけ");
   assert.equal(withs["claude_code_oauth_token"], "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}");
   for (const key of ["github_token", "allowed_tools", "allowed_bots", "allowed_non_write_users", "settings"]) {
     assert.equal(withs[key], undefined, `${key} を書かない`);
