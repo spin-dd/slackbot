@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createGitHubApi, createSlackApi } from "../../worker/src/deps.js";
 import { redactingLogger, REDACTED } from "../../worker/src/log.js";
-import { Receptionist, slackResponseOnTime, withIssueLink } from "../../worker/src/reception.js";
+import { Receptionist, resultHeadlineFor, slackResponseOnTime } from "../../worker/src/reception.js";
 import { readSettings } from "../../worker/src/settings.js";
 import { createFakeSend, scheduledTick } from "./fakes.js";
 import {
@@ -754,10 +754,10 @@ test("G1-22: 「課題を立てた」の返信が失敗しても送り直さず�
   await deliver(s, await slackRequest(mentionPayload()));
   await s.receptionist.patrol(scheduledTick(s.deps.clock));
   assert.equal(posts(s).length, 1);
-  // 結果の返信（G3）は withIssueLink で課題へのリンクを添える。
-  const result = withIssueLink("結果: <https://github.com/owner/work/issues/101#issuecomment-9>\n要約", r);
-  assert.ok(result.includes(`<https://github.com/${REPO}/issues/101>`));
-  assert.equal(withIssueLink("結果", { ...r, createdNoticeDelivered: true }), "結果", "届いていればリンクを足さない");
+  // 結果の返信（G3）の 1 行目は課題へのリンクを添える。
+  const result = resultHeadlineFor("https://github.com/owner/work/issues/101#issuecomment-9", r);
+  assert.ok(result.includes(`課題 #101 [https://github.com/${REPO}/issues/101](https://github.com/${REPO}/issues/101)`));
+  assert.ok(!resultHeadlineFor("https://x", { ...r, createdNoticeDelivered: true }).includes("課題 #"), "届いていればリンクを足さない");
 });
 
 test("G1-23: 署名の時刻が受付の時計より 301 秒後なら受け付けず、課題も立たない", async () => {

@@ -1,0 +1,44 @@
+# クラウドの形の作業の workflow の雛形（README の「クラウドの形の導入」）。
+# 作業のリポジトリの .github/workflows/slackbot.yml に、このファイルを置く（ほかの名前・ほかの場所では受付が作業の終わりを引かない）。
+# 置くのは作業のリポジトリの既定のブランチ（issue_comment で動くのは既定のブランチの workflow だけ）。
+# 置く前に、下の if の YOUR_GITHUB_USERNAME を、利用者本人の GitHub のユーザー名に書き換える
+# （受付は利用者の個人のアクセストークンで作業を頼むコメントを付けるので、コメントの書き手は利用者本人になる）。
+#
+# 書き換えないもの（受付と安全の決まりがこの形に頼っている）:
+# - run-name: 受付は作業の終わりの知らせ（workflow_run）の display_title から、どの課題のどの依頼の作業かを引く。
+# - on: 起動は課題へのコメント（issue_comment の created）だけ。課題の本文・題では起動しない。
+# - timeout-minutes: 作業の時間の上限（分）。受付が作業の終わりを待つ 60 分より短くする。
+# - claude_args の --permission-mode acceptEdits: 作業のリポジトリの権限の設定に無い操作を拒み、作業フォルダのファイルの編集を許す。
+#   claude-code-action が自分で許す操作（ファイルの読み書き・読むだけの git・コメント・基本の GitHub の操作）は、権限の設定に無くても行われる。
+#   作業の結果の commit と push（新しいブランチへ。PR の会話へのコメントで起動したときはその PR のブランチへ）は claude-code-action が自分の仕組みで行う
+#   （作業のリポジトリの権限の設定の「拒む」はこれに効かない。claude-code-action の資料 docs/configuration.md・docs/security.md）。
+# - 許す道具を足す指定（--allowedTools など）・allowed_bots・allowed_non_write_users・github_token は書かない
+#   （github_token を渡さないので、claude-code-action は Claude の GitHub アプリの認証でコメントを書き、書き手は claude[bot] になる）。
+name: slackbot
+run-name: "slackbot: issue #${{ github.event.issue.number }} comment ${{ github.event.comment.id }}"
+
+on:
+  issue_comment:
+    types: [created]
+
+jobs:
+  claude:
+    if: contains(github.event.comment.body, '@claude') && github.event.comment.user.login == 'YOUR_GITHUB_USERNAME'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - name: Run Claude Code
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          claude_args: --permission-mode acceptEdits

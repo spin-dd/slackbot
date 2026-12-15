@@ -103,7 +103,7 @@ export function setup(options: { settings?: string; secrets?: string[] } = {}): 
   deps.slack.respond = slackBehavior;
   const logger = new MemoryLogger();
   const settings = readSettings({ SLACKBOT_SETTINGS: options.settings ?? SETTINGS_JSON });
-  const receptionist = new Receptionist(deps, settings, redactingLogger(logger, options.secrets ?? []));
+  const receptionist = new Receptionist(deps, settings, redactingLogger(logger, options.secrets ?? []), { secrets: options.secrets ?? [] });
   return { deps, logger, receptionist, github };
 }
 
