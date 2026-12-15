@@ -1,0 +1,11 @@
+{
+  "name": "spin-slackbot",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-09-01",
+  "workers_dev": true,
+  "durable_objects": {
+    "bindings": [{ "name": "RECEPTION", "class_name": "Reception" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Reception"] }],
+  "triggers": { "crons": ["*/5 * * * *"] }
+}
