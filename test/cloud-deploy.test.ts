@@ -518,6 +518,9 @@ test("C5-10: Slack に届かなければ、Slack への接続の項目を誤り�
   const r = await deploy(t, home, world);
   assert.notEqual(r.code, 0);
   assert.match(r.stderr, /\[誤り\] Slack への接続: 届かなかった/);
+  // クラウドの形の再検査は check --cloud だけを案内する（#123。PC の形の check とは案内しない）
+  assert.match(r.stderr, /spin-slackbot check --cloud/);
+  assert.doesNotMatch(r.stderr, /spin-slackbot check(?! --cloud)/);
   assertNothingDeployed(r, world, undefined);
   assert.deepEqual(wranglerCalls(r), []);
 });

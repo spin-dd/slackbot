@@ -321,7 +321,8 @@ export async function runCheck(form: CheckForm, deps: CheckDeps, options: CheckO
   const fail = (item: string, detail: string, fix: string) => lines.push({ status: "誤り", item, detail, fix });
   const unreachable = (item: string, detail: string, fix: string) => lines.push({ status: "届かなかった", item, detail, fix });
   const names = ENV_NAMES[form];
-  const initCommand = form === "cloud" ? "spin-slackbot init --cloud" : "spin-slackbot init";
+  const initCommand = initCommandOf(form);
+  const recheck = `ネットワークがつながってから、もう一度 ${checkCommand(form)} を走らせる`;
   const where = (name: string) => `${deps.store.dir}/${name}`;
 
   // 1. 設定のファイル・読み方
@@ -553,7 +554,7 @@ export async function runCheck(form: CheckForm, deps: CheckDeps, options: CheckO
         else if (r.kind === "unreachable") unreached.push(`${t.name}: ${r.why}`);
       }
       if (rejected.length > 0) fail("Slack への接続", rejected.join("。"), `Slack のアプリの画面でトークンを取り直して ${names.env} に書く`);
-      else if (unreached.length > 0) unreachable("Slack への接続", unreached.join("。"), "ネットワークがつながってから、もう一度 spin-slackbot check を走らせる");
+      else if (unreached.length > 0) unreachable("Slack への接続", unreached.join("。"), recheck);
       else pass("Slack への接続");
     }
   }
@@ -580,7 +581,7 @@ export async function runCheck(form: CheckForm, deps: CheckDeps, options: CheckO
     if (notJoined.length > 0 || errs.length > 0) {
       const detail = [notJoined.length > 0 ? `bot が加わっていない: ${notJoined.join("、")}` : "", ...errs].filter((s) => s !== "").join("。");
       fail("チャンネルへの参加", detail, `Slack でそのチャンネルを開き、メッセージ欄に /invite @${botName} と送って bot を招く（チャンネルの詳細の「インテグレーション」→「アプリを追加する」でもよい）`);
-    } else if (unreached.length > 0) unreachable("チャンネルへの参加", `Slack に届かず確かめられなかった: ${unreached.join("、")}`, "ネットワークがつながってから、もう一度 spin-slackbot check を走らせる");
+    } else if (unreached.length > 0) unreachable("チャンネルへの参加", `Slack に届かず確かめられなかった: ${unreached.join("、")}`, recheck);
     else pass("チャンネルへの参加");
   }
 
@@ -588,7 +589,7 @@ export async function runCheck(form: CheckForm, deps: CheckDeps, options: CheckO
   if (form === "pc" && !startupOnly) {
     const status = await runTool(deps.proc, "gh", ["auth", "status", "--active", "--hostname", "github.com"]);
     if ("notFound" in status) fail("GitHub のログイン", `gh を走らせられない（${status.notFound}）`, "gh（GitHub CLI）を入れ、gh auth login でログインする");
-    else if (status.code !== 0 && GH_UNREACHABLE.test(status.stderr)) unreachable("GitHub のログイン", "GitHub に届かず、ログインを確かめられなかった", "ネットワークがつながってから、もう一度 spin-slackbot check を走らせる");
+    else if (status.code !== 0 && GH_UNREACHABLE.test(status.stderr)) unreachable("GitHub のログイン", "GitHub に届かず、ログインを確かめられなかった", recheck);
     else if (status.code !== 0) fail("GitHub のログイン", "gh にログインしていない", "端末で gh auth login を走らせ、GitHub にログインする");
     else if (chList === undefined) pass("GitHub のログイン");
     else {
@@ -606,7 +607,7 @@ export async function runCheck(form: CheckForm, deps: CheckDeps, options: CheckO
         else repoErr.push(`${label(c)} の作業のリポジトリ ${repo} を gh のログインで読めない`);
       }
       if (repoErr.length > 0) fail("GitHub のログイン", repoErr.join("。"), "そのリポジトリを読める GitHub のアカウントで gh auth login し直すか、repo を直す");
-      else if (repoUnreached.length > 0) unreachable("GitHub のログイン", `GitHub に届かず確かめられなかった: ${repoUnreached.join("、")}`, "ネットワークがつながってから、もう一度 spin-slackbot check を走らせる");
+      else if (repoUnreached.length > 0) unreachable("GitHub のログイン", `GitHub に届かず確かめられなかった: ${repoUnreached.join("、")}`, recheck);
       else pass("GitHub のログイン");
     }
 
@@ -661,7 +662,7 @@ export async function runCheck(form: CheckForm, deps: CheckDeps, options: CheckO
         else errs.push(`${label(c)} の作業のリポジトリ ${repo} の課題を${r.what}`);
       }
       if (errs.length > 0) fail("GitHub のトークン", errs.join("。"), "作業のリポジトリの Issues を読み書きできる（Read and write）個人のアクセストークンを作り直して GITHUB_TOKEN に書く");
-      else if (unreached.length > 0) unreachable("GitHub のトークン", `GitHub に届かず確かめられなかった: ${unreached.join("、")}`, "ネットワークがつながってから、もう一度 spin-slackbot check --cloud を走らせる");
+      else if (unreached.length > 0) unreachable("GitHub のトークン", `GitHub に届かず確かめられなかった: ${unreached.join("、")}`, recheck);
       else pass("GitHub のトークン");
     }
   }
@@ -705,13 +706,26 @@ async function githubTokenCheck(http: HttpClient, token: string, repo: string): 
   return { kind: "denied", what: `書けない（HTTP ${write.status}）` };
 }
 
-/** 結果を出す文にする。 */
+/** その形の設定の雛形を作るコマンド（cli.md C4 境界値。Q-S-018）。 */
+function initCommandOf(form: CheckForm): string {
+  return form === "cloud" ? "spin-slackbot init --cloud" : "spin-slackbot init";
+}
+
+/** その形の設定を確かめるコマンド（cli.md C4 入出力。Q-S-018）。 */
+function checkCommand(form: CheckForm): string {
+  return form === "cloud" ? "spin-slackbot check --cloud" : "spin-slackbot check";
+}
+
+/** 結果を出す文にする。設定のファイルが無ければ、末尾も check の代わりに init を案内する（cli.md 共通「設定の検査の項目」・C4 境界値）。 */
 export function formatResult(result: CheckResult, form: CheckForm): string {
   const out = result.lines.map(formatLine);
+  const noFile = result.lines.some((l) => l.item === "設定のファイル" && l.status !== "通った");
   out.push(
     result.ok
       ? "全部の項目が通った。"
-      : `通らなかった項目がある。直してから、もう一度 spin-slackbot check${form === "cloud" ? " --cloud" : ""} を走らせる。`,
+      : noFile
+        ? `設定のファイルが無い。まず ${initCommandOf(form)} を走らせて雛形を作り、欄を書く。`
+        : `通らなかった項目がある。直してから、もう一度 ${checkCommand(form)} を走らせる。`,
   );
   return `${out.join("\n")}\n`;
 }
