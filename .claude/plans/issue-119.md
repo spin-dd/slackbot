@@ -67,7 +67,7 @@
 
 - 周の在り処: ブランチ `issue/119-resend-after-failure`・worktree `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-119`・起点 e0c3f74・切った元の参照 `origin/main`（refs/remotes/origin/HEAD）・base `e0c3f74b4ce30985e3ec552697978d265fdb6063`
 - 割り目（手順 4・手順 6）: 割らない（cruise の周）
-- 関門の 1 パス目（起点 = 1 パス目の関門に渡した HEAD: 35b4e8a8）:
+- 関門の 1 パス目（起点 = 1 パス目の関門に渡した HEAD: 35b4e8aea7fa1c9fdf4d2585bf7e5e65c2934bce）:
   - Verifier 1 パス目（dev-loop:dev-loop-verifier・sonnet）: 反証 0 件。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-119-verifier-1-20261215T033522Z.md`
   - /code-review 1 パス目（high）: 指摘 6 件（important 1・nit 5）。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-119-code-review-1-20261215T033546Z.md`
   - 手順 4 への差し戻し: なし。1 パス目の指摘対応: CR1-1 を直す（テストを足す。下の採否の表）
@@ -112,8 +112,8 @@
 
 ```dev-loop-gates
 周の base: e0c3f74b4ce30985e3ec552697978d265fdb6063
-関門: Verifier 1 35b4e8a8 反証=0
-関門: /code-review 1 35b4e8a8 指摘=6
+関門: Verifier 1 35b4e8aea7fa1c9fdf4d2585bf7e5e65c2934bce 反証=0
+関門: /code-review 1 35b4e8aea7fa1c9fdf4d2585bf7e5e65c2934bce 指摘=6
 関門: Verifier 2 0504dcc 反証=0
 関門: /code-review 2 0504dcc 指摘=4
 関門: 狭いパス 0504dcc 196ab24 反証=0
