@@ -687,3 +687,52 @@
 24,2026-12-15,2回目,red-team,補い,確かめた,仕様を直す,（機能: 形式検査 cloud-flow）TerminalStable の 1 文の再送のときだけ戻ると根拠 cloud.md:37 の終わりの状態から戻らないの字面が割れる,cloud.md:37・:126・README.md の性質の行,次の回（モデルの記録の 1 文に新しい依頼として受け付け直すを添える）
 24,2026-12-15,2回目,red-team,補い,確かめた,仕様を直す,（機能: G1 依頼を受け付ける）cloud.md:126 の課題を作れず失敗したの発言の再送を受け付け直すのテストケースが G1 に無い,cloud.md:126・G1-17・G4-11・G4-23,次の回（G1 に 1 行足す）
 24,2026-12-15,2回目,red-team,補い,確かめた,仕様を直す,（機能: G1 依頼を受け付ける）cloud.md:126 のこの節の終わりの行は位置で指していて項目を足すと外れる,cloud.md:126,次の回（中身で指す。R2-FC1 と同じ括弧）
+25,2026-12-15,1回目,red-team,結果が割れる,確かめた,仕様を直す,（機能: C5 spin-slackbot cloud deploy）秘密を書いた一時のフォルダを消す決まりが止める知らせの項にしか無く成功・失敗・書けなかったときに消すかと消せないときの終わり方が決まらない（R1-FC1・R1-DC1 と同じ根）,cli.md:464・src/cloud-deploy.ts:247-254・:287,cli.md C5 エラーに成否と止める知らせに依らず終わる前に消す性質を足して :464 から外しC5-21・C5-22・C5-24 を足した
+25,2026-12-15,1回目,red-team,結果が割れる,確かめた,仕様を直す,（機能: C5 spin-slackbot cloud deploy）版が古いの下限 4.74.0 が本文に無く未確認のメモにだけ出て比べ方（数として比べる・読めない版）も無い,cli.md:444・:458・:497・src/cloud-deploy.ts:22・:71-76・:203,cli.md C5 エラーに版が古いときの性質と境界の細部に比べ方を足しC5-16〜C5-19 を足した
+25,2026-12-15,1回目,red-team,補い,確かめた,仕様を直す,（機能: C5 spin-slackbot cloud deploy）【減らす】エラーの未確認の段落は性質でもテストの根拠でもない検証メモで本文の約束が条件つきに見える,cli.md:458,未確認の段落を cli.md 末尾の設計メモ（参考・拘束しない）に移した
+25,2026-12-15,1回目,red-team,補い,確かめた,仕様を直す,（機能: G1 依頼を受け付ける）【減らす】範囲の外の括弧が cloud.md:128 と scope.md:56 に二重,cloud.md:128・scope.md:56,cloud.md:128 の括弧を外し scope.md を指すだけにした
+25,2026-12-15,1回目,red-team,補い,確かめた,仕様を直す,（機能: G1 依頼を受け付ける）cloud.md:126 の括弧が この節の終わりの行 と位置で指し 除く が二様に読める（R1-FC4 と同じ）,cloud.md:126・:128,括弧を外し見回りが受け付けたの依頼を失敗にした発言は受け付け直しに含めずその後は範囲の外とする 1 行を足した
+25,2026-12-15,1回目,red-team,補い,確かめた,仕様を直す,（機能: G1 依頼を受け付ける）cloud.md:126 の再送の受け付け直しに当たるクラウドの形のテストケースが G1 に無い,cloud.md:126・G1-17,G1 のテストケースに G1-38 を足した
+25,2026-12-15,1回目,red-team,補い,確かめた,仕様を直す,（機能: 形式検査 cloud-flow）TerminalStable の 1 文が README で古いまま（R1-FC4 の新しい文）,docs/v1/spec/formal/cloud-flow/README.md:17・Formal Checker の報告の性質の列,README の 1 文を報告の文にし検査の重さと残した回を周 17 の 1 回目にした
+25,2026-12-15,1回目,domain-checker,補い,確かめた,仕様を直す,（機能: Q-S-068）確定した Q-S-068 の推奨の理由の末尾 送り直しは照合先から確かめられていない が古い,qa.csv:100・slack-docs pages/apis/events-api.md:504-508・:550-552,推奨の理由の末尾の 1 文を資料の中身（3 回・Delayed Events で 24 時間・既定で 2 時間より遅れたものは届けない）に置き換えた
+25,2026-12-15,1回目,domain-checker,補い,確かめた,仕様を直す,（機能: C5 spin-slackbot cloud deploy）未確認の項 4（コード・秘密・設定が 1 つの版として切り替わるか）は契約の正の資料で大半を確かめられる,cloudflare-docs workers/versions-and-deployments/index.mdx:20・:30・:55・:57,cli.md の設計メモの項 4 に資料の中身と拠点ごとに版が違いうる数秒を添えた
+25,2026-12-15,1回目,domain-checker,補い,確かめた,仕様を直す,（機能: C5 spin-slackbot cloud deploy）未確認の項 1（Cron を別に送る）は資料が概念の水準で支える,versions-and-deployments/index.mdx:20・deployment-management.mdx:37,cli.md の設計メモの項 1 に資料の支えを添えた
+25,2026-12-15,1回目,domain-checker,補い,確かめた,仕様を直す,（機能: C5 spin-slackbot cloud deploy）版を切り替えた印 Uploaded・Current Version ID: は契約の正の資料に deploy の出力として載っていない,cli.md:448・qa.csv:114（Q-D-103）・src/cloud-deploy.ts:127-129,起票しない（Q-D-103 の回答 A が決めている）。設計メモの項 2 に契約の正の資料は出力の文字列を決めていないと添えた
+25,2026-12-15,1回目,red-team,補い,確かめた,仕様を直す,（機能: C5 spin-slackbot cloud deploy）wrangler が無い・版が古いの扱いが :444 と :449 に分かれる（R1-FC2 と同じ）,cli.md:441・:444・:449,印の前の失敗の行を版の確認が通った後に wrangler deploy の呼び出しで wrangler を起動できないときもとした
+25,2026-12-15,1回目,red-team,補い,確かめた,仕様を直す,（機能: C5 spin-slackbot cloud deploy）テストの当たらない組（起動後の止める知らせで印あり・呼ぶ前の wrangler が無い・一時のフォルダに書けない）（R1-FC3 と同じ）,cli.md:515（C5-13）・C5-4,C5-13 を印の有無に依らない形に広げ C5-20・C5-24 を足した
+25,2026-12-15,1回目,red-team,補い,確かめた,仕様を直す,（機能: C5 spin-slackbot cloud deploy）:463 の 起動する前…など が起動の検査・版の確認の最中も含むかのテストが無い,cli.md:463・C5-15・src/cloud-deploy.ts:236,など を起動の検査・版とログインの確かめ・一時のフォルダに書いているあいだのどの段でもと言い切りC5-23 を足した
+25,2026-12-15,1回目,red-team,補い,確かめた,仕様を直す,（機能: C5 spin-slackbot cloud deploy）止める知らせの後に URL を出さないとき次にすることの案内が無い,cli.md:462・src/cloud-deploy.ts:50,Q-D-104 の項に次にすることとしてもう一度 cloud deploy を走らせるよう添えるを足した（合図の種類は固定しない）
+25,2026-12-15,1回目,red-team,補い,確かめた,仕様を直す,（機能: C5 spin-slackbot cloud deploy）呼ぶ側の分岐の 量が重なる: 該当なし の理由が 2 つの端末で同時に走らせる場面の理由になっていない,cli.md:483,量が上限を超える・重なるに 2 つの端末で同時に走らせたときは最後に載せたものが動く理由を添えた
+25,2026-12-15,1回目,red-team,-,確かめた,範囲の外として記録する,（機能: C5 spin-slackbot cloud deploy）強制終了（SIGKILL・電源断）で秘密を書いた一時のフォルダが残る場面に scope.md の行が無い,scope.md・src/cloud-deploy.ts:243・:290,scope.md の範囲の外に強制終了で一時のフォルダが残る場面の 1 行を足した（既定の線: まれ・影響が小さい）
+25,2026-12-15,1回目,domain-checker,-,確かめた,実装に渡す,（機能: C5 spin-slackbot cloud deploy）実装が Q-D-104 の 1 と食い違い止める知らせを受けても wrangler deploy が 0 なら URL を出し 0 で終わりうる・C5-14 のテストが無い,cli.md:462・C5-14・src/cloud-deploy.ts:255・:261・:277-287,直さない（Issue の候補: 止める知らせを受けたら 0 以外で終える）
+25,2026-12-15,1回目,domain-checker,-,確かめた,実装に渡す,（機能: C5 spin-slackbot cloud deploy）実装が Q-D-104 の 2 と食い違い一時のフォルダに書いているあいだの止める知らせで deploy を始める・C5-15 のテストが無い,cli.md:463・C5-15・src/cloud-deploy.ts:236-244,直さない（Issue の候補: 起動する前の段の止める知らせで deploy を始めない）
+25,2026-12-15,1回目,domain-checker,-,確かめた,実装に渡す,（機能: G1 依頼を受け付ける）test/worker/g1.test.ts の 8 本が範囲の外の場面を G1-24・G1-36・G1-37 の番号で確かめる（前の回の R2-DC2）,cloud.md:215・scope.md:56・test/worker/g1.test.ts:614・:651,直さない（Issue の候補: テストの番号と指し先を実装の側で見直す）
+25,2026-12-15,1回目,domain-checker,-,確かめた,実装に渡す,（機能: G3 結果を返す）G3-21 のテストが実装に無い（前の回の R2-DC3）,cloud.md:397・test/worker/g3.test.ts,直さない（Issue の候補: G3-21 のテストを足す）
+25,2026-12-15,1回目,formal-checker,-,確かめた,退ける,（機能: 形式検査）3 対象とも反例なし（R1-FC1〜R1-FC4 は Red Team の行と同じ根で載せた）,docs/v1/spec/formal/cloud-flow/README.md・build/formal-c17r1/rep-cloud-flow.txt・rep-pc-flow.txt・rep-decision-table.txt,指摘ではなく解消の報告。指摘は同じ根の Red Team の行で振り分けた
+25,2026-12-15,2回目,red-team,結果が割れる,確かめた,仕様を直す,（機能: C5 spin-slackbot cloud deploy）秘密を書く一時のフォルダの置き場所と権限が仕様に無いのに scope.md が持ち主だけが読めるを根拠に使う,cli.md:424-434・scope.md:63・src/cloud-deploy.ts:242-243・:290-296,cli.md C5 入出力に OS の一時の置き場所に作り持ち主だけが読める性質を足しC5-25 を足した
+25,2026-12-15,2回目,domain-checker,判断が要る,確かめた,共有の Q&A 表に起票する,（機能: C5 spin-slackbot cloud deploy）Durable Object の既定の切り替え（deferred・最大 300 秒）で消した人の依頼が deploy の後も通りうる（判定役は範囲の外の案で境目と添えた）,cloudflare-docs durable-objects/deployments/durable-objects-code-updates.mdx:13・:21・:24・:32・worker/wrangler.json・scope.md:64,Q-S-069 を起票し推奨 A を線で暫定に採って cli.md C5 入出力・C5-5・設計メモの項 4・scope.md:64 に反映した（暫定反映）
+25,2026-12-15,2回目,domain-checker,補い,確かめた,仕様を直す,（機能: C5 spin-slackbot cloud deploy）設計メモの項 4 の 数秒 に Durable Object の既定が入っていない,cli.md:611・durable-objects-code-updates.mdx:13・:21,Q-S-069 の反映で設計メモの項 4 を直した（設定を互換性の設定にする言い直しは次の回）
+25,2026-12-15,2回目,red-team,-,確かめた,退ける,（機能: C5 spin-slackbot cloud deploy）起動を試みて起動できなかったときの扱いが割れる,cli.md:466-468・:475-476・C5-13,起動を試みて起動できなかったときは起動する前の段に当たらず :468 と C5-13 が分からないと決めていて結果は 1 つに決まる
+25,2026-12-15,2回目,red-team,-,確かめた,範囲の外として記録する,（機能: C5 spin-slackbot cloud deploy）wrangler の版の番号が先行版か形の違う出力で読めない場面,cli.md:448-451,scope.md の範囲の外の末尾に 1 行足した（まれ・影響が小さい）
+25,2026-12-15,2回目,red-team,-,確かめた,範囲の外として記録する,（機能: G1 依頼を受け付ける）課題の作成の応答だけが失われ送り直されて課題が 2 つできる場面,cloud.md:126・G1-38・scope.md:56,scope.md の範囲の外の末尾に 1 行足した（まれ・影響が小さい）
+25,2026-12-15,2回目,red-team,補い,確かめた,仕様を直す,（機能: G1 依頼を受け付ける）【減らす】cloud.md:127・:129 が同じことを 2 度言う,cloud.md:127・:129・:425・scope.md:56,次の回（2 回目の補い）
+25,2026-12-15,2回目,red-team,補い,確かめた,仕様を直す,（機能: C5 spin-slackbot cloud deploy）【減らす】呼ぶ前の段の並びが :441・:443・:444・:431 に重なる,cli.md:441・:443・:444・:431,次の回（2 回目の補い）
+25,2026-12-15,2回目,red-team,補い,確かめた,仕様を直す,（機能: C5 spin-slackbot cloud deploy）同時に走らせたときに最後に載せたものが動くと断言している,cli.md:496,次の回（2 回目の補い）
+25,2026-12-15,2回目,red-team,補い,確かめた,仕様を直す,（機能: C5 spin-slackbot cloud deploy）止める知らせのテストケースの期待結果の言い回しが性質の文と揃っていない,cli.md:477・:455・C5-13・C5-14・C5-15・C5-23,次の回（2 回目の補い）
+25,2026-12-15,2回目,red-team,補い,確かめた,仕様を直す,（機能: 形式検査 cloud-flow）README の性質の根拠の行番号が直した cloud.md とずれ前提 3 の文言が古い（R2-FC1 と同じ）,docs/v1/spec/formal/cloud-flow/README.md:10・:17,次の回（README の行番号と前提の文言）
+25,2026-12-15,2回目,domain-checker,補い,確かめた,仕様を直す,（機能: C5 spin-slackbot cloud deploy）版の番号が 2 つ出るときにどれを読むかが無い,cli.md:448・src/cloud-deploy.ts:65-69,次の回（2 回目の補い）
+25,2026-12-15,2回目,formal-checker,補い,確かめた,退ける,（機能: C5 spin-slackbot cloud deploy）C5 の分岐の総当たりのスクリプトが拒まれて走らせていない,Formal Checker の報告,仕様の欠けではなく検査の環境のこと。C5 は形式検査の対象に選んでいない
+25,2026-12-15,2回目,formal-checker,-,確かめた,実装に渡す,（機能: 形式検査）check-formal-rerun.py を --jobs 4 で走らせた回で 2 本が構文解析で落ち直列で通った,build/formal-c17r2/rep-all.txt・rep-serial.txt,直さない（spec-loop 側の確認事項。登録しない）
+25,2026-12-15,2回目,domain-checker,-,確かめた,実装に渡す,（機能: C5 spin-slackbot cloud deploy）実装が Q-D-104 の 1 と食い違う（R1-DC5 と同じ）,cli.md:474・C5-14・src/cloud-deploy.ts:255・:261,直さない（Issue の候補）
+25,2026-12-15,2回目,domain-checker,-,確かめた,実装に渡す,（機能: C5 spin-slackbot cloud deploy）実装が Q-D-104 の 2 と食い違う（R1-DC6 と同じ）,cli.md:475-476・C5-15・C5-23・src/cloud-deploy.ts:236-244,直さない（Issue の候補）
+25,2026-12-15,2回目,domain-checker,-,確かめた,実装に渡す,（機能: C5 spin-slackbot cloud deploy）C5-16〜C5-25・G1-38・G3-21 の名前のテストが test/ に無い,test/（git grep で 0 件）,直さない（Issue の候補: テストの名前の付け替えと足りないテストの追加）
+25,2026-12-15,2回目,domain-checker,-,確かめた,実装に渡す,（機能: G1 依頼を受け付ける）範囲の外の場面を G1-36・G1-37 の番号で確かめるテスト（R1-DC8 と同じ）,test/worker/g1.test.ts:614・:651,直さない（Issue の候補）
+25,2026-12-15,2回目,domain-checker,-,確かめた,実装に渡す,（機能: G3 結果を返す）G3-21 のテストが実装に無い（R1-DC9 と同じ）,test/worker/g3.test.ts,直さない（Issue の候補）
+25,2026-12-15,狭いパス,domain-checker,判断が要る,確かめた,共有の Q&A 表に起票する,（機能: C5 spin-slackbot cloud deploy）Q-S-069 の選択肢が A・B だけで切り替えの遅れを max_delay で短くする選択が無く A の 前の版で終え は資料の best effort より強い,durable-objects-code-updates.mdx:13・:79-80・:109・:156・:191・qa.csv:114,同じことを聞いている Q-S-069 を使い選択肢 C を足して A の文と推奨の理由を資料の強さに直した（推奨と暫定の回答 A は変えない。仕様は次の周の planner で当てる）
+25,2026-12-15,狭いパス,domain-checker,補い,確かめた,仕様を直す,（機能: C5 spin-slackbot cloud deploy）cli.md:435 の 処理中の依頼は前の版で終える は資料が保証しない,durable-objects-code-updates.mdx:13・:191-192・cli.md:435,次の回（保証しない向きに言い直す）
+25,2026-12-15,狭いパス,domain-checker,補い,確かめた,仕様を直す,（機能: C5 spin-slackbot cloud deploy）設計メモの 設定 は互換性の設定のこと（R2-DC1 の残り）,cli.md:614・workers/versions-and-deployments/index.mdx:20,次の回
+25,2026-12-15,狭いパス,red-team,補い,確かめた,仕様を直す,（機能: C5 spin-slackbot cloud deploy）作業中の依頼の終わりを切り替え後のどちらの版で扱うかが cli.md:435 と scope.md:64 で揃わない,cli.md:435・scope.md:64,次の回（N-DC2 と一緒に）
+25,2026-12-15,狭いパス,red-team,補い,確かめた,仕様を直す,（機能: C5 spin-slackbot cloud deploy）一時のフォルダの性質の根拠に要求を引くが要求に一時のフォルダの決まりは無い,cli.md:432・:543・requirements.md,次の回（根拠を C5 の決定にするか外す）
+25,2026-12-15,狭いパス,red-team,補い,確かめた,仕様を直す,（機能: G4 続きの依頼）G4-24 の前提 deploy し直した に新しい版に切り替わった後が無い,cloud.md:453・:495・cli.md:523,次の回（新しい版に切り替わった後と足す）
+25,2026-12-15,狭いパス,red-team,-,確かめた,範囲の外として記録する,（機能: G4 続きの依頼）作成の応答が失われた場面の範囲の外の行に G4 の続きのコメントの場面が含まれない,scope.md 末尾の行・cloud.md:483・scope.md:56,次の回（狭いパスの指摘は直さない。R2-RT8 の行に G4 の続きのコメントの場面を含める）
+25,2026-12-15,狭いパス,red-team,-,確かめた,実装に渡す,（機能: C5 spin-slackbot cloud deploy）deploy の後の知らせが切り替えの遅れを案内するかは文言の細部,cli.md:434-435,直さない（Issue の候補）
