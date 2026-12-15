@@ -55,7 +55,7 @@
 
 - G2-11〜G2-13 は Issue の表に無い。G2-11 は共通「連携」の 10 秒の決まり、G2-12 は共通「依頼の状態」（終わりの状態から戻らない）と D-S-002 から、G2 が触る経路に掛かる不変条件として足した（周の着手時に固定）。
 - 共通の不変条件: 終わりの状態の依頼を書き換えない・ログと返信に秘密を出さない（既存の伏せ方のまま）・受付の機能のコードは時計と外への呼び出しを口だけで呼ぶ（`principles.test.ts`）・Worker の型で通る（`typecheck.test.ts`）。
-- 未証明（この環境では証明できない。PR で人のレビューに回す）:
+- 未証明（PR で人のレビューに回す。U1・U2 は原理的な限界ではなく、この周では確かめていない——照合先 `~/Projects/refs/` を取っていない）:
   - U1: 本物の GitHub の `workflow_run` の知らせの `workflow_run.display_title` に、workflow の `run-name` を評価した値が入ること。1 パス目の後に資料で確かめた範囲: GitHub の workflow-syntax の資料は `run-name` に `github` のコンテキストを使えると書く（WebFetch）。公開の REST の実行の一覧（`gh api /repos/cli/cli/actions/runs`。読むだけ）の実行のオブジェクトに `display_title` がある。webhook の知らせに同じオブジェクトが入ることは、資料の該当の節を読み切れず確かめていない（照合先 `~/Projects/refs/` がこの機械に無い——取れば確かめられるので、原理的な限界ではない。試作（要求「試作で確かめること」）で本物の知らせを見る）。
   - U2: claude-code-action（Claude の GitHub アプリ。Q-S-024）が結果のコメントを書くアカウントの login が `claude[bot]` であること。確かめた範囲: `claude[bot]` は GitHub に Bot のユーザーとして在る（`gh api /users/claude%5Bbot%5D`。読むだけ）。claude-code-action の docs/setup.md はコメントの書き手を書いていない（WebFetch）。アプリで動かしたときの書き手は試作で確かめる（Q-S-067 の「確かめていない」のまま）。
   - U3: 作業のリポジトリに secrets が無いとき、workflow の実行が `failure` で終わること（G2-2 の前提。テストは知らせの `conclusion: failure` を偽物で作る）。
@@ -78,8 +78,11 @@
   - /code-review 1 パス目（high）: 指摘 9 件（important 2・nit 7）。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-104-code-review-1-20261215T040703Z.md`
 - 2 パス目（起点 = 2 パス目の関門に渡した HEAD: a9aeab20f92c403b0c9b9cc79d43ee74711976c1。1 パス目の指摘対応の差分は 142435793164… から 2 ファイル 50 行で 0 行でない）:
   - 割り目（手順 6 の 2 パス目の前）: 割らない（cruise の周）
-  - Verifier 2 パス目（dev-loop:dev-loop-verifier・sonnet）: 起動済み。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-104-verifier-2-20261215T042717Z.md`
-  - /code-review 2 パス目（high）: 起動済み。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-104-code-review-2-20261215T042717Z.md`
+  - Verifier 2 パス目（dev-loop:dev-loop-verifier・sonnet）: 反証 1 件（V2-1。弱い）・未テストの防御の注記 2 件（V2-2・V2-3）。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-104-verifier-2-20261215T042717Z.md`
+  - /code-review 2 パス目（high）: 指摘 8 件（important 1・nit 7）。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-104-code-review-2-20261215T042717Z.md`
+- 狭いパス: 起点 19721d119a9e3bb6ca9012839292db3957096033（2 パス目の指摘対応を始める直前の HEAD）→ 終点 97f17f5a722865873fa32e742a1d10bd49fa1ad7
+  - 2 パス目の指摘対応の陽性対照（直した形を外す変異で赤・戻して緑。`npm run verify` 553 pass）: e 置き場所の照合を外す → G2-8 が赤 / f `activeRequestFor` のリポジトリの照合を外す → G2-1 が赤 / g 応答が後の処理を待つ → G2-11 のテストが 10 秒の時間切れで赤（ハングしない）
+  - 狭いパスの Verifier（dev-loop:dev-loop-verifier・sonnet）: 起動済み。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-104-narrow-1-20261215T045315Z.md`
 - 1 パス目の結果: Verifier 反証 3 件（V1-1〜V1-3）・/code-review 指摘 9 件（CR1-1〜CR1-9）。手順 4 への差し戻し: なし（どれもテストか入力の照合の追加で、下の採否の表の「直す」）。
 - 1 パス目の指摘対応の陽性対照（直した形を外す変異で、足したテストが赤・戻して緑。`npm test` 553 pass）:
   - a `readWorkflowRun` の event の照合を外す → G2-8 が赤
@@ -113,3 +116,18 @@
 | CR1-7: 機能の番号で始まらない「G2: …」のテストの名前が CLAUDE.md の決まりに合わない | 示せる（7 本） | 無し | 残課題（名前だけの直し。直す線が既定なので周の中では直さない） |
 | CR1-9: `STUCK_LIMIT_SECONDS` のコメントと `stuckTooLong` の引数名が `作業中` を含まない | 示せる | 無し | 残課題 |
 | V1 注記: `edited` で雛形が起動すると同じコメント ID の実行が並ぶ | 示せない（雛形が無い） | 無し | 残課題（#109 に渡す: 雛形は `issue_comment` の `created` だけで起動する） |
+
+### 2 パス目の採否の表
+
+| 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- |
+| CR2-1: 作業のリポジトリのほかの workflow が issue_comment で動き、題が雛形の形なら依頼に当たる | 示せる（関門の探り PROBE-e: path `.github/workflows/triage.yml` の知らせで依頼が `失敗した` になった。変異 e で G2-8 が赤） | G2-7・G2-8 | 直す（`WORK_WORKFLOW_PATH` の照合を足した。雛形の置き場所を #109 に渡す。CLAUDE.md の項にも書いた——CR2-6 もこれで直した） |
+| CR2-2: G2-11 の後退がアサーションで赤にならずハングする | 示せる（変異 g11 で 316 秒止まった） | G2-11（証明手段） | 直す（テストに 10 秒の時間切れを付けた。変異 g で時間切れの赤） |
+| V2-3: `activeRequestFor` のリポジトリの照合を外しても緑 | 示せる（変異で 553 pass） | G2-1（「その課題に動いている依頼は無い」の証明手段） | 直す（別のリポジトリの同じ番号が当たらないことを見る行を足した。変異 f で赤） |
+| V2-1: 差分テスト: なし の決着の理由は、G1 の `patrol` と `commentOnIssue` を書き直した点で完全には成り立たない | 示せない（書き直しの差は観測できない——Verifier の変異 4 は等価） | 無し | 残課題（V1-3(a) の決着のまま） |
+| V2-2: `patrol` の update の中の再判定を外しても緑 | 示せない（list と update の間の競りを作る偽物が要る） | 無し | 残課題 |
+| CR2-3: 作業を頼むコメントの POST の後、ID を残す前に受付が止まると、成功の知らせが捨てられ 1 時間後に失敗になり、ログも誤解を招く | 示せない（Durable Object の追い出しが要る） | 無し（見回りが失敗にする） | 残課題 |
+| CR2-4: event が違う知らせのログが「形が読めない」になる | 示せる | 無し（G2-8 はログに残すことだけを求める） | 残課題 |
+| CR2-5: GitHub の知らせの応答の時間を Slack の 3000 ミリ秒の上限で記録する | 示せる | 無し（記録の上限。応答そのものは先に返す） | 残課題 |
+| CR2-7: U1・U2 の見出しが「未証明」のまま | 示せる | 無し | 計画を直した（下の U1・U2 は「この周では確かめていない（照合先を取っていない）」と読む。計画は成果物でない） |
+| CR2-8: 1424357 の `Verified: tests,gates` は関門の前のコミット | 示せない（誤り: `gates` は CLAUDE.md の歯止めを全部回す 1 本 `npm run verify` で、コミットの前に回した。関門（Verifier・/code-review）は `verify`・`code-review` の語で、名乗っていない） | 無し | 採らない |
