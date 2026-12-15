@@ -32,6 +32,8 @@ interface World {
   githubThrowsWithToken: Set<string>;
   /** gh に、使っていない別のアカウント（トークンが切れている）もログインしている。 */
   ghStaleOtherAccount: boolean;
+  /** gh が GitHub に届かない（本物の gh の通信の失敗の文で 1 で終わる）。"repo" は repo view だけが届かない。 */
+  ghDown: boolean | "repo";
   /** 作られた課題とコメントの数（増えてはならない）。 */
   created: number;
 }
@@ -51,6 +53,7 @@ function newWorld(): World {
     token: { read: true, write: true },
     githubThrowsWithToken: new Set(),
     ghStaleOtherAccount: false,
+    ghDown: false,
     created: 0,
   };
 }
@@ -101,6 +104,7 @@ function fakeProc(world: World): FakeProcessRunner {
     const ng = (stderr: string, code = 1): RunResult => ({ code, stdout: "", stderr });
     const a = call.args;
     if (call.command === "gh") {
+      if (world.ghDown === true || (world.ghDown === "repo" && a[0] === "repo")) return ng("error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com");
       if (a[0] === "auth" && a[1] === "status") {
         if (!world.ghLoggedIn) return ng("You are not logged into any GitHub hosts. To log in, run: gh auth login");
         // 本物の gh は --active が無いと、そのホストのどれかのアカウントに問題があれば 1 で終わる
@@ -193,6 +197,12 @@ async function check(home: string, world: World, argv: string[] = ["check"]): Pr
 }
 
 const line = (r: Run, item: string) => r.lines.find((l) => l.item === item);
+/** 末尾の案内（出力の最後の空でない行。項目の行ではない）。 */
+const lastLine = (r: Run) => {
+  const last = r.stdout.split("\n").filter((l) => l.trim() !== "").at(-1) ?? "";
+  assert.doesNotMatch(last, /^\[(通った|誤り|届かなかった)\]/, "末尾が項目の行になっている");
+  return last;
+};
 const errorItems = (r: Run) => r.lines.filter((l) => l.status !== "通った").map((l) => l.item).sort();
 
 // ---- テストケース（docs/v1/spec/cli.md の C4）----
@@ -319,6 +329,54 @@ test("C4-4: 届かなかったときの文にも、= の無い行の名指しに
   await assert.rejects(new FakeHttp(world).request({ method: "POST", url: "https://slack.com/api/auth.test", headers: { Authorization: "Bearer xoxb-secret-bot" } }), /xoxb-secret-bot/);
 });
 
+test("C4-4: クラウドの形で Slack・GitHub に届かなければ、項目別の案内も末尾も spin-slackbot check --cloud を案内し、ほかの項目は確かめて 0 以外で終わる", async (t) => {
+  const world = newWorld();
+  world.slack = "down";
+  world.githubThrowsWithToken.add("GET"); // GitHub のトークンの項目も届かない
+  const r = await check(tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS }), world, ["check", "--cloud"]);
+  assert.notEqual(r.code, 0);
+  // 項目別の案内
+  for (const item of ["Slack への接続", "チャンネルへの参加", "GitHub のトークン"]) {
+    const l = line(r, item);
+    assert.equal(l?.status, "届かなかった", item);
+    assert.match(l!.text, /もう一度 spin-slackbot check --cloud を走らせる/, item);
+  }
+  // 末尾の案内
+  assert.match(lastLine(r), /もう一度 spin-slackbot check --cloud を走らせる/);
+  // どこにも PC の形の check を案内しない
+  assert.doesNotMatch(r.stdout, /spin-slackbot check(?! --cloud)/);
+  // ほかの項目は確かめている
+  for (const item of ["設定のファイル", "許可リスト", "チャンネルの ID", "作業のリポジトリ"]) assert.equal(line(r, item)?.status, "通った", item);
+});
+
+test("C4-4: PC の形で Slack・GitHub に届かなければ、項目別の案内も末尾も spin-slackbot check を案内し、--cloud は付けず、ほかの項目は確かめて 0 以外で終わる", async (t) => {
+  const world = newWorld();
+  world.slack = "down";
+  world.ghDown = true; // GitHub のログインの項目も届かない
+  const r = await check(tempHome(t, { ".env": PC_ENV, "channels.yml": PC_CHANNELS }), world);
+  assert.notEqual(r.code, 0);
+  for (const item of ["Slack への接続", "チャンネルへの参加", "GitHub のログイン"]) {
+    const l = line(r, item);
+    assert.equal(l?.status, "届かなかった", item);
+    assert.match(l!.text, /もう一度 spin-slackbot check を走らせる/, item);
+  }
+  assert.match(lastLine(r), /もう一度 spin-slackbot check を走らせる/);
+  assert.doesNotMatch(r.stdout, /--cloud/);
+  for (const item of ["設定のファイル", "時間の上限", "許可リスト", "作業フォルダ", "Claude Code のログイン"]) assert.equal(line(r, item)?.status, "通った", item);
+});
+
+test("C4-4: PC の形で gh が作業のリポジトリを読むときに GitHub に届かなければ、GitHub のログインの案内は spin-slackbot check で、--cloud は付けない", async (t) => {
+  const world = newWorld();
+  world.ghDown = "repo"; // auth status は通り、repo view だけが届かない
+  const r = await check(tempHome(t, { ".env": PC_ENV, "channels.yml": PC_CHANNELS }), world);
+  assert.notEqual(r.code, 0);
+  const l = line(r, "GitHub のログイン");
+  assert.equal(l?.status, "届かなかった");
+  assert.match(l!.text, /もう一度 spin-slackbot check を走らせる/);
+  assert.match(lastLine(r), /もう一度 spin-slackbot check を走らせる/);
+  assert.doesNotMatch(r.stdout, /--cloud/);
+});
+
 test("C4-5: 設定のファイルが無ければ spin-slackbot init を走らせるよう知らせる", async (t) => {
   const r = await check(tempHome(t, {}), newWorld());
   assert.notEqual(r.code, 0);
@@ -337,6 +395,37 @@ test("C4-19: check --cloud で cloud/ に設定のファイルが無ければ sp
   assert.match(r.stdout, /slackbot init --cloud/);
   assert.doesNotMatch(r.stdout, /slackbot init(?! --cloud)/);
   assert.match(line(r, "設定のファイル")!.text, /cloud\/\.env/);
+});
+
+test("C4-5: 設定のファイルが無ければ、項目別の案内も末尾も spin-slackbot init を案内し、末尾は spin-slackbot check を案内せず、ほかの項目は確かめて 0 以外で終わる", async (t) => {
+  // 2 つとも無い・.env だけ無い
+  for (const files of [{}, { "channels.yml": PC_CHANNELS }] as Record<string, string>[]) {
+    const r = await check(tempHome(t, files), newWorld());
+    assert.notEqual(r.code, 0);
+    // 項目別の案内
+    const l = line(r, "設定のファイル");
+    assert.equal(l?.status, "誤り");
+    assert.match(l!.text, /spin-slackbot init を走らせ/);
+    // 末尾の案内
+    const last = lastLine(r);
+    assert.match(last, /spin-slackbot init を走らせ/);
+    assert.doesNotMatch(last, /spin-slackbot check/);
+    assert.doesNotMatch(r.stdout, /--cloud/);
+    // ファイルに依らない項目は確かめている
+    for (const item of ["GitHub のログイン", "Claude Code のログイン"]) assert.ok(line(r, item) !== undefined, `${item}\n${r.stdout}`);
+  }
+});
+
+test("C4-19: check --cloud で cloud/ に設定のファイルが無ければ、項目別の案内も末尾も spin-slackbot init --cloud を案内し、末尾は spin-slackbot check を案内しない", async (t) => {
+  const r = await check(tempHome(t, { ".env": PC_ENV, "channels.yml": PC_CHANNELS }), newWorld(), ["check", "--cloud"]);
+  assert.notEqual(r.code, 0);
+  const l = line(r, "設定のファイル");
+  assert.equal(l?.status, "誤り");
+  assert.match(l!.text, /spin-slackbot init --cloud を走らせ/);
+  const last = lastLine(r);
+  assert.match(last, /spin-slackbot init --cloud を走らせ/);
+  assert.doesNotMatch(last, /spin-slackbot check/);
+  assert.doesNotMatch(r.stdout, /slackbot init(?! --cloud)/);
 });
 
 test("C4-17: .env が無い・作業のリポジトリが owner/name でない・gh にログインしていないとき、その 3 つだけを名指す", async (t) => {

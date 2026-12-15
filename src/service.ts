@@ -195,17 +195,18 @@ const failText = (r: { code: number; stdout: string; stderr: string }) => (r.std
 /** slackbot service install。 */
 export async function runInstall(io: CliIo, deps: ServiceDeps): Promise<number> {
   const err = (text: string) => io.stderr(text);
-  // 1. npx で取得したか（Q-S-015）。
+  // 確かめる順は macOS か → npx で取得したか → 設定の値の誤りで、先に当たったものだけを知らせる（cli.md C3 入出力・C3-25・C3-26）。
+  // 1. macOS か（Q-S-007）。入れ直しても常駐を作れないので、npx の案内（入れ直し）より先に知らせる。
+  if (deps.platform !== "darwin") {
+    err(`spin-slackbot service は macOS だけに対応している（この PC は ${deps.platform}）。何も作らずに止まった。手で spin-slackbot start を動かす。\n`);
+    return EXIT_FAILURE;
+  }
+  // 2. npx で取得したか（Q-S-015）。
   if (fromNpx(deps.scriptPath)) {
     err(
       "npx で取得した slackbot からは常駐の設定を作らない（npx の置き場所は消えることがある）。何も作らずに止まった。\n" +
         "npm install -g github:spin-dd/slackbot#<タグ> で入れてから、spin-slackbot service install を走らせる。\n",
     );
-    return EXIT_FAILURE;
-  }
-  // 2. macOS か（Q-S-007）。
-  if (deps.platform !== "darwin") {
-    err(`spin-slackbot service は macOS だけに対応している（この PC は ${deps.platform}）。何も作らずに止まった。手で spin-slackbot start を動かす。\n`);
     return EXIT_FAILURE;
   }
   // 3. 設定の値の誤り（Q-S-057）: 起動の検査の項目のうち Slack への接続を除いたもの。Slack・GitHub には届かせない。
