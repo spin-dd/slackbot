@@ -473,10 +473,23 @@ export class Receptionist {
     return false;
   }
 
-  /** 失敗した依頼をスレッドに 1 回返し、課題があれば課題にも同じ文（リンク無し）を書く。 */
-  private async reportFailure(r: RequestRecord): Promise<void> {
-    await this.reply(r.channel, r.threadTs, failedReply(r.issue));
-    if (r.issue !== undefined) await this.commentOnIssue(r, r.issue.number, failedText(r.issue), "失敗の文");
+  /**
+   * 失敗した依頼をスレッドに 1 回返し、課題があれば課題にも同じ文（リンク無し）を書く。
+   * deadline を渡したら（G3 の応答の後の処理）、どちらの呼び出しもその時刻までで打ち切る（応答の後に処理を続けられる長さを越えない）。
+   */
+  private async reportFailure(r: RequestRecord, deadline?: number): Promise<void> {
+    const bounded = async <T>(what: string, p: () => Promise<T>): Promise<void> => {
+      if (deadline === undefined) {
+        await p();
+        return;
+      }
+      const remaining = deadline - this.deps.clock.now().getTime();
+      const res = remaining > 0 ? await this.withTimeout(remaining, p()) : TIMED_OUT;
+      if (res === TIMED_OUT) this.log(`${what}を書き終える前に、応答の後の処理の予算を過ぎた: channel=${r.channel} ts=${r.ts}`);
+    };
+    await bounded("失敗の文（スレッド）", () => this.reply(r.channel, r.threadTs, failedReply(r.issue)));
+    const issue = r.issue;
+    if (issue !== undefined) await bounded("失敗の文（課題）", () => this.commentOnIssue(r, issue.number, failedText(issue), "失敗の文"));
   }
 
   /** 応答の後の処理: 課題を立て、「課題を作りました」を返し、作業を頼むコメントを付ける。受け付けた回の記録だけを書き換える。 */
@@ -640,14 +653,14 @@ export class Receptionist {
       return;
     }
     if (outcome === "failure") {
-      await this.failWork(key, record, `作業が失敗で終わった: ${what}`);
+      await this.failWork(key, record, `作業が失敗で終わった: ${what}`, startedAt + AFTER_BUDGET_MS);
       return;
     }
     await this.returnResult(key, record, what, startedAt);
   }
 
   /** `作業中` の依頼を `失敗した` にし、書き換えた側だけがスレッドと課題に書く。 */
-  private async failWork(key: string, record: RequestRecord, reason: string): Promise<void> {
+  private async failWork(key: string, record: RequestRecord, reason: string, deadline?: number): Promise<void> {
     const failed = await this.update(key, (r) => {
       if (r.state !== "作業中" || r.workCommentId !== record.workCommentId) return false;
       r.state = "失敗した";
@@ -655,7 +668,7 @@ export class Receptionist {
     });
     if (failed === undefined) return;
     this.log(reason);
-    await this.reportFailure(failed);
+    await this.reportFailure(failed, deadline);
   }
 
   /** p を ms ミリ秒まで待つ。決着しなければ TIMED_OUT（p は捨てる）。 */
@@ -717,7 +730,7 @@ export class Receptionist {
     }
     const result = findResultComment(comments, record.marker, record.workCommentId);
     if (result === undefined) {
-      await this.failWork(key, record, `作業が成功で終わったが、その依頼の結果のコメントが無い: ${what}`);
+      await this.failWork(key, record, `作業が成功で終わったが、その依頼の結果のコメントが無い: ${what}`, startedAt + AFTER_BUDGET_MS);
       return;
     }
     const done = await this.update(key, (r) => {
@@ -780,8 +793,9 @@ export class Receptionist {
       }
       if (res.status === 200 && res.body["ok"] === true) return "delivered";
       this.log(`スレッドに結果を返せなかった: ${where}（${res.status} ${String(res.body["error"] ?? "")}）`);
-      // 通信の失敗・混雑は、応答が届かないこと（5xx を含む）と、混雑を理由に断ること（429）。ほかの断りは「通信の失敗・混雑でない理由」（F3 の「エラー」）。
-      return res.status === 429 || res.status >= 500 ? "unreachable" : "refused";
+      // 通信の失敗・混雑は、応答が届かないこと（例外・期限切れ。JSON の読めない応答は口が投げる）と、混雑を理由に断ること（429）だけ。
+      // Slack が応答を返して断ったほかの理由は、状態が 5xx でも「通信の失敗・混雑でない理由」（F3 の「エラー」・F3-25 の internal_error・service_unavailable）。
+      return res.status === 429 ? "unreachable" : "refused";
     } catch (error) {
       this.log(`スレッドに結果を返せなかった: ${where}（${errorText(error)}）`);
       return "unreachable";

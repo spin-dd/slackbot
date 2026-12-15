@@ -241,12 +241,11 @@ test("G3-8: 課題のコメントを読むのに 15 秒かかっても、知ら�
 });
 
 test("G3-9: Slack への返信が 1 回目に失敗しても、時間をおいて送り直して 1 回だけ届き、依頼は `結果を返した`", async () => {
-  // 1 回目の失敗の形: 応答が届かない・5xx・混雑（429）。どれも要約つきのまま送り直す。
+  // 1 回目の失敗の形: 応答が届かない（例外）・混雑（429）。どちらも要約つきのまま送り直す（5xx の ok:false の断りは G3-14）。
   const failures: Array<(call: SlackCall) => never | { status: number; body: Record<string, unknown> }> = [
     () => {
       throw new TypeError("fetch failed");
     },
-    () => ({ status: 503, body: { ok: false, error: "service_unavailable" } }),
     () => ({ status: 429, body: { ok: false, error: "ratelimited" } }),
   ];
   for (const fail of failures) {
@@ -271,11 +270,14 @@ test("G3-9: Slack への返信が 1 回目に失敗しても、時間をおい�
   }
 });
 
-test("G3-9: 届かないまま送り直しの予算を過ぎたら諦めてログに残し、依頼は `結果を返した` のまま", async () => {
+test("G3-9: 届かないまま送り直しの予算を過ぎたら諦めてログに残し、依頼は `結果を返した` のまま", { timeout: 10_000 }, async () => {
   const s = setup();
   const r = await working(s);
   addResult(s, r);
-  s.deps.slack.respond = (call) => (call.method === "chat.postMessage" ? { status: 500, body: { ok: false, error: "internal_error" } } : slackBehavior(call));
+  s.deps.slack.respond = (call) => {
+    if (call.method === "chat.postMessage") throw new TypeError("fetch failed");
+    return slackBehavior(call);
+  };
   await successNotice(s, r);
   const sent = resultPosts(s);
   assert.ok(sent.length >= 2, "送り直した");
@@ -393,6 +395,9 @@ test("G3-14: Slack が要約つきの返信を通信の失敗・混雑でない�
     { status: 200, body: { ok: false, error: "msg_too_long" } },
     { status: 200, body: { ok: false, error: "invalid_blocks" } },
     { status: 400, body: { ok: false, error: "invalid_arguments" } },
+    // F3-25 の例: internal_error・service_unavailable も、応答を返して断ったので「通信の失敗・混雑でない理由」（状態が 5xx でも）。
+    { status: 200, body: { ok: false, error: "internal_error" } },
+    { status: 503, body: { ok: false, error: "service_unavailable" } },
   ]) {
     const s = setup();
     const r = await working(s);
@@ -474,7 +479,8 @@ test("G3-18: GitHub が課題のコメントの読み取りに 1 回目だけ応
     await successNotice(s, r);
     assert.equal(gets(s).length, 2, silent);
     assert.ok(s.deps.clock.sleeps.includes(READ_RETRY_INTERVAL_MS), "時間をおいて読み直す");
-    assert.ok(s.deps.clock.now().getTime() - t0 <= AFTER_BUDGET_MS, "受付の処理の続けられる長さの中");
+    assert.equal(AFTER_BUDGET_MS, 30_000, "受付の処理の続けられる長さ（cloud.md の設計メモの 30 秒）");
+    assert.ok(s.deps.clock.now().getTime() - t0 <= 30_000, "受付の処理の続けられる長さの中");
     assert.equal((await requestRecord(s)).state, "結果を返した");
     assert.ok(String(resultPosts(s).at(-1)!["markdown_text"]).startsWith(`結果: ${link(c.html_url)}`));
   }
@@ -521,6 +527,33 @@ test("G3-9: 読み直しの後に Slack が応えなくても、応答の後の�
   await successNotice(s, r);
   assert.ok(resultPosts(s).length >= 1, "1 回は送る");
   assert.ok(s.deps.clock.now().getTime() - t0 <= AFTER_BUDGET_MS, `${s.deps.clock.now().getTime() - t0} ミリ秒`);
-  assert.ok(s.deps.clock.sleeps.includes(REPLY_TIMEOUT_MS) || s.deps.clock.sleeps.some((ms) => ms < REPLY_TIMEOUT_MS), "送信を期限で打ち切る");
+  // 1 回目の読み出しを 16 秒で打ち切り、1 秒おいて 17 秒に読み直して通る。送信は min(10 秒, 残り 13 秒) で打ち切り、2 秒おいた 29 秒の送り直しは残りの 1 秒で打ち切る。
+  assert.deepEqual(
+    s.deps.clock.sleeps.filter((ms) => ms === READ_TIMEOUT_MS || ms === REPLY_TIMEOUT_MS),
+    [READ_TIMEOUT_MS, REPLY_TIMEOUT_MS],
+    "送信を期限で打ち切る",
+  );
+  assert.equal(resultPosts(s).length, 2, "29 秒の送り直しまで");
   assert.equal((await requestRecord(s)).state, "結果を返した");
+});
+
+test("G3-7: 読み直しの後に結果のコメントが無く、失敗の文の書き込みが応えなくても、応答の後の処理は予算（30 秒）を越えて続けない", { timeout: 10_000 }, async () => {
+  const s = setup();
+  const r = await working(s);
+  let first = true;
+  s.deps.github.respond = (call) => {
+    if (call.method === "GET" && first) {
+      first = false;
+      return new Promise(() => {});
+    }
+    if (call.method === "POST") return new Promise(() => {}); // 課題への失敗の文も応えない
+    return s.github.respond(call);
+  };
+  s.deps.slack.respond = (call) => (call.method === "chat.postMessage" ? new Promise(() => {}) : slackBehavior(call));
+  const before = posts(s).length;
+  const t0 = s.deps.clock.now().getTime();
+  await successNotice(s, r);
+  assert.equal((await requestRecord(s)).state, "失敗した");
+  assert.equal(posts(s).length, before + 1, "スレッドに失敗の文を送った");
+  assert.ok(s.deps.clock.now().getTime() - t0 <= 30_000, `${s.deps.clock.now().getTime() - t0} ミリ秒`);
 });
