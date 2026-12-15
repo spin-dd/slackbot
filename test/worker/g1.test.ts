@@ -21,6 +21,7 @@ import {
   REPO,
   requestRecord,
   setup,
+  slackBehavior,
   slackRequest,
   START,
   USER,
@@ -456,7 +457,161 @@ test("G1-24: 課題を立てている間に見回りが失敗にした依頼は�
   assert.equal(issueCreates(s).length, 1, "送り直しで課題を立て直さない");
 });
 
-test("G1-24: 課題を立てている間に見回りが失敗にし、課題が立つ前に同じ発言が送り直されても、課題は 1 件（狭いパスの R2）", async () => {
+/** 今の時計の署名で同じ発言を送り直す（見回りの後は START の署名が古い）。 */
+async function resend(s: ReturnType<typeof setup>): Promise<Awaited<ReturnType<typeof deliver>>> {
+  return deliver(s, await slackRequest(mentionPayload(), { timestamp: String(Math.floor(s.deps.clock.now().getTime() / 1000)) }));
+}
+
+/** 応答の後の処理が進むのを待つ（偽物の口の Promise を何周か回す）。 */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+}
+
+test("G1-17: 課題を作れずに失敗の返信を送っている最中に同じ発言が届いても、受け付け直して課題を立てる（F1・#119）", async () => {
+  const s = setup();
+  const original = s.deps.github.respond;
+  let fail = true;
+  s.deps.github.respond = (call) => (fail && /\/issues$/.test(call.path) ? { status: 503, body: { message: "unavailable" } } : original(call));
+  // 失敗の返信（最初の chat.postMessage）を、送り直しを受けるまで戻さない。
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let firstPost = true;
+  s.deps.slack.respond = async (call) => {
+    if (call.method === "chat.postMessage" && firstPost) {
+      firstPost = false;
+      await gate;
+    }
+    return slackBehavior(call);
+  };
+  const h = await s.receptionist.handle(await slackRequest(mentionPayload()));
+  const after = h.after!();
+  for (let i = 0; i < 50 && (await requestRecord(s)).state !== "失敗した"; i++) await new Promise((r) => setImmediate(r));
+  assert.equal((await requestRecord(s)).state, "失敗した");
+  fail = false;
+  const again = await deliver(s, await slackRequest(mentionPayload()));
+  assert.equal(again.response.status, 200);
+  release();
+  await after;
+  assert.equal(issueCreates(s).length, 2, "受け付け直して課題を立てる");
+  const r = await requestRecord(s);
+  assert.equal(r.state, "作業中");
+  assert.equal(r.issue?.number, 101);
+  const texts = posts(s).map((p) => String(p["text"]));
+  assert.equal(texts.filter((t) => /依頼を課題にできませんでした/.test(t)).length, 1, "失敗の文は 1 回");
+  assert.equal(texts.filter((t) => t.startsWith("課題 #101 を作りました")).length, 1);
+});
+
+test("G1-24: 課題を立てている間に見回りが失敗にし、課題の作成が決着しないまま同じ発言が届いたら、受け付け直して課題を立てる（F2・#119）", async () => {
+  const s = setup();
+  const original = s.deps.github.respond;
+  let first = true;
+  s.deps.github.respond = (call) => {
+    if (/\/issues$/.test(call.path) && first) {
+      first = false;
+      return new Promise(() => undefined); // 決着しない
+    }
+    return original(call);
+  };
+  const h = await s.receptionist.handle(await slackRequest(mentionPayload()));
+  void h.after!();
+  await settle();
+  s.deps.clock.advance(3601 * 1000);
+  await s.receptionist.patrol(scheduledTick(s.deps.clock));
+  assert.equal((await requestRecord(s)).state, "失敗した");
+  const again = await resend(s);
+  assert.equal(again.response.status, 200);
+  const r = await requestRecord(s);
+  assert.equal(r.state, "作業中", "受け付け直して作業を頼む");
+  assert.equal(r.issue?.number, 101);
+  assert.equal(issueCreates(s).length, 2);
+  assert.equal(comments(s).filter((c) => bodyOf(c)["body"]!.includes("@claude")).length, 1, "作業を頼むのは 1 回");
+});
+
+test("G1-24: 発言へのリンクの取得で止まっている間に見回りが失敗にし、同じ発言を受け付け直したら、前の処理は戻っても課題を立てない（#119）", async () => {
+  const s = setup();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let firstLink = true;
+  s.deps.slack.respond = async (call) => {
+    if (call.method === "chat.getPermalink" && firstLink) {
+      firstLink = false;
+      await gate;
+    }
+    return slackBehavior(call);
+  };
+  const h = await s.receptionist.handle(await slackRequest(mentionPayload()));
+  const after = h.after!();
+  await settle();
+  s.deps.clock.advance(3601 * 1000);
+  await s.receptionist.patrol(scheduledTick(s.deps.clock));
+  await resend(s);
+  assert.equal((await requestRecord(s)).issue?.number, 101);
+  release();
+  await after;
+  assert.equal(issueCreates(s).length, 1, "前の処理は課題を立てない");
+  const r = await requestRecord(s);
+  assert.equal(r.state, "作業中");
+  assert.equal(r.issue?.number, 101);
+});
+
+test("G1-24: 発言へのリンクの取得で止まっている間に見回りが失敗にし、送り直しの前にリンクの取得が戻っても、課題を立てず、後の送り直しを受け付け直す（#119）", async () => {
+  const s = setup();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let firstLink = true;
+  s.deps.slack.respond = async (call) => {
+    if (call.method === "chat.getPermalink" && firstLink) {
+      firstLink = false;
+      await gate;
+    }
+    return slackBehavior(call);
+  };
+  const h = await s.receptionist.handle(await slackRequest(mentionPayload()));
+  const after = h.after!();
+  await settle();
+  s.deps.clock.advance(3601 * 1000);
+  await s.receptionist.patrol(scheduledTick(s.deps.clock));
+  release(); // 送り直しの前に、前の回のリンクの取得が戻る
+  await after;
+  assert.equal(issueCreates(s).length, 0, "見回りが失敗にした依頼の課題は立てない");
+  const failed = await requestRecord(s);
+  assert.equal(failed.state, "失敗した");
+  assert.equal(failed.createFailed, true);
+  await resend(s);
+  assert.equal(issueCreates(s).length, 1);
+  const r = await requestRecord(s);
+  assert.equal(r.state, "作業中", "後の送り直しを受け付け直す");
+  assert.equal(r.issue?.number, 101);
+});
+
+test("G1-24: 前の回と受け付け直した回がどちらも発言へのリンクの取得で止まり、前の回が先に戻っても、前の回は課題を立てない（#119）", async () => {
+  const s = setup();
+  const gates: Array<() => void> = [];
+  s.deps.slack.respond = async (call) => {
+    if (call.method === "chat.getPermalink") await new Promise<void>((resolve) => gates.push(resolve));
+    return slackBehavior(call);
+  };
+  const h = await s.receptionist.handle(await slackRequest(mentionPayload()));
+  const after = h.after!();
+  await settle();
+  s.deps.clock.advance(3601 * 1000);
+  await s.receptionist.patrol(scheduledTick(s.deps.clock));
+  const h2 = await s.receptionist.handle(await slackRequest(mentionPayload(), { timestamp: String(Math.floor(s.deps.clock.now().getTime() / 1000)) }));
+  const after2 = h2.after!();
+  await settle();
+  assert.equal(gates.length, 2);
+  gates[0]!(); // 前の回が先に戻る（記録は受け付け直した回の「受け付けた」のまま）
+  await after;
+  assert.equal(issueCreates(s).length, 0, "前の回は課題を立てない");
+  gates[1]!();
+  await after2;
+  assert.equal(issueCreates(s).length, 1);
+  const r = await requestRecord(s);
+  assert.equal(r.state, "作業中");
+  assert.equal(r.issue?.number, 101);
+});
+
+test("G1-24: 課題を立てている間に見回りが失敗にし、課題が立つ前に同じ発言が送り直されたら受け付け直し、後から立った課題は記録せず失敗の文だけを書く（Q-D-101・#119）", async () => {
   const s = setup();
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
@@ -471,14 +626,89 @@ test("G1-24: 課題を立てている間に見回りが失敗にし、課題が�
   };
   const h = await s.receptionist.handle(await slackRequest(mentionPayload()));
   const after = h.after!();
+  await settle();
   s.deps.clock.advance(3601 * 1000);
   await s.receptionist.patrol(scheduledTick(s.deps.clock));
-  const resend = await deliver(s, await slackRequest(mentionPayload(), { timestamp: String(Math.floor(s.deps.clock.now().getTime() / 1000)) }));
-  assert.equal(resend.response.status, 200);
+  const again = await resend(s);
+  assert.equal(again.response.status, 200);
+  assert.equal((await requestRecord(s)).issue?.number, 101, "送り直しの回が課題 #101 を立てた");
   release();
   await after;
-  assert.equal(issueCreates(s).length, 1, "課題は 1 件");
-  assert.equal((await requestRecord(s)).issue?.number, 101);
+  const r = await requestRecord(s);
+  assert.equal(r.state, "作業中");
+  assert.equal(r.issue?.number, 101, "記録の課題は 1 件のまま");
+  const late = comments(s).filter((c) => /\/issues\/102\/comments$/.test(c.path));
+  assert.equal(late.length, 1, "後から立った課題 #102 には失敗の文だけ");
+  assert.match(bodyOf(late[0]!)["body"]!, /課題 #102 の作業を頼めませんでした/);
+  assert.ok(!bodyOf(late[0]!)["body"]!.includes("@claude"), "#102 に作業を頼まない");
+  const texts = posts(s).map((p) => String(p["text"]));
+  assert.equal(texts.length, 2, "スレッドには見回りの失敗の文と「課題 #101 を作りました」だけ");
+  assert.ok(texts.every((t) => !t.includes("#102")));
+});
+
+test("G1-24: 課題を立てている間に見回りが失敗にし、同じ発言を受け付け直した後に前の課題の作成が失敗で戻っても、新しい回の依頼を失敗にしない（#119）", async () => {
+  const s = setup();
+  const gates: Array<() => void> = [];
+  const original = s.deps.github.respond;
+  let calls = 0;
+  s.deps.github.respond = async (call) => {
+    if (/\/issues$/.test(call.path)) {
+      const mine = ++calls;
+      await new Promise<void>((resolve) => gates.push(resolve));
+      if (mine === 1) return { status: 503, body: { message: "unavailable" } };
+    }
+    return original(call);
+  };
+  const h = await s.receptionist.handle(await slackRequest(mentionPayload()));
+  const after = h.after!();
+  await settle();
+  s.deps.clock.advance(3601 * 1000);
+  await s.receptionist.patrol(scheduledTick(s.deps.clock));
+  const h2 = await s.receptionist.handle(await slackRequest(mentionPayload(), { timestamp: String(Math.floor(s.deps.clock.now().getTime() / 1000)) }));
+  const after2 = h2.after!();
+  await settle();
+  assert.equal(gates.length, 2);
+  gates[0]!(); // 前の回の課題の作成が失敗で戻る（受け付け直した回はまだ課題を立てている）
+  await after;
+  assert.equal((await requestRecord(s)).state, "受け付けた", "受け付け直した回の依頼を失敗にしない");
+  gates[1]!();
+  await after2;
+  const r = await requestRecord(s);
+  assert.equal(r.state, "作業中");
+  assert.equal(r.issue?.number, 101);
+  const texts = posts(s).map((p) => String(p["text"]));
+  assert.equal(texts.filter((t) => /依頼を課題にできませんでした/.test(t)).length, 1, "失敗の文は見回りの 1 回だけ");
+});
+
+test("G1-24: 受け付け直した回の課題の作成が戻る前に、前の回の課題が先に立っても、前の回の課題は記録せず失敗の文だけを書く（Q-D-101・#119）", async () => {
+  const s = setup();
+  const gates: Array<() => void> = [];
+  const original = s.deps.github.respond;
+  s.deps.github.respond = async (call) => {
+    if (/\/issues$/.test(call.path)) await new Promise<void>((resolve) => gates.push(resolve));
+    return original(call);
+  };
+  const h = await s.receptionist.handle(await slackRequest(mentionPayload()));
+  const after = h.after!();
+  await settle();
+  s.deps.clock.advance(3601 * 1000);
+  await s.receptionist.patrol(scheduledTick(s.deps.clock));
+  const h2 = await s.receptionist.handle(await slackRequest(mentionPayload(), { timestamp: String(Math.floor(s.deps.clock.now().getTime() / 1000)) }));
+  const after2 = h2.after!();
+  await settle();
+  assert.equal(gates.length, 2);
+  gates[0]!(); // 前の回の課題が先に立つ（#101）
+  await after;
+  assert.equal((await requestRecord(s)).issue, undefined, "前の回の課題は記録しない");
+  gates[1]!(); // 受け付け直した回の課題（#102）
+  await after2;
+  const r = await requestRecord(s);
+  assert.equal(r.state, "作業中");
+  assert.equal(r.issue?.number, 102);
+  const work = comments(s).filter((c) => bodyOf(c)["body"]!.includes("@claude"));
+  assert.equal(work.length, 1);
+  assert.match(work[0]!.path, /\/issues\/102\/comments$/);
+  assert.equal(comments(s).filter((c) => /\/issues\/101\/comments$/.test(c.path)).length, 1, "#101 には失敗の文だけ");
 });
 
 test("G1-20: 課題 #N を立てた後に GitHub が作業を頼むコメントを拒むと、「課題を作りました」の後に失敗とリンクが 1 回返り、依頼が失敗した になる", async () => {
