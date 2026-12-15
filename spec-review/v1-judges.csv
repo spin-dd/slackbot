@@ -91,3 +91,9 @@
 17,2026-12-14,2回目,formal-checker,本番,-,claude-sonnet-5-5,29742272,151444,2000
 17,2026-12-14,2回目,domain-checker,本番,-,claude-fable-5-2,2276241,17782,179
 17,2026-12-14,2回目,red-team,本番,-,claude-sonnet-5-5,4425310,43697,337
+18,2026-12-15,1回目,formal-checker,本番,-,claude-sonnet-5-5,30220316,175374,2693
+18,2026-12-15,1回目,domain-checker,本番,-,claude-fable-5-2,5638976,27430,270
+18,2026-12-15,1回目,red-team,本番,-,claude-sonnet-5-5,3248846,42143,356
+18,2026-12-15,2回目,formal-checker,本番,-,claude-sonnet-5-5,27635428,137655,2077
+18,2026-12-15,2回目,domain-checker,本番,-,claude-fable-5-2,2201766,23333,236
+18,2026-12-15,2回目,red-team,本番,-,claude-sonnet-5-5,3842833,48261,365
