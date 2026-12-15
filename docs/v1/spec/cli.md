@@ -1,4 +1,4 @@
-# slackbot のコマンドの仕様
+# spin-slackbot のコマンドの仕様
 
 言葉は用語集（`shared/glossary.csv`）の意味で使う。
 この文書の「空白」は `request.md` の F1 の入出力の「空白」と同じ文字を指す。
@@ -13,7 +13,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 **どのコマンドも、成功なら 0 で、止まったら 0 以外で終わり、0 以外の値は実装で決める（Q-S-059）**
 
 - 使い方の誤りとは、引数が無い・知らないサブコマンド・知らない指定のことで、使い方を表示して 0 以外で終わる。
-- `slackbot start` は、Slack につながらずに止まったときと、それ以外の理由（設定の誤り・同じ PC で既に動いている）で止まったときで、違う値で終わる——常駐が起動し直すかをこの 2 つで分けるためである（C3・Q-S-033）。
+- `spin-slackbot start` は、Slack につながらずに止まったときと、それ以外の理由（設定の誤り・同じ PC で既に動いている）で止まったときで、違う値で終わる——常駐が起動し直すかをこの 2 つで分けるためである（C3・Q-S-033）。
 - この文書の「つながらない値」は前者の値を、「0 以外」はどちらかの値を指す。
 - Slack につながらないとは、通信が切れている・Slack が応えないことで、トークンを Slack が拒んだ（設定の誤り）ときは、つながらない値でない（Q-S-033）。
 - 既にあるファイルを残して正常に終わったときは 0 である（C1）。
@@ -60,7 +60,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 - C2 は起動の検査の項目に 1 つでも誤りがあれば、全部の誤りを並べて知らせて止まり、Slack を待たない。
 - 起動の検査に無い項目の誤りでは、C2 は止まらない（その項目は依頼のときに失敗として返る）。
 - 届かなくて確かめられなかった項目は、C4 では誤りに数える。
-- 知らせる文には、`slackbot check` を走らせるよう案内を添え（設定のファイルが無いときは、代わりに `slackbot init`（クラウドの形では `slackbot init --cloud`）を走らせるよう案内する）、トークンの値を出さない（原則 P-1）。
+- 知らせる文には、`spin-slackbot check` を走らせるよう案内を添え（設定のファイルが無いときは、代わりに `spin-slackbot init`（クラウドの形では `spin-slackbot init --cloud`）を走らせるよう案内する）、トークンの値を出さない（原則 P-1）。
 - PC の形では、実行の方法が `cloud` のチャンネルにも作業フォルダを書く（`claude --cloud` は実行したフォルダのリポジトリを対象にする。Q-S-029）。
 - 作業フォルダが作業のリポジトリを clone したフォルダかは、そのフォルダが git のリポジトリの根で、remote の `origin` が作業のリポジトリ（`owner/name`。ssh と https は同じに扱う）を指すことで見る。remote の URL は、`owner/name` の部分の大文字小文字を区別せず、末尾の `.git` と `/` を除いて比べる。
 - remote の URL のホストは `github.com` のときだけ通し、ほかのホスト（ssh の別名・`ssh.github.com`・GitHub Enterprise Server・ほかのサービスを含む）は作業のリポジトリと別のリポジトリとして、そのチャンネルを名指しして止まる（Q-S-044）。
@@ -71,14 +71,14 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 - 雛形の欄の案内は、欄ごとに 1 行の説明を欄の上に置く（Q-S-028）。
 - 空の値は、欄の名前の後に何も書かない形で表す（Q-S-028）。
 
-## C1 slackbot init
+## C1 spin-slackbot init
 
 ### 入出力
 
 **設定の雛形（`.env`・`channels.yml`）を設定の置き場所に作り、作ったファイルの場所を知らせる**
 
-- `slackbot init` は PC の形の雛形を `~/.config/slackbot/` に作る。
-- `slackbot init --cloud` はクラウドの形の雛形を `~/.config/slackbot/cloud/` に作る（Q-S-018）。
+- `spin-slackbot init` は PC の形の雛形を `~/.config/slackbot/` に作る。
+- `spin-slackbot init --cloud` はクラウドの形の雛形を `~/.config/slackbot/cloud/` に作る（Q-S-018）。
 - PC の形の `.env` の雛形には `SLACK_BOT_TOKEN`・`SLACK_APP_TOKEN` と時間の上限の欄を置き、時間の上限には 30 分と書いておく（要求「入れ方とコマンド」・Q-R-003・Q-S-006）。
 - クラウドの形の `.env` の雛形には、Slack のトークンと署名の鍵・GitHub のトークン・GitHub の webhook の鍵の欄を置く（要求「クラウドの形」）。
 - `channels.yml` の雛形には、先頭に許可リストの欄を置き（Q-S-010）、続けてチャンネルの ID・作業のリポジトリと、PC の形なら実行の方法・作業フォルダの欄を、用語の説明つきで置く（要求「設定のわかりやすさ」）。
@@ -127,16 +127,16 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 
 | テストケース | 前提 | 操作・入力 | 期待結果 | 根拠 |
 | --- | --- | --- | --- | --- |
-| C1-1 | `~/.config/slackbot/` が無い | `slackbot init` | フォルダと `.env`・`channels.yml` ができ、場所が表示され、0 で終わる | 要求「入れ方とコマンド」 |
-| C1-2 | `.env` に秘密を書いてある | `slackbot init` | `.env` は変わらず、残したことが表示され、0 で終わる | C1 エラー |
-| C1-3 | `.env` だけがある | `slackbot init` | `channels.yml` だけができる | C1 境界値 |
-| C1-4 | 入れ直した後 | `slackbot init` | 設定は `~/.config/slackbot/` に残っていて、入れた先のフォルダには何も置かれていない | 要求「入れ方とコマンド」 |
-| C1-5 | `~/.config/slackbot/cloud/` が無い | `slackbot init --cloud` | `cloud/` に `.env`・`channels.yml` ができ、`channels.yml` に実行の方法の欄が無い | Q-S-018 |
+| C1-1 | `~/.config/slackbot/` が無い | `spin-slackbot init` | フォルダと `.env`・`channels.yml` ができ、場所が表示され、0 で終わる | 要求「入れ方とコマンド」 |
+| C1-2 | `.env` に秘密を書いてある | `spin-slackbot init` | `.env` は変わらず、残したことが表示され、0 で終わる | C1 エラー |
+| C1-3 | `.env` だけがある | `spin-slackbot init` | `channels.yml` だけができる | C1 境界値 |
+| C1-4 | 入れ直した後 | `spin-slackbot init` | 設定は `~/.config/slackbot/` に残っていて、入れた先のフォルダには何も置かれていない | 要求「入れ方とコマンド」 |
+| C1-5 | `~/.config/slackbot/cloud/` が無い | `spin-slackbot init --cloud` | `cloud/` に `.env`・`channels.yml` ができ、`channels.yml` に実行の方法の欄が無い | Q-S-018 |
 | C1-6 | 雛形を作った | `channels.yml` を開く | 先頭に許可リストの欄と、その説明がある | Q-S-010 |
-| C1-7 | `slackbot init`・`slackbot init --cloud` で雛形を作った | 雛形の欄の名前を、リポジトリの `.env.example` と README の欄の名前と比べる | PC の形とクラウドの形のそれぞれで、3 つの欄の名前が同じである | Q-S-037 |
-| C1-8 | `~/.config/` に書き込めない（フォルダを作れない） | `slackbot init` | 書けないことを知らせて 0 以外で終わり、ファイルもフォルダも作られない | C1 エラー |
+| C1-7 | `spin-slackbot init`・`spin-slackbot init --cloud` で雛形を作った | 雛形の欄の名前を、リポジトリの `.env.example` と README の欄の名前と比べる | PC の形とクラウドの形のそれぞれで、3 つの欄の名前が同じである | Q-S-037 |
+| C1-8 | `~/.config/` に書き込めない（フォルダを作れない） | `spin-slackbot init` | 書けないことを知らせて 0 以外で終わり、ファイルもフォルダも作られない | C1 エラー |
 
-## C2 slackbot start
+## C2 spin-slackbot start
 
 ### 入出力
 
@@ -171,7 +171,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 - 呼ぶ処理がやり直される: Slack との接続が切れたら、つなぎ直して依頼を待ち続ける。
 - 呼ぶ処理が再起動する: PC の再起動の後に常駐の設定で起動しても、同じ設定で依頼を待つ（受け入れの条件「再起動の後も依頼が通る」）。前の bot の残った実行を止められなければ、起動の知らせ（端末の出力と、常駐ではログ）に止められなかった実行の作業フォルダを名指す（`request.md` の「共通」の「依頼の状態」・Q-S-051）。
 - 量が上限を超える: 該当なし（チャンネルの数に上限を置かない）。
-- 量が重なる: 同じ PC で同じ設定の `slackbot start` が既に動いていれば、2 つ目は既に動いていると知らせて 0 以外で終わる。同じ PC で 2 つを同時に起動しても、依頼を待つのは 1 つだけで、もう 1 つは既に動いていると知らせて 0 以外で終わる。前の bot が異常終了していて動いていなければ、2 つ目とみなさずに起動する。別の PC で動いているかは確かめない（範囲の文書）。
+- 量が重なる: 同じ PC で同じ設定の `spin-slackbot start` が既に動いていれば、2 つ目は既に動いていると知らせて 0 以外で終わる。同じ PC で 2 つを同時に起動しても、依頼を待つのは 1 つだけで、もう 1 つは既に動いていると知らせて 0 以外で終わる。前の bot が異常終了していて動いていなければ、2 つ目とみなさずに起動する。別の PC で動いているかは確かめない（範囲の文書）。
 
 ### 測る値
 
@@ -198,39 +198,39 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 
 | テストケース | 前提 | 操作・入力 | 期待結果 | 根拠 |
 | --- | --- | --- | --- | --- |
-| C2-1 | 設定が正しい | `slackbot start` | Slack につながり、依頼を待つ | 要求「入れ方とコマンド」 |
-| C2-2 | 実行の方法を書いていないチャンネルがある | `slackbot start` | そのチャンネルを名指しして 0 以外で終わり、Slack につながない | Q-R-002 |
-| C2-3 | local の作業フォルダが別のリポジトリの clone | `slackbot start` | そのチャンネルを名指しして止まる | Q-R-014 |
-| C2-6 | `SLACK_BOT_TOKEN` が誤り | `slackbot start` | 止まり、知らせる文とログにトークンの値が出ない | 原則 P-1 |
-| C2-7 | 同じ PC で既に動いていて、local の依頼 1 が対応中 | もう 1 つ `slackbot start` | 2 つ目は既に動いていると知らせて 0 以外で終わり、依頼 1 の `claude -p` の実行は止まらず、スレッドにも課題にも何も書かれない | C2 呼ぶ側の分岐・`request.md` 共通「依頼の状態」 |
-| C2-8 | 前の bot が異常終了した | `slackbot start` | 起動する | C2 呼ぶ側の分岐 |
-| C2-9 | 時間の上限が `0`・`1`・`1440`・`1441`・`05`・`５`・`5.0`・`-0` | `slackbot start` | `1` と `1440` だけを受け付け、ほかは時間の上限を直すよう知らせて 0 以外で終わる | C2 境界の細部 |
-| C2-10 | 2 つのチャンネルが同じ作業フォルダを指す | `slackbot start` | 2 つのチャンネルを名指しして止まる | Q-S-012 |
-| C2-11 | 許可リストが空 | `slackbot start` | 許可リストを書くよう知らせて止まる | Q-S-010 |
-| C2-12 | cloud のチャンネルに作業フォルダが書いていない | `slackbot start` | そのチャンネルを名指しして止まる | Q-S-029 |
-| C2-13 | `channels.yml` だけがあり `.env` が無い・`channels.yml` は正しい | `slackbot start` | `.env` が無いことと `slackbot init` を走らせるよう知らせて 0 以外で終わり、Slack のトークン・時間の上限など `.env` の項目は名指さない | 設定の検査の項目 |
-| C2-14 | 作業のリポジトリが `spin-dd` だけ | `slackbot start` | `owner/name` の形で書くよう知らせて止まる | 設定の検査の項目 |
-| C2-15 | 時間の上限と許可リストの両方に誤りがある | `slackbot start` | 2 つの誤りを並べて知らせる | C2 エラー |
-| C2-16 | 設定が正しい・ネットワークが切れている | `slackbot start` | Slack につながらないことを知らせて、設定の誤りと違う、つながらない値で終わる | C2 呼ぶ側の分岐・Q-S-033 |
-| C2-17 | チャンネルの ID に `#general` と書いてある | `slackbot start` | チャンネルの ID の項目を名指しして 0 以外で終わる | 設定の検査の項目 |
-| C2-18 | 同じチャンネルの ID が 2 回書いてある | `slackbot start` | そのチャンネルの ID を名指しして 0 以外で終わる | 設定の検査の項目 |
-| C2-19 | 許可リストに `@taro` と書いてある | `slackbot start` | 許可リストの項目を名指しして 0 以外で終わる | 設定の検査の項目 |
-| C2-20 | 同じ PC・同じ設定・どちらもまだ動いていない | `slackbot start` を 2 つ同時に走らせる | 1 つだけが依頼を待ち、もう 1 つは既に動いていると知らせて 0 以外で終わる | C2 呼ぶ側の分岐 |
-| C2-21 | 設定が正しい | `slackbot strat`（知らないサブコマンド）・`slackbot start --foo`（知らない指定）・`slackbot`（引数なし） | どれも使い方を表示して 0 以外で終わる | 共通「終了コードと引数」 |
-| C2-22 | 許可リストに `u012abcdef`（小文字の値）と書いてある | `slackbot start` し、メンバー ID `U012ABCDEF` の人が設定したチャンネルで依頼する | 許可リストの項目では止まらずに起動し、その依頼に課題を立てて返す | 設定の検査の項目・Q-S-045 |
-| C2-23 | `.env` に時間の上限の欄が無い・欄はあるが値が空 | `slackbot start` | どちらも時間の上限を書くよう知らせて 0 以外で終わり、Slack につながない | Q-S-006・設定の検査の項目 |
-| C2-24 | `.env` に時間の上限の行が `名前 = 10` と `名前=20` の順に 2 つある（名前は雛形の欄の名前）・ほかの設定は正しい | `slackbot start` | 起動し、時間の上限は 20 分として扱う | C1 入出力 |
-| C2-25 | `.env` の時間の上限の値が全角空白（U+3000）で囲まれた `15`・ほかの設定は正しい | `slackbot start` | 前後の空白を除いて 15 分として受け付け、起動する | C2 境界の細部・F1 入出力の「空白」 |
-| C2-26 | local の作業フォルダの remote の `origin` が `https://gitlab.com/O/R.git`・作業のリポジトリは `O/R` | `slackbot start` | そのチャンネルを名指しして止まる | Q-S-044 |
-| C2-27 | local の作業フォルダを書いたチャンネルの実行の方法が `Cloud`・ほかの設定は正しい | `slackbot start` し、そのチャンネルで依頼する | 起動し、その依頼を `cloud` として `claude --cloud` に頼む | 設定の検査の項目・Q-S-045 |
-| C2-28 | `channels.yml` の許可リストが並びでなく 1 つの文字列 | `slackbot start` | `channels.yml` と許可リストの項目を名指しして 0 以外で終わり、Slack につながない | 設定の検査の項目 |
-| C2-29 | `.env` に `=` の無い行 `SLACK_BOT_TOKEN` がある | `slackbot start` | `.env` とその行を名指しして 0 以外で終わり、知らせる文にトークンの値が出ない | 設定の検査の項目・原則 P-1 |
-| C2-30 | 起動の検査の項目は正しい・bot が設定したチャンネルに加わっていない | `slackbot start` | 起動して依頼を待つ（チャンネルへの参加では止まらない） | 設定の検査の項目 |
-| C2-31 | `channels.yml` が YAML として読めない・`.env` の時間の上限が書いていない | `slackbot start` | `channels.yml` と時間の上限を名指しし、許可リスト・チャンネルの ID などの `channels.yml` の項目は名指さずに 0 以外で終わる | 設定の検査の項目 |
-| C2-32 | `.env` だけがあり `channels.yml` が無い・`.env` は正しい | `slackbot start` | `channels.yml` が無いことと `slackbot init` を走らせるよう知らせて 0 以外で終わり、チャンネルの数・許可リストなど `channels.yml` の項目は名指さず、Slack につながない | 設定の検査の項目 |
-| C2-33 | `channels.yml` にチャンネルの ID `C012ABCDEF` と `c012abcdef` の 2 つのチャンネルがある | `slackbot start` | 同じ ID が 2 回あるとしてチャンネルの ID を名指しして 0 以外で終わる | 設定の検査の項目・Q-S-045 |
+| C2-1 | 設定が正しい | `spin-slackbot start` | Slack につながり、依頼を待つ | 要求「入れ方とコマンド」 |
+| C2-2 | 実行の方法を書いていないチャンネルがある | `spin-slackbot start` | そのチャンネルを名指しして 0 以外で終わり、Slack につながない | Q-R-002 |
+| C2-3 | local の作業フォルダが別のリポジトリの clone | `spin-slackbot start` | そのチャンネルを名指しして止まる | Q-R-014 |
+| C2-6 | `SLACK_BOT_TOKEN` が誤り | `spin-slackbot start` | 止まり、知らせる文とログにトークンの値が出ない | 原則 P-1 |
+| C2-7 | 同じ PC で既に動いていて、local の依頼 1 が対応中 | もう 1 つ `spin-slackbot start` | 2 つ目は既に動いていると知らせて 0 以外で終わり、依頼 1 の `claude -p` の実行は止まらず、スレッドにも課題にも何も書かれない | C2 呼ぶ側の分岐・`request.md` 共通「依頼の状態」 |
+| C2-8 | 前の bot が異常終了した | `spin-slackbot start` | 起動する | C2 呼ぶ側の分岐 |
+| C2-9 | 時間の上限が `0`・`1`・`1440`・`1441`・`05`・`５`・`5.0`・`-0` | `spin-slackbot start` | `1` と `1440` だけを受け付け、ほかは時間の上限を直すよう知らせて 0 以外で終わる | C2 境界の細部 |
+| C2-10 | 2 つのチャンネルが同じ作業フォルダを指す | `spin-slackbot start` | 2 つのチャンネルを名指しして止まる | Q-S-012 |
+| C2-11 | 許可リストが空 | `spin-slackbot start` | 許可リストを書くよう知らせて止まる | Q-S-010 |
+| C2-12 | cloud のチャンネルに作業フォルダが書いていない | `spin-slackbot start` | そのチャンネルを名指しして止まる | Q-S-029 |
+| C2-13 | `channels.yml` だけがあり `.env` が無い・`channels.yml` は正しい | `spin-slackbot start` | `.env` が無いことと `spin-slackbot init` を走らせるよう知らせて 0 以外で終わり、Slack のトークン・時間の上限など `.env` の項目は名指さない | 設定の検査の項目 |
+| C2-14 | 作業のリポジトリが `spin-dd` だけ | `spin-slackbot start` | `owner/name` の形で書くよう知らせて止まる | 設定の検査の項目 |
+| C2-15 | 時間の上限と許可リストの両方に誤りがある | `spin-slackbot start` | 2 つの誤りを並べて知らせる | C2 エラー |
+| C2-16 | 設定が正しい・ネットワークが切れている | `spin-slackbot start` | Slack につながらないことを知らせて、設定の誤りと違う、つながらない値で終わる | C2 呼ぶ側の分岐・Q-S-033 |
+| C2-17 | チャンネルの ID に `#general` と書いてある | `spin-slackbot start` | チャンネルの ID の項目を名指しして 0 以外で終わる | 設定の検査の項目 |
+| C2-18 | 同じチャンネルの ID が 2 回書いてある | `spin-slackbot start` | そのチャンネルの ID を名指しして 0 以外で終わる | 設定の検査の項目 |
+| C2-19 | 許可リストに `@taro` と書いてある | `spin-slackbot start` | 許可リストの項目を名指しして 0 以外で終わる | 設定の検査の項目 |
+| C2-20 | 同じ PC・同じ設定・どちらもまだ動いていない | `spin-slackbot start` を 2 つ同時に走らせる | 1 つだけが依頼を待ち、もう 1 つは既に動いていると知らせて 0 以外で終わる | C2 呼ぶ側の分岐 |
+| C2-21 | 設定が正しい | `slackbot strat`（知らないサブコマンド）・`spin-slackbot start --foo`（知らない指定）・`slackbot`（引数なし） | どれも使い方を表示して 0 以外で終わる | 共通「終了コードと引数」 |
+| C2-22 | 許可リストに `u012abcdef`（小文字の値）と書いてある | `spin-slackbot start` し、メンバー ID `U012ABCDEF` の人が設定したチャンネルで依頼する | 許可リストの項目では止まらずに起動し、その依頼に課題を立てて返す | 設定の検査の項目・Q-S-045 |
+| C2-23 | `.env` に時間の上限の欄が無い・欄はあるが値が空 | `spin-slackbot start` | どちらも時間の上限を書くよう知らせて 0 以外で終わり、Slack につながない | Q-S-006・設定の検査の項目 |
+| C2-24 | `.env` に時間の上限の行が `名前 = 10` と `名前=20` の順に 2 つある（名前は雛形の欄の名前）・ほかの設定は正しい | `spin-slackbot start` | 起動し、時間の上限は 20 分として扱う | C1 入出力 |
+| C2-25 | `.env` の時間の上限の値が全角空白（U+3000）で囲まれた `15`・ほかの設定は正しい | `spin-slackbot start` | 前後の空白を除いて 15 分として受け付け、起動する | C2 境界の細部・F1 入出力の「空白」 |
+| C2-26 | local の作業フォルダの remote の `origin` が `https://gitlab.com/O/R.git`・作業のリポジトリは `O/R` | `spin-slackbot start` | そのチャンネルを名指しして止まる | Q-S-044 |
+| C2-27 | local の作業フォルダを書いたチャンネルの実行の方法が `Cloud`・ほかの設定は正しい | `spin-slackbot start` し、そのチャンネルで依頼する | 起動し、その依頼を `cloud` として `claude --cloud` に頼む | 設定の検査の項目・Q-S-045 |
+| C2-28 | `channels.yml` の許可リストが並びでなく 1 つの文字列 | `spin-slackbot start` | `channels.yml` と許可リストの項目を名指しして 0 以外で終わり、Slack につながない | 設定の検査の項目 |
+| C2-29 | `.env` に `=` の無い行 `SLACK_BOT_TOKEN` がある | `spin-slackbot start` | `.env` とその行を名指しして 0 以外で終わり、知らせる文にトークンの値が出ない | 設定の検査の項目・原則 P-1 |
+| C2-30 | 起動の検査の項目は正しい・bot が設定したチャンネルに加わっていない | `spin-slackbot start` | 起動して依頼を待つ（チャンネルへの参加では止まらない） | 設定の検査の項目 |
+| C2-31 | `channels.yml` が YAML として読めない・`.env` の時間の上限が書いていない | `spin-slackbot start` | `channels.yml` と時間の上限を名指しし、許可リスト・チャンネルの ID などの `channels.yml` の項目は名指さずに 0 以外で終わる | 設定の検査の項目 |
+| C2-32 | `.env` だけがあり `channels.yml` が無い・`.env` は正しい | `spin-slackbot start` | `channels.yml` が無いことと `spin-slackbot init` を走らせるよう知らせて 0 以外で終わり、チャンネルの数・許可リストなど `channels.yml` の項目は名指さず、Slack につながない | 設定の検査の項目 |
+| C2-33 | `channels.yml` にチャンネルの ID `C012ABCDEF` と `c012abcdef` の 2 つのチャンネルがある | `spin-slackbot start` | 同じ ID が 2 回あるとしてチャンネルの ID を名指しして 0 以外で終わる | 設定の検査の項目・Q-S-045 |
 
-## C3 slackbot service install・uninstall
+## C3 spin-slackbot service install・uninstall
 
 ### 入出力
 
@@ -245,13 +245,15 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 - 確かめが通ったとき、同じ PC で同じ設定の bot（常駐・手で起動のどちらも。C2 の「呼ぶ側の分岐」の「量が重なる」の意味）が動いていれば、止めず起動し直さない（対応中の依頼は打ち切らない）。このとき作り直した設定が効くのは次のログインからである（Q-S-061）。
 - 確かめが通ったとき、同じ PC で同じ設定の bot が動いていなければ、作り直した設定でその場で bot を起動する（Q-S-064）。
 - `install` は、bot を起動したところ（動いている bot があれば、設定を作り直したところ）で 0 で終わり、起動した bot が Slack につながるかは待たない（Q-S-057）。
-- 起動した bot が止まったときに起動し直すかは下の「起動し直さない」「起動し直す」の行のとおりで、止まった理由はログと `slackbot check` で分かる（Q-S-057）。
-- 常駐なしで手で `slackbot start` を動かしている PC で入れたときも、同じ確かめをして常駐の設定を作り、手で動かしている bot には触れない。次のログインのときに手で動かしている bot がまだ動いていれば、常駐の bot は C3-12 のとおり既に動いていると知らせて止まり、動いていなければ常駐の bot が起動する。
+- 起動した bot が止まったときに起動し直すかは下の「起動し直さない」「起動し直す」の行のとおりで、止まった理由はログと `spin-slackbot check` で分かる（Q-S-057）。
+- 常駐の bot のログは `~/Library/Logs/slackbot.log` に残し、`install` の知らせにその場所を書く（Q-D-080）。
+- 常駐なしで手で `spin-slackbot start` を動かしている PC で入れたときも、同じ確かめをして常駐の設定を作り、手で動かしている bot には触れない。次のログインのときに手で動かしている bot がまだ動いていれば、常駐の bot は C3-12 のとおり既に動いていると知らせて止まり、動いていなければ常駐の bot が起動する。
 - 設定の誤り（Slack がトークンを拒んだときを含む）で止まったときは、起動し直さない（Q-S-014・Q-S-033・Q-S-057）。
 - 同じ PC で既に動いていると知らせて止まったときも、起動し直さない（Q-S-043）。
 - Slack につながらずに止まったとき（C2 がつながらない値で終わったとき）と異常終了したときは、起動し直す（Q-S-033）。
 - `uninstall` は、常駐を止めて常駐の設定だけを消す。
 - `uninstall` は、`.env` とチャンネルの設定（C1 が作るファイル）を消さない。
+- macOS 以外では、`uninstall` も `install` と同じく対応していないと知らせて 0 以外で終わり、何もしない（Q-D-081）。
 
 ### エラー
 
@@ -309,45 +311,47 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 
 | テストケース | 前提 | 操作・入力 | 期待結果 | 根拠 |
 | --- | --- | --- | --- | --- |
-| C3-1 | macOS・常駐なし・設定は正しい・同じ PC で bot が動いていない | `slackbot service install` | 常駐の設定ができ、bot が起動する | 要求「入れ方とコマンド」・Q-S-064 |
-| C3-2 | 常駐あり・別の場所に入れ直した | `slackbot service install` | 常駐の設定が新しい場所を指す | C3 境界値 |
+| C3-1 | macOS・常駐なし・設定は正しい・同じ PC で bot が動いていない | `spin-slackbot service install` | 常駐の設定ができ、bot が起動する | 要求「入れ方とコマンド」・Q-S-064 |
+| C3-2 | 常駐あり・別の場所に入れ直した | `spin-slackbot service install` | 常駐の設定が新しい場所を指す | C3 境界値 |
 | C3-3 | 常駐あり | PC を再起動してログインする | bot が起動し、依頼が通る | 受け入れの条件 |
-| C3-4 | 常駐あり | `slackbot service uninstall` | 常駐が止まり、常駐の設定が消え、`.env` とチャンネルの設定のファイルは残る | C3 入出力 |
-| C3-5 | 常駐なし | `slackbot service uninstall` | 無いことを知らせて 0 で終わる | C3 境界値 |
+| C3-4 | 常駐あり | `spin-slackbot service uninstall` | 常駐が止まり、常駐の設定が消え、`.env` とチャンネルの設定のファイルは残る | C3 入出力 |
+| C3-5 | 常駐なし | `spin-slackbot service uninstall` | 無いことを知らせて 0 で終わる | C3 境界値 |
 | C3-6 | 常駐あり・時間の上限が 0 | ログインする | bot は 0 以外で終わり、起動し直されない | Q-S-014 |
-| C3-7 | npx で取得した slackbot | `slackbot service install` | 知らせて 0 以外で終わり、常駐の設定はできない | Q-S-015 |
-| C3-8 | Linux・時間の上限が 0 | `slackbot service install` | 対応していないと知らせて 0 以外で終わり、設定の誤りは知らせない | Q-S-007・C3 入出力 |
+| C3-7 | npx で取得した slackbot | `spin-slackbot service install` | 知らせて 0 以外で終わり、常駐の設定はできない | Q-S-015 |
+| C3-8 | Linux・時間の上限が 0 | `spin-slackbot service install` | 対応していないと知らせて 0 以外で終わり、設定の誤りは知らせない | Q-S-007・C3 入出力 |
 | C3-9 | 常駐あり | bot が異常終了する | 起動し直される | C3 入出力 |
-| C3-10 | 常駐あり・設定は正しい | もう一度 `slackbot service install` | 常駐の設定は 1 つのままで、bot は 1 つだけ動く | C3 境界値 |
+| C3-10 | 常駐あり・設定は正しい | もう一度 `spin-slackbot service install` | 常駐の設定は 1 つのままで、bot は 1 つだけ動く | C3 境界値 |
 | C3-11 | 常駐あり・ネットワークがまだ使えない | ログインする | bot はつながらない値で止まった後に起動し直され、ネットワークが使えるようになったら依頼が通る | Q-S-033 |
-| C3-12 | 常駐あり・同じ PC で同じ設定の `slackbot start` を手で動かしている | ログインする | 常駐の bot は既に動いていると知らせて 0 以外で終わり、起動し直されない | Q-S-043 |
-| C3-13 | 常駐の設定のファイルはあるが launchd に読み込まれていない | `slackbot service uninstall` | 常駐の設定が消え、0 で終わる | C3 状態遷移 |
-| C3-15 | macOS・常駐なし・時間の上限が 0 | `slackbot service install` | 時間の上限の誤りを名指しして 0 以外で終わり、常駐の設定は作られず、bot は起動しない | Q-S-057 |
-| C3-16 | macOS・常駐なし・時間の上限が 0 で、`channels.yml` にも誤りがある | `slackbot service install` | 2 つの誤りを全部並べて 0 以外で終わり、常駐の設定は作られない | Q-S-057 |
-| C3-17 | macOS・常駐あり・bot が動いている・設定は正しい | `slackbot service install` | 「同じ PC で既に動いている」とは知らせず 0 で終わり、常駐の設定は 1 つのままで、動いている bot は止まらず起動し直されず、対応中の依頼は続く | Q-S-057・Q-S-061・C3 入出力 |
-| C3-18 | macOS・常駐あり・bot が動いている・時間の上限を 0 に書き換えた | `slackbot service install` | 時間の上限の誤りを名指しして 0 以外で終わり、既に入っている常駐の設定と動いている bot は変わらない | Q-S-057・C3 入出力 |
-| C3-19 | macOS・常駐なし・同じ設定で手で `slackbot start` を動かしている・設定は正しい | `slackbot service install` | 「同じ PC で既に動いている」とは知らせず 0 で終わり、常駐の設定が作られ、手で動かしている bot は止まらず、常駐の bot はその場では起動しない | Q-S-057・Q-S-061・Q-S-064・C3 入出力 |
-| C3-20 | macOS・常駐あり・bot は設定の誤りで止まって動いていない（C3-6 の後）・設定の誤りを直した | `slackbot service install` | 0 で終わり、常駐の設定は 1 つのままで、bot がその場で新しい設定で起動し、依頼が通る | Q-S-064・C3 入出力 |
-| C3-21 | macOS・常駐の設定のファイルはあるが launchd に読み込まれていない・bot は動いていない・設定は正しい | `slackbot service install` | 0 で終わり、常駐の設定は 1 つのままで読み込まれ、bot がその場で起動する | C3 状態遷移・Q-S-064 |
-| C3-22 | macOS・常駐なし・bot は動いていない・`SLACK_BOT_TOKEN` を Slack が拒む（ほかの設定は正しい） | `slackbot service install` | 0 で終わって常駐の設定ができ、起動した bot はトークンの誤りで止まって起動し直されず、ログにトークンの値は出ない | Q-S-057・Q-S-014・C3 入出力 |
-| C3-23 | macOS・常駐なし・bot は動いていない・設定は正しい・ネットワークが切れている | `slackbot service install` | 0 で終わって常駐の設定ができ、起動した bot はつながらない値で止まった後に起動し直され、ネットワークが戻ったら依頼が通る | Q-S-057・Q-S-033・C3 入出力 |
-| C3-24 | macOS・常駐あり・bot が動いている・設定は正しい・常駐の設定のファイルを書き換えられない（書き込みの権限が無い） | `slackbot service install` | 作り直せないことを知らせて 0 以外で終わり、前の常駐の設定は残り、動いている bot は止まらず起動し直されない | C3 エラー |
-| C3-14 | 常駐あり・常駐の設定のファイルを消せない（書き込みの権限が無い） | `slackbot service uninstall` | 消せないことを知らせて 0 以外で終わり、`.env` とチャンネルの設定のファイルは残る | C3 エラー |
-| C3-25 | Linux・npx で取得した slackbot | `slackbot service install` | npx で取得したことだけを知らせて 0 以外で終わり、「対応していない」は知らせず、常駐の設定はできない | Q-S-015・Q-S-007・C3 入出力 |
+| C3-12 | 常駐あり・同じ PC で同じ設定の `spin-slackbot start` を手で動かしている | ログインする | 常駐の bot は既に動いていると知らせて 0 以外で終わり、起動し直されない | Q-S-043 |
+| C3-13 | 常駐の設定のファイルはあるが launchd に読み込まれていない | `spin-slackbot service uninstall` | 常駐の設定が消え、0 で終わる | C3 状態遷移 |
+| C3-15 | macOS・常駐なし・時間の上限が 0 | `spin-slackbot service install` | 時間の上限の誤りを名指しして 0 以外で終わり、常駐の設定は作られず、bot は起動しない | Q-S-057 |
+| C3-16 | macOS・常駐なし・時間の上限が 0 で、`channels.yml` にも誤りがある | `spin-slackbot service install` | 2 つの誤りを全部並べて 0 以外で終わり、常駐の設定は作られない | Q-S-057 |
+| C3-17 | macOS・常駐あり・bot が動いている・設定は正しい | `spin-slackbot service install` | 「同じ PC で既に動いている」とは知らせず 0 で終わり、常駐の設定は 1 つのままで、動いている bot は止まらず起動し直されず、対応中の依頼は続く | Q-S-057・Q-S-061・C3 入出力 |
+| C3-18 | macOS・常駐あり・bot が動いている・時間の上限を 0 に書き換えた | `spin-slackbot service install` | 時間の上限の誤りを名指しして 0 以外で終わり、既に入っている常駐の設定と動いている bot は変わらない | Q-S-057・C3 入出力 |
+| C3-19 | macOS・常駐なし・同じ設定で手で `spin-slackbot start` を動かしている・設定は正しい | `spin-slackbot service install` | 「同じ PC で既に動いている」とは知らせず 0 で終わり、常駐の設定が作られ、手で動かしている bot は止まらず、常駐の bot はその場では起動しない | Q-S-057・Q-S-061・Q-S-064・C3 入出力 |
+| C3-20 | macOS・常駐あり・bot は設定の誤りで止まって動いていない（C3-6 の後）・設定の誤りを直した | `spin-slackbot service install` | 0 で終わり、常駐の設定は 1 つのままで、bot がその場で新しい設定で起動し、依頼が通る | Q-S-064・C3 入出力 |
+| C3-21 | macOS・常駐の設定のファイルはあるが launchd に読み込まれていない・bot は動いていない・設定は正しい | `spin-slackbot service install` | 0 で終わり、常駐の設定は 1 つのままで読み込まれ、bot がその場で起動する | C3 状態遷移・Q-S-064 |
+| C3-22 | macOS・常駐なし・bot は動いていない・`SLACK_BOT_TOKEN` を Slack が拒む（ほかの設定は正しい） | `spin-slackbot service install` | 0 で終わって常駐の設定ができ、起動した bot はトークンの誤りで止まって起動し直されず、ログにトークンの値は出ない | Q-S-057・Q-S-014・C3 入出力 |
+| C3-23 | macOS・常駐なし・bot は動いていない・設定は正しい・ネットワークが切れている | `spin-slackbot service install` | 0 で終わって常駐の設定ができ、起動した bot はつながらない値で止まった後に起動し直され、ネットワークが戻ったら依頼が通る | Q-S-057・Q-S-033・C3 入出力 |
+| C3-24 | macOS・常駐あり・bot が動いている・設定は正しい・常駐の設定のファイルを書き換えられない（書き込みの権限が無い） | `spin-slackbot service install` | 作り直せないことを知らせて 0 以外で終わり、前の常駐の設定は残り、動いている bot は止まらず起動し直されない | C3 エラー |
+| C3-14 | 常駐あり・常駐の設定のファイルを消せない（書き込みの権限が無い） | `spin-slackbot service uninstall` | 消せないことを知らせて 0 以外で終わり、`.env` とチャンネルの設定のファイルは残る | C3 エラー |
+| C3-25 | Linux・npx で取得した slackbot | `spin-slackbot service install` | npx で取得したことだけを知らせて 0 以外で終わり、「対応していない」は知らせず、常駐の設定はできない | Q-S-015・Q-S-007・C3 入出力 |
 
-## C4 slackbot check
+## C4 spin-slackbot check
 
 ### 入出力
 
 **設定を 1 項目ずつ確かめ、足りないもの・誤りを、用語の説明とどこを直すかつきで知らせる**
 
-- コマンドの名前は `slackbot check` である（Q-S-008）。
-- `slackbot check` は PC の形の設定を、`slackbot check --cloud` はクラウドの形の設定を確かめる（Q-R-023・Q-S-018）。
+- コマンドの名前は `spin-slackbot check` である（Q-S-008）。
+- `spin-slackbot check` は PC の形の設定を、`spin-slackbot check --cloud` はクラウドの形の設定を確かめる（Q-R-023・Q-S-018）。
 - 確かめる項目は、「共通」の「設定の検査の項目」の表の全部（その形に当たるもの）である（Q-R-010）。
 - 項目ごとに、通ったか・誤りか・直し方を 1 行ずつ出す。
 - 誤りの項目には、その欄が何か（用語の説明）と、Slack の画面のどこで値を取るかを添える（要求「設定のわかりやすさ」）。
 - 全部が通れば 0 で、1 つでも誤りか届かなかった項目があれば 0 以外で終わる。
-- 確かめは読むだけで行い、Slack に発言せず、GitHub に課題・コメントを作らず、設定のファイルも書き換えない（確かめ方は実装で決める）。
+- 確かめは Slack に発言せず、GitHub に課題・コメントを作らず、設定のファイルも書き換えない。
+- クラウドの形のトークンが課題を書けるかは、題の無い（中身の足りない）本文で課題の作成を頼んで確かめる（Q-D-002）。
+- GitHub が「中身が足りない」と断れば書ける、「権限が無い」と断れば書けないとする（課題は作られない。Q-D-002）。
 
 ### エラー
 
@@ -357,7 +361,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 
 ### 境界値
 
-**設定のファイルが無ければ、`slackbot init`（`slackbot check --cloud` ではクラウドの形の `slackbot init --cloud`）を走らせるよう知らせる**
+**設定のファイルが無ければ、`spin-slackbot init`（`spin-slackbot check --cloud` ではクラウドの形の `spin-slackbot init --cloud`）を走らせるよう知らせる**
 
 - 無いファイルに依る項目は確かめず、ほかの項目は確かめて誤りを並べる（共通「設定の検査の項目」）。
 
@@ -393,33 +397,33 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 
 | テストケース | 前提 | 操作・入力 | 期待結果 | 根拠 |
 | --- | --- | --- | --- | --- |
-| C4-1 | 設定が正しい | `slackbot check` | 全項目が通り、0 で終わる | Q-R-010 |
-| C4-2 | bot が設定したチャンネルに加わっていない | `slackbot check` | そのチャンネルを名指しし、bot をチャンネルに招く手順を添え、0 以外で終わる | Q-R-010 |
-| C4-3 | 実行の方法を書いていないチャンネルがある | `slackbot check` | C2-2 と同じチャンネルを名指しする | C4 文書どうしの定義 |
-| C4-4 | Slack に届かない | `slackbot check` | Slack の項目は届かなかったと出し、ほかの項目は確かめ、0 以外で終わる | C4 エラー |
-| C4-5 | 設定のファイルが無い | `slackbot check` | `slackbot init` を走らせるよう知らせる | C4 境界値 |
-| C4-19 | `~/.config/slackbot/cloud/` に設定のファイルが無い | `slackbot check --cloud` | `slackbot init --cloud` を走らせるよう知らせ、`slackbot init` とは案内しない | C4 境界値・Q-S-018 |
-| C4-17 | `.env` が無い・`channels.yml` の作業のリポジトリが `owner/name` の形でない・`gh` にログインしていない | `slackbot check` | `.env`・作業のリポジトリ・GitHub のログインの 3 つが名指され、Slack のトークン・チャンネルへの参加の項目は名指されず、0 以外で終わる | 共通「設定の検査の項目」・C4 境界値 |
-| C4-18 | `channels.yml` が無い・`.env` は正しい・`claude` にログインしていない | `slackbot check` | `channels.yml` と Claude Code のログインの 2 つが名指され、チャンネルへの参加・ログインの種類の項目は名指されず、0 以外で終わる | 共通「設定の検査の項目」・C4 境界値 |
-| C4-6 | `gh` にログインしていない | `slackbot check` | GitHub のログインの項目が誤りになり、`gh auth login` の手順を添える | Q-S-011 |
-| C4-7 | クラウドの形・GitHub のトークンが課題を書けない | `slackbot check --cloud` | GitHub のトークンの項目が誤りになる | Q-R-024 |
-| C4-8 | 設定が正しい | `slackbot check` の前後で設定のファイルを比べる | 設定のファイルは変わっていない | C4 入出力 |
-| C4-9 | `channels.yml` にチャンネルが 1 つも無い | `slackbot check` | チャンネルの数の項目が誤りになり、0 以外で終わる | 共通「設定の検査の項目」 |
-| C4-10 | クラウドの形・署名の鍵が空 | `slackbot check --cloud` | 署名の鍵の項目が誤りになり、0 以外で終わる | 共通「設定の検査の項目」 |
-| C4-11 | `claude` にログインしていない | `slackbot check` | Claude Code のログインの項目が誤りになり、0 以外で終わる | 共通「設定の検査の項目」 |
-| C4-12 | 作業のリポジトリを `gh` のログインで読めない | `slackbot check` | GitHub のログインの項目が、そのチャンネルの作業のリポジトリを名指しして誤りになる | 共通「設定の検査の項目」 |
-| C4-13 | 設定が正しい（PC の形とクラウドの形） | `slackbot check`・`slackbot check --cloud` | 設定したチャンネルに発言が無く、作業のリポジトリに課題もコメントも増えていない | C4 入出力 |
-| C4-14 | 実行の方法が `cloud` のチャンネルがある・`claude` は API キーでログインしている | `slackbot check` | Claude Code のログインの種類の項目が誤りになり、`claude auth login` で claude.ai のアカウントでログインする手順を添え、0 以外で終わる | Q-S-036 |
-| C4-15 | 実行の方法が `local` のチャンネルだけ・`claude` は API キーでログインしている | `slackbot check` | Claude Code のログインの種類の項目は通る | Q-S-036 |
-| C4-16 | 実行の方法が `cloud` のチャンネルがある・`claude auth status` の `authMethod` が `oauth_token`（`claude setup-token` のトークン） | `slackbot check` | Claude Code のログインの種類の項目が誤りになり、0 以外で終わる | Q-S-036・共通「設定の検査の項目」 |
+| C4-1 | 設定が正しい | `spin-slackbot check` | 全項目が通り、0 で終わる | Q-R-010 |
+| C4-2 | bot が設定したチャンネルに加わっていない | `spin-slackbot check` | そのチャンネルを名指しし、bot をチャンネルに招く手順を添え、0 以外で終わる | Q-R-010 |
+| C4-3 | 実行の方法を書いていないチャンネルがある | `spin-slackbot check` | C2-2 と同じチャンネルを名指しする | C4 文書どうしの定義 |
+| C4-4 | Slack に届かない | `spin-slackbot check` | Slack の項目は届かなかったと出し、ほかの項目は確かめ、0 以外で終わる | C4 エラー |
+| C4-5 | 設定のファイルが無い | `spin-slackbot check` | `spin-slackbot init` を走らせるよう知らせる | C4 境界値 |
+| C4-19 | `~/.config/slackbot/cloud/` に設定のファイルが無い | `spin-slackbot check --cloud` | `spin-slackbot init --cloud` を走らせるよう知らせ、`spin-slackbot init` とは案内しない | C4 境界値・Q-S-018 |
+| C4-17 | `.env` が無い・`channels.yml` の作業のリポジトリが `owner/name` の形でない・`gh` にログインしていない | `spin-slackbot check` | `.env`・作業のリポジトリ・GitHub のログインの 3 つが名指され、Slack のトークン・チャンネルへの参加の項目は名指されず、0 以外で終わる | 共通「設定の検査の項目」・C4 境界値 |
+| C4-18 | `channels.yml` が無い・`.env` は正しい・`claude` にログインしていない | `spin-slackbot check` | `channels.yml` と Claude Code のログインの 2 つが名指され、チャンネルへの参加・ログインの種類の項目は名指されず、0 以外で終わる | 共通「設定の検査の項目」・C4 境界値 |
+| C4-6 | `gh` にログインしていない | `spin-slackbot check` | GitHub のログインの項目が誤りになり、`gh auth login` の手順を添える | Q-S-011 |
+| C4-7 | クラウドの形・GitHub のトークンが課題を書けない | `spin-slackbot check --cloud` | GitHub のトークンの項目が誤りになる | Q-R-024 |
+| C4-8 | 設定が正しい | `spin-slackbot check` の前後で設定のファイルを比べる | 設定のファイルは変わっていない | C4 入出力 |
+| C4-9 | `channels.yml` にチャンネルが 1 つも無い | `spin-slackbot check` | チャンネルの数の項目が誤りになり、0 以外で終わる | 共通「設定の検査の項目」 |
+| C4-10 | クラウドの形・署名の鍵が空 | `spin-slackbot check --cloud` | 署名の鍵の項目が誤りになり、0 以外で終わる | 共通「設定の検査の項目」 |
+| C4-11 | `claude` にログインしていない | `spin-slackbot check` | Claude Code のログインの項目が誤りになり、0 以外で終わる | 共通「設定の検査の項目」 |
+| C4-12 | 作業のリポジトリを `gh` のログインで読めない | `spin-slackbot check` | GitHub のログインの項目が、そのチャンネルの作業のリポジトリを名指しして誤りになる | 共通「設定の検査の項目」 |
+| C4-13 | 設定が正しい（PC の形とクラウドの形） | `spin-slackbot check`・`spin-slackbot check --cloud` | 設定したチャンネルに発言が無く、作業のリポジトリに課題もコメントも増えていない | C4 入出力 |
+| C4-14 | 実行の方法が `cloud` のチャンネルがある・`claude` は API キーでログインしている | `spin-slackbot check` | Claude Code のログインの種類の項目が誤りになり、`claude auth login` で claude.ai のアカウントでログインする手順を添え、0 以外で終わる | Q-S-036 |
+| C4-15 | 実行の方法が `local` のチャンネルだけ・`claude` は API キーでログインしている | `spin-slackbot check` | Claude Code のログインの種類の項目は通る | Q-S-036 |
+| C4-16 | 実行の方法が `cloud` のチャンネルがある・`claude auth status` の `authMethod` が `oauth_token`（`claude setup-token` のトークン） | `spin-slackbot check` | Claude Code のログインの種類の項目が誤りになり、0 以外で終わる | Q-S-036・共通「設定の検査の項目」 |
 
-## C5 slackbot cloud deploy
+## C5 spin-slackbot cloud deploy
 
 ### 入出力
 
 **クラウドの形の設定を確かめ、通れば受付（Worker）に設定と秘密を載せて deploy し、Slack と GitHub に登録する URL を知らせる**
 
-- コマンドの名前は `slackbot cloud deploy` である（Q-S-017）。
+- コマンドの名前は `spin-slackbot cloud deploy` である（Q-S-017）。
 - 読むものは、`~/.config/slackbot/cloud/` の `.env` と `channels.yml` である（Q-S-018）。
 - 秘密（Slack のトークンと署名の鍵・GitHub のトークンと webhook の鍵）は Worker の秘密（secrets）として載せ、受付のコードと設定の中には書かない（要求「クラウドの形」）。
 - 秘密は受付のコードと同じ 1 回の deploy で載せる（下の「エラー」の「一緒に切り替える」を守るため）。
@@ -449,7 +453,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 
 ### 呼ぶ側の分岐
 
-- 入力が欠ける: 設定のファイルが無ければ、`slackbot init --cloud` を走らせるよう知らせて止まる。
+- 入力が欠ける: 設定のファイルが無ければ、`spin-slackbot init --cloud` を走らせるよう知らせて止まる。
 - 入力が遅れる・順が崩れる: 該当なし（設定は 1 回読むだけ）。
 - 呼ぶ処理が失敗する: `wrangler` が失敗したら、上の「エラー」のとおり知らせる。Slack か GitHub に届かなければ、届かなかった項目を誤りとして知らせ、何も載せない。
 - 呼ぶ処理がやり直される: 走らせ直したら、同じ設定を載せ直す。
@@ -474,17 +478,17 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 
 | テストケース | 前提 | 操作・入力 | 期待結果 | 根拠 |
 | --- | --- | --- | --- | --- |
-| C5-1 | クラウドの形の設定が正しい | `slackbot cloud deploy` | 受付が deploy され、登録する URL が表示され、0 で終わる | Q-R-023 |
-| C5-2 | クラウドの形の `channels.yml` に実行の方法が書いてある | `slackbot cloud deploy` | そのチャンネルを名指しして止まり、何も載せない | Q-R-018 |
+| C5-1 | クラウドの形の設定が正しい | `spin-slackbot cloud deploy` | 受付が deploy され、登録する URL が表示され、0 で終わる | Q-R-023 |
+| C5-2 | クラウドの形の `channels.yml` に実行の方法が書いてある | `spin-slackbot cloud deploy` | そのチャンネルを名指しして止まり、何も載せない | Q-R-018 |
 | C5-3 | 設定が正しい | deploy した後に受付のコードとリポジトリを見る | 秘密の値がどこにも書かれていない | 要求「クラウドの形」 |
-| C5-4 | `wrangler` にログインしていない | `slackbot cloud deploy` | 知らせて 0 以外で終わる | C5 エラー |
-| C5-5 | `channels.yml` に許可リストの人を足した | `slackbot cloud deploy` | 足した人の依頼に受付が反応する | Q-R-023 |
+| C5-4 | `wrangler` にログインしていない | `spin-slackbot cloud deploy` | 知らせて 0 以外で終わる | C5 エラー |
+| C5-5 | `channels.yml` に許可リストの人を足した | `spin-slackbot cloud deploy` | 足した人の依頼に受付が反応する | Q-R-023 |
 | C5-6 | 動いている受付がある・`channels.yml` から許可リストの人を 1 人消した | deploy が途中で失敗する | 受付は前の許可リストのまま動き、消した人の依頼にも反応する | C5 エラー |
-| C5-7 | クラウドの形・webhook の鍵が空 | `slackbot cloud deploy` | webhook の鍵を名指しして止まり、何も載せない | 共通「設定の検査の項目」 |
-| C5-8 | クラウドの形の設定が正しい | `slackbot cloud deploy` | 設定したチャンネルに発言が無く、作業のリポジトリに課題・コメント・webhook が増えず、設定のファイルは変わっていない | C5 入出力 |
-| C5-9 | クラウドの形の設定が正しい・GitHub に届かない | `slackbot cloud deploy` | GitHub のトークンの項目を誤りとして名指しし、何も載せずに 0 以外で終わる | C5 エラー |
-| C5-11 | `~/.config/slackbot/cloud/` に設定のファイルが無い | `slackbot cloud deploy` | `slackbot init --cloud` を走らせるよう知らせて 0 以外で終わり、何も載せない | C5 呼ぶ側の分岐・Q-S-018 |
-| C5-10 | クラウドの形の設定が正しい・Slack に届かない | `slackbot cloud deploy` | Slack への接続の項目を誤りとして名指しし、何も載せずに 0 以外で終わる | C5 エラー |
+| C5-7 | クラウドの形・webhook の鍵が空 | `spin-slackbot cloud deploy` | webhook の鍵を名指しして止まり、何も載せない | 共通「設定の検査の項目」 |
+| C5-8 | クラウドの形の設定が正しい | `spin-slackbot cloud deploy` | 設定したチャンネルに発言が無く、作業のリポジトリに課題・コメント・webhook が増えず、設定のファイルは変わっていない | C5 入出力 |
+| C5-9 | クラウドの形の設定が正しい・GitHub に届かない | `spin-slackbot cloud deploy` | GitHub のトークンの項目を誤りとして名指しし、何も載せずに 0 以外で終わる | C5 エラー |
+| C5-11 | `~/.config/slackbot/cloud/` に設定のファイルが無い | `spin-slackbot cloud deploy` | `spin-slackbot init --cloud` を走らせるよう知らせて 0 以外で終わり、何も載せない | C5 呼ぶ側の分岐・Q-S-018 |
+| C5-10 | クラウドの形の設定が正しい・Slack に届かない | `spin-slackbot cloud deploy` | Slack への接続の項目を誤りとして名指しし、何も載せずに 0 以外で終わる | C5 エラー |
 
 ## D1 配るもの
 
@@ -496,7 +500,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 - README の入れ方: `npm install -g github:spin-dd/slackbot#<タグ>` で入れる手順と `npx github:spin-dd/slackbot` で動かす手順と、前提（Node.js・git・PC の形では `gh`）（要求「入れ方とコマンド」）。
 - README の注意: 作業のリポジトリを private にする・Pro・Max のログインでは依頼できる人を本人 1 人にし本人のために使う・チームなら API キーかチームの契約を使う・月額契約のトークンを GitHub に登録するときも同じ・結果の要約で伏せられるのは bot が知っている値だけである・確認事項への返事や続きの依頼は、スレッドで bot にメンションして書く（メンションの無い発言は何も起こさない。Q-S-054）・止まっている間の依頼は拾わないので依頼し直す・同じチャンネル（クラウドの形では同じ課題）で依頼が動いているあいだの依頼は断られるので、終わってから依頼し直す（Q-S-058）・workflow の時間の上限は 60 分より短くする・PC の形では受け付けた依頼を途中で止める手段は無く、止めたいときは bot を止めるか時間の上限まで待つ（クラウドの形では GitHub の画面で作業を取り消せる。G5・Q-S-021）・実行の方法 `cloud` のセッションは bot から止められず、打ち切った後に付いた結果は課題にだけ残る（要求「README の注意」・Q-S-003・Q-S-026・Q-S-032・Q-S-038）。
 - README の注意の、実行の方法ごとの違い（`request.md` の「共通」の「許す操作」・Q-S-030）: `local` ではハーネスが課題へのコメント（`gh` での書き込み）を許している必要がある。`cloud` では（Anthropic が用意する環境のとき。契約の正の Claude Code の資料の cloud-environments のページの条件）、作業のリポジトリの権限の設定の「許す」の決まりが効かない・コメントを付けられるかはクラウドのセッションの GitHub へのつなぎ方で決まる・Claude の GitHub アプリを入れた作業のリポジトリでは、セッションは作業フォルダの今のブランチの push 済みの内容から始まる（手元の push していない変更は使われない）・アプリを入れていない作業のリポジトリでは、Claude Code が手元のリポジトリを束ねて送ることがあり、そのときはコミットしていない変更も送られる・claude.ai のアカウントのログインが要り、API キーのログインでは使えない・確かめずに実行される操作がありうる（契約の正の Claude Code の資料の claude-code-on-the-web のページ）・セッションの中では `gh issue`・`gh pr` が拒まれる（GraphQL を使うサブコマンドは GitHub のつなぎ役が拒む。課題へのコメントはセッションに組み込みの GitHub の道具か `gh api` で付く。契約の正の Claude Code の資料の cloud-environments のページ）。
-- README のクラウドの形: 導入の手順（`slackbot init --cloud`・`slackbot cloud deploy`・Slack のアプリの送信先の URL・GitHub の webhook（知らせの種類は `workflow_run`）・作業のリポジトリへの workflow とトークンの登録（workflow は作業のリポジトリの既定のブランチに置く。`issue_comment` で動くのは既定のブランチの workflow だけ）・workflow の雛形に利用者本人の GitHub のユーザー名を書くこと（Q-S-025）・Claude の GitHub アプリを作業のリポジトリに入れること（Q-S-024））・GitHub の個人のアクセストークンの作り方・PC の形との違い（要求「クラウドの形」・Q-R-024・Q-S-020）。
+- README のクラウドの形: 導入の手順（`spin-slackbot init --cloud`・`spin-slackbot cloud deploy`・Slack のアプリの送信先の URL・GitHub の webhook（知らせの種類は `workflow_run`）・作業のリポジトリへの workflow とトークンの登録（workflow は作業のリポジトリの既定のブランチに置く。`issue_comment` で動くのは既定のブランチの workflow だけ）・workflow の雛形に利用者本人の GitHub のユーザー名を書くこと（Q-S-025）・Claude の GitHub アプリを作業のリポジトリに入れること（Q-S-024））・GitHub の個人のアクセストークンの作り方・PC の形との違い（要求「クラウドの形」・Q-R-024・Q-S-020）。
 - `.env.example`（PC の形とクラウドの形）: 欄の名前だけを書き、値は書かない（要求「入れ方とコマンド」）。
 - Slack のアプリの manifest（PC の形とクラウドの形の 2 つ）: PC の形は Socket Mode、クラウドの形は送信先の URL で、どちらも `app_mention` を受ける（Q-R-019）。
 - manifest の bot の権限は、`app_mention` を受ける `app_mentions:read`・スレッドに返す `chat:write`・チャンネルへの参加を確かめる `channels:read`・`groups:read` だけにする（契約の正: 連携先の文書 docs.slack.dev:/reference/app-manifest・/reference/events/app_mention・/reference/methods/chat.postMessage。Q-R-009）。

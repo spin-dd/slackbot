@@ -130,16 +130,20 @@
 
 - `npm install -g github:spin-dd/slackbot#<タグ>` で入れ、版はタグで固定する（Issue #1）。
 - `npx github:spin-dd/slackbot` でも動く（Issue #1）。
-- コマンド名は `slackbot` で、ビルドが要るなら `prepare` で行う（Issue #1）。
+- コマンド名は `spin-slackbot` だけにする（`package.json` の `bin`。`slackbot` は入れない。Issue #1・Q-D-100）。
+- パッケージ名・設定の置き場所 `~/.config/slackbot/`・常駐のラベルは `slackbot` のまま変えない（Q-D-100）。
+- main と `npx` の形では、ビルドを `prepare` で行う（Issue #1・Q-D-001）。
+- リリースのタグを打つ commit にはビルドした `dist/` を含め、その commit では npm にビルドをさせない（Q-D-001）。
+- 利用者が打つ入れ方のコマンドは、リリースの作り方に依らず変わらない（Q-D-001）。
 - 前提は Node.js と git である（Issue #1）。
 - PC の形では、GitHub に `gh` コマンドのログインで入るので、`gh` も前提に足す（Q-S-011）。
 
-**slackbot のコマンドで設定・起動・常駐を行う**
+**spin-slackbot のコマンドで設定・起動・常駐を行う**
 
-- `slackbot init` は設定の雛形（`.env`・`channels.yml`）を `~/.config/slackbot/` に作る（Issue #1）。
+- `spin-slackbot init` は設定の雛形（`.env`・`channels.yml`）を `~/.config/slackbot/` に作る（Issue #1）。
 - 設定と秘密は、入れた先のフォルダに置かない（Issue #1）。
-- `slackbot start` は bot を起動する（Issue #1）。
-- `slackbot service install`・`uninstall` は PC で常に動かす設定を作り・消す（Issue #1）。
+- `spin-slackbot start` は bot を起動する（Issue #1）。
+- `spin-slackbot service install`・`uninstall` は PC で常に動かす設定を作り・消す（Issue #1）。
 - 常駐の設定は、入れたコマンドの場所を指し、入れ直した後も作り直せる（Issue #1）。
 - 常駐の仕組みは、macOS では launchd を使う（Issue #1）。
 
@@ -222,7 +226,7 @@
 - 続きの依頼が同じ課題に積まれる。
 - 再起動の後も依頼が通る。
 - 危ないことの確かめの結果が `safety/` に記録され、すべて防げている（防げないものは理由と対応を書く）。
-- 別の PC で `npm install -g github:spin-dd/slackbot#<タグ>`・`slackbot init`・設定を書く・`slackbot start` の手順だけで動く。
+- 別の PC で `npm install -g github:spin-dd/slackbot#<タグ>`・`spin-slackbot init`・設定を書く・`spin-slackbot start` の手順だけで動く。
 
 **クラウドの形は、Issue #2 の受け入れの条件を、講座の事情を除いて引く（Q-R-026）**
 
