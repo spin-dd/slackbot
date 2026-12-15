@@ -55,12 +55,24 @@
   - Verifier 1 パス目（dev-loop:dev-loop-verifier・sonnet）: 反証 0 件。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-114-verifier-1-20261215T025749Z.md`
   - /code-review 1 パス目（high）: 指摘 2 件。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-114-code-review-1-20261215T025807Z.md`（フォークの実行の結果で返った。ファイルは書かれていない場合あり）
   - 手順 4 への差し戻し: なし（Verifier の反証 0）。1 パス目の指摘対応: CR1-2 を直した（下の採否の表）
+- 2 パス目（起点 = 2 パス目の関門に渡した HEAD: 2394b240a7f06c7dfe08e1a3d4eef20a8d4658aa。2 パス目の指摘対応を始める直前の HEAD も同じ）:
+  - Verifier 2 パス目（dev-loop:dev-loop-verifier・sonnet）: 反証 2 件（R1・R2。どちらも受入基準を破らない）。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-114-verifier-2-20261215T030706Z.md`
+  - /code-review 2 パス目（high）: 指摘 7 件（nit 6・pre_existing 1）。報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-114-code-review-2-20261215T030706Z.md`
+  - 2 パス目で直した行: 0 件 → 狭いパス: 該当なし
+- 割り目（手順 6 の 2 パス目の前）: 割らない（cruise の周）。続けた。
 - 交絡を潰した手順: 実験なし（テストの陽性対照は下に書く）
 
 ```dev-loop-gates
 周の base: c3e583159ccef6fed37ef5c531f052778365966c
 関門: Verifier 1 bb560a32e32a67cb3d00739da7cb06760d9c0512 反証=0
 関門: /code-review 1 bb560a32e32a67cb3d00739da7cb06760d9c0512 指摘=2
+関門: Verifier 2 2394b240a7f06c7dfe08e1a3d4eef20a8d4658aa 反証=2
+関門: /code-review 2 2394b240a7f06c7dfe08e1a3d4eef20a8d4658aa 指摘=7
+関門: 狭いパス 該当なし
+受入基準: A1 満たす
+受入基準: A2 満たす
+受入基準: A3 満たす
+マージの反映: なし
 ```
 
 ## 既知の限界・決着済みの論点
@@ -78,3 +90,27 @@
 | V1 観察 2: `Uploaded` の前に wrangler が殺された（SIGKILL・OOM）が、サーバが適用済み | 示せない | 無し | 残課題（CR1-1 と同じ種類） |
 | V1 観察 3: 止める知らせを受けても code 0 なら成功の経路 | 示せない（既存の挙動） | 無し | 残課題 |
 | V1 素通りの変異 M5（`!("notFound" in deploy) &&` を除く） | 等価に近い（notFound の文に印が出ない） | 無し | 残課題（冗長な守り） |
+
+### 2 パス目の採否の表
+
+| 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- |
+| V2-R1: `--name` の値を設定から取ることを判別するテストが無い（fixture の name が既定値と同じで、固定値にする変異が素通り） | 示せる（変異が緑）が振る舞いは正しい | 無し | 残課題 |
+| V2-R2: `\bUploaded\b` は版を上げる前の `Uploaded N of M assets` などにも当たる（cli.js 62407 ほか） | 示せない（今の worker/wrangler.json に assets が無く、出ない） | 無し（向きは安全側） | 残課題 |
+| CR2-1: docstring と fixture の順番の説明が逆（本物は triggers の後に `Current Version ID:`。Cron で落ちると `Uploaded` だけ） | 示せない（本物は走らせない。cli.js を読んだだけ）。`Uploaded` だけでも印なので振る舞いは正しい | 無し | 残課題 |
+| CR2-2: `--name spin-slackbot（か` と全角括弧が名前に続き、語の選択で写すと名前が壊れる | 示せない（端末での選択の仕方による） | 無し | 残課題 |
+| CR2-3: `deployments list` は cwd の wrangler の設定の account_id を使う | 示せない | 無し | 残課題 |
+| CR2-4: `deployments list` は古い順で、いま動いている版は最後。`deployments status` のほうが直接 | 示せない | 無し（A1 は list を名指す） | 残課題 |
+| CR2-5: はじめての deploy の Ctrl-C でも「前の版のままかは分からない」と言い、「はじめてなら受付はまだ無い」を落とした | 偽の世界のテストの出力でだけ示せる | 無し | 残課題 |
+| CR2-6: 新しいテストの名前が C5-6 なのに、新しい版が動くことを確かめている | 示せない（名前の付け方の解釈） | 無し | 残課題 |
+| CR2-7（pre_existing）: 通信の失敗（印の前）でも Cloudflare が適用済みなら「前のまま」は誤り。A2(b) がそれを固める | 示せない（本物の Cloudflare） | 無し（A2 が求める） | 残課題（#113 の確かめで分かる） |
+
+## 手順 8
+
+- 受入基準の判定: A1・A2 は偽の wrangler のテストで満たし（陽性対照: 条件式を false で A1 の 6 本・true で A2 の 3 本・`--name` を外して 6 本が赤）、A3 は `npm run verify` が緑（470 pass）。本物の wrangler の出力の形は未証明（PR で人に回す）。
+- 切り分けの層: 戻す学びなし——#114 は PR #112 のコメントの手順どおりの 1 ファイルの直しで、切り方の問題は出なかった。
+- 焼き戻す学び: なし（CLAUDE.md に知らせの文の写しは無い）。
+- 振り分け（found-lines。直す線: 既定。周の途中の課題 = 台帳に足して直す）: 採否の表の残課題 15 行（1 パス目の 5 行・2 パス目の 9 行・V1 の素通りの変異 1 行）は全部「記録だけ」——どれも (a) 実物で失敗を示せないか（本物の Cloudflare・wrangler の振る舞い）、合成の試料（偽の世界）でだけ示せる。直すの行は 0 件。捨てる行は 0 件。
+- 形式検査: `formal-sync.py touched` は「触れたモデルは無い」（cloud-flow・decision-table・pc-flow は対応の無いモデル。この周はモデルの行為を実装していない——知らせの文だけ）。
+- この周の起票: 0 件
+- 効いた行: なし
