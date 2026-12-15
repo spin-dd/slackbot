@@ -104,6 +104,9 @@
   - 式を当て直した base（関門に渡す）: `git merge-base origin/main HEAD` = `a15c199c8e5b4109ba80ee18caf394328723d0f9`
 - 並行の周 #109（D1）の worktree は `docs/v1/shared/qa.csv` の Q-S-067・Q-D-101 の行と `CLAUDE.md` の受付の節の後ろを触っている（2026-12-15 時点の #109 のブランチ）。この周は qa.csv の末尾に Q-D-102 を足し、CLAUDE.md の G2 の項の末尾を書き換える——後からマージする側で隣り合う行の衝突がありうる（番号はぶつからない）。
 - 割り目（手順 4・手順 6）: 割らない（cruise の周）
+- 関門の 1 パス目（起点 = 1 パス目の関門に渡した HEAD: 7cbcbe605135d2d09b9c6c749d09428757a1a04f。base a15c199c8e5b4109ba80ee18caf394328723d0f9）:
+  - Verifier 1 パス目（dev-loop:dev-loop-verifier・sonnet）: 報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-105-verifier-1-20261215T053500Z.md`（実行中）
+  - /code-review 1 パス目（high）: 報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-105-code-review-1-20261215T053500Z.md`（実行中）
 
 ## 既知の限界・決着済みの論点
 
