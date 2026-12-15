@@ -127,7 +127,8 @@ Issue #103 の受入基準: 仕様のテストケース G1-1〜G1-35（33 件。
 - 割り目（2 パス目の前）: 割らない（cruise の周）。残っているのは手順 5 の当て直しと手順 6 の 2 パス目の両方。
 - 2 パス目の起点（関門に渡した HEAD）: `cf78ef3907588b1e8ee6e352323292a3270be387`（1 パス目の指摘対応の差分 `b476b18..cf78ef3`）。報告 Verifier `/private/tmp/claude-503/s/700913095005/scratchpad/gate-103-verifier-2-20261215T025033Z.md`・/code-review `/private/tmp/claude-503/s/700913095005/scratchpad/gate-103-code-review-2-20261215T025033Z.md`（値は `gate103-values-pass2.md`）。
 - Verifier 2 パス目（sonnet）: 反証 0 件（弱い所見 W1・W2）。/code-review 2 パス目（high）: 指摘 1 件（CR2-1）。採否は下の「2 パス目の採否の表」。
-- 狭いパスの起点（2 パス目の指摘対応を始める直前の HEAD）: `cf78ef3907588b1e8ee6e352323292a3270be387`。
+- 狭いパスの起点（2 パス目の指摘対応を始める直前の HEAD）: `cf78ef3907588b1e8ee6e352323292a3270be387`。終点（指摘対応の最後のコミット）: `7cf0459cbff614bcf06a2c370c98e4714097bcd5`。`npm test` 緑（488 件。CR2-1 のテストを 1 本足した）。陽性対照: 後から立った課題を記録に残す処理を外すと、足した G1-24 のテストが赤、戻すと緑（起点の cf78ef3 には記録に残す処理が無い）。
+- 狭いパス: Verifier（sonnet）報告 `/private/tmp/claude-503/s/700913095005/scratchpad/gate-103-narrow-1-20261215T030232Z.md`（値は `gate103-values-narrow.md`）。
 
 ## 既知の限界・決着済みの論点
 
