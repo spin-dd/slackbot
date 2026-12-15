@@ -34,6 +34,13 @@ interface WorkerVersion {
 interface World {
   /** deploy の最中に届く止める知らせ（Ctrl-C は前面の wrangler にも届き、wrangler は 130 で終わる。deploySpawnFails と一緒なら、知らせを受けた後に起動できない）。 */
   interruptDeploy?: "SIGINT" | "SIGTERM";
+  /** interruptDeploy の知らせを受けても、wrangler は deploy を終えて（新しい版に切り替えて）0 で終わる（Q-D-104 の C5-14）。 */
+  interruptedDeploySucceeds?: boolean;
+  /**
+   * wrangler deploy を呼ぶ前の段で止める知らせを届ける（Q-D-104 の C5-16）。auth.test は起動の検査の Slack への問い合わせ、
+   * --version・whoami は wrangler の版とログインの確かめのとき。
+   */
+  interruptBefore?: { at: "auth.test" | "--version" | "whoami"; signal: "SIGINT" | "SIGTERM" };
   /** 止める知らせの受け手（cloud deploy が置いたもの）。 */
   signalHandlers: ((signal: "SIGINT" | "SIGTERM" | "SIGHUP") => void)[];
   slack: "ok" | "down";
@@ -66,6 +73,11 @@ function newWorld(): World {
   };
 }
 
+/** 止める知らせを、いま置かれている受け手に渡す（受け手が無ければ何も起きない——本物なら node の既定で終わる）。 */
+function interrupt(world: World, signal: "SIGINT" | "SIGTERM"): void {
+  for (const h of [...world.signalHandlers]) h(signal);
+}
+
 class FakeHttp implements HttpClient {
   readonly calls: HttpRequest[] = [];
   constructor(private readonly world: World) {}
@@ -76,7 +88,10 @@ class FakeHttp implements HttpClient {
     if (req.url.startsWith("https://slack.com/api/")) {
       if (w.slack === "down") throw new Error("fetch failed");
       const method = req.url.slice("https://slack.com/api/".length);
-      if (method === "auth.test") return json(200, { ok: true, user: "mybot", user_id: "UBOT" });
+      if (method === "auth.test") {
+        if (w.interruptBefore?.at === "auth.test") interrupt(w, w.interruptBefore.signal);
+        return json(200, { ok: true, user: "mybot", user_id: "UBOT" });
+      }
       if (method.startsWith("chat.")) w.created++;
       return json(200, { ok: false, error: "unknown_method" });
     }
@@ -106,14 +121,16 @@ function fakeWrangler(world: World): FakeProcessRunner {
     if (call.command !== "wrangler") return { code: 127, stdout: "", stderr: `偽物が知らない呼び出し: ${call.command}` };
     if (!w.installed) throw Object.assign(new Error("spawn wrangler ENOENT"), { code: "ENOENT" });
     const a = call.args;
+    if (world.interruptBefore !== undefined && world.interruptBefore.at === a[0]) interrupt(world, world.interruptBefore.signal);
     if (a[0] === "--version") return { code: 0, stdout: `${w.version}\n`, stderr: "" };
     if (a[0] === "whoami" && a[1] === "--json") {
       return w.loggedIn ? { code: 0, stdout: JSON.stringify({ loggedIn: true, authType: "OAuth Token", email: "x@example.com" }), stderr: "" } : { code: 1, stdout: JSON.stringify({ loggedIn: false }), stderr: "" };
     }
     if (a[0] === "deploy") {
       if (world.deploySpawnFails === true) {
-        // 止める知らせも届く形は、起動を試みる前（一時のフォルダを書いている間など）に cloud deploy が知らせを受け、その後に起動できない（起動できなかった wrangler には届かない）。
-        if (world.interruptDeploy !== undefined) for (const h of [...world.signalHandlers]) h(world.interruptDeploy);
+        // 止める知らせも届く形は、wrangler deploy を呼んで起動しようとしているあいだに cloud deploy が知らせを受け、その後に起動できない（起動できなかった wrangler には届かない）。
+        // 呼ぶ前（一時のフォルダを書いている間など）に受けたら、cloud deploy は wrangler deploy を呼ばない（Q-D-104 の C5-15）。
+        if (world.interruptDeploy !== undefined) interrupt(world, world.interruptDeploy);
         throw Object.assign(new Error("spawn wrangler ENOENT"), { code: "ENOENT" });
       }
       const configPath = String(a[a.indexOf("--config") + 1]);
@@ -128,8 +145,8 @@ function fakeWrangler(world: World): FakeProcessRunner {
         dir: String(call.options?.cwd ?? ""),
       });
       if (world.interruptDeploy !== undefined) {
-        for (const h of [...world.signalHandlers]) h(world.interruptDeploy);
-        return { code: 130, stdout: "", stderr: "" };
+        interrupt(world, world.interruptDeploy);
+        if (world.interruptedDeploySucceeds !== true) return { code: 130, stdout: "", stderr: "" };
       }
       if (!w.loggedIn) return { code: 1, stdout: "", stderr: "✘ [ERROR] Not logged in." };
       if (w.failDeploy) return { code: 1, stdout: "Uploading...", stderr: "✘ [ERROR] A request to the Cloudflare API failed. (network)" };
@@ -476,7 +493,96 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   });
 }
 
-test("C5-7: クラウドの形で webhook の鍵が空なら、webhook の鍵を名指して止まり、何も載せない", async (t) => {
+/** 成功として出す受付の URL の行（C5-1 の出力）。 */
+const SUCCESS = /受付を deploy した|Slack のアプリの送信先|GitHub の webhook/;
+/** wrangler deploy を呼ぶ前に止める知らせを受けたときの知らせ（Q-D-104）。 */
+const HALTED = (signal: string) => new RegExp(`止める知らせ（${signal}）を受けたので、wrangler deploy を呼ばずに、受付に何も載せずに止まった`);
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  test(`C5-14: deploy の最中に止める知らせ（${signal}）を受けたが wrangler deploy は 0 で終わると、受付の URL を出さず、前の版のままかは分からないと知らせて 0 以外で終わる`, async (t) => {
+    const { world, home } = await withRunningWorker(t);
+    world.interruptDeploy = signal;
+    world.interruptedDeploySucceeds = true;
+    const r = await deploy(t, home, world);
+    // 場面が作れている: wrangler deploy を呼び、その最中に止める知らせを受け、wrangler は新しい版に切り替えて 0 で終わった。
+    assert.equal(deployCalls(r).length, 1);
+    assert.equal(reacts(world.current, "C0000000001", "U0000000OLD"), false, "偽の Cloudflare では新しい版が動いている");
+    assert.notEqual(r.code, 0);
+    assert.doesNotMatch(r.stdout, SUCCESS);
+    assert.ok(!r.stdout.includes(world.wrangler.url) && !r.stderr.includes(world.wrangler.url), "受付の URL を出した");
+    assert.match(r.stderr, new RegExp(`止める知らせ（${signal}）を受けた`));
+    assert.match(r.stderr, UNSURE);
+    assert.match(r.stderr, LIST);
+    assert.doesNotMatch(r.stderr, KEPT);
+    assert.deepEqual(readdirSync(r.tmpRoot), []);
+  });
+
+  test(`C5-15: 設定と秘密を一時のフォルダに書いているあいだに止める知らせ（${signal}）を受けると、wrangler deploy を呼ばず、何も載せずに止まったと知らせて 0 以外で終わり、一時のフォルダが残らない`, async (t) => {
+    const { world, home, before } = await withRunningWorker(t);
+    const real = await createNodeDeployFs();
+    let made: string | undefined;
+    let written = 0;
+    const fs: DeployFs = {
+      ...real,
+      makeTempDir: async (root) => (made = await real.makeTempDir(root)),
+      writeFile: async (path, text, mode) => {
+        await real.writeFile(path, text, mode);
+        written++;
+        if (path.endsWith("secrets.json")) interrupt(world, signal);
+      },
+    };
+    const r = await deploy(t, home, world, { fs });
+    // 場面が作れている: 一時のフォルダに秘密まで書いたところで知らせを受けた。
+    assert.ok(written >= 1, "一時のフォルダに書く段まで進んでいない");
+    assert.notEqual(r.code, 0);
+    assertNothingDeployed(r, world, before);
+    assert.match(r.stderr, HALTED(signal));
+    assert.doesNotMatch(r.stderr, UNSURE);
+    assert.doesNotMatch(r.stdout, SUCCESS);
+    assert.ok(made !== undefined && !existsSync(made), "一時のフォルダが残った");
+    assert.deepEqual(readdirSync(r.tmpRoot), []);
+  });
+}
+
+const BEFORE_STAGES: { name: string; at: "auth.test" | "--version" | "whoami" | "makeTempDir" }[] = [
+  { name: "起動の検査（Slack への問い合わせ）", at: "auth.test" },
+  { name: "wrangler の版の確かめ", at: "--version" },
+  { name: "wrangler のログインの確かめ", at: "whoami" },
+  { name: "一時のフォルダを作る", at: "makeTempDir" },
+];
+
+for (const stage of BEFORE_STAGES) {
+  test(`C5-16: wrangler deploy を呼ぶ前の段（${stage.name}）で止める知らせを受けると、wrangler deploy を呼ばず、何も載せずに止まったと知らせて 0 以外で終わる`, async (t) => {
+    const { world, home, before } = await withRunningWorker(t);
+    const real = await createNodeDeployFs();
+    let made: string | undefined;
+    let options: { fs?: DeployFs } = {};
+    if (stage.at === "makeTempDir") {
+      options = {
+        fs: {
+          ...real,
+          makeTempDir: async (root) => {
+            made = await real.makeTempDir(root);
+            interrupt(world, "SIGINT");
+            return made;
+          },
+        },
+      };
+    } else {
+      world.interruptBefore = { at: stage.at, signal: "SIGINT" };
+    }
+    const r = await deploy(t, home, world, options);
+    assert.notEqual(r.code, 0);
+    assertNothingDeployed(r, world, before);
+    assert.match(r.stderr, HALTED("SIGINT"));
+    assert.doesNotMatch(r.stderr, UNSURE);
+    assert.doesNotMatch(r.stdout, SUCCESS);
+    if (made !== undefined) assert.ok(!existsSync(made), "一時のフォルダが残った");
+    assert.deepEqual(readdirSync(r.tmpRoot), []);
+  });
+}
+
+test("C5-7:クラウドの形で webhook の鍵が空なら、webhook の鍵を名指して止まり、何も載せない", async (t) => {
   const world = newWorld();
   const home = tempHome(t, { "cloud/.env": CLOUD_ENV.replace(`GITHUB_WEBHOOK_SECRET=${SECRETS.GITHUB_WEBHOOK_SECRET}`, "GITHUB_WEBHOOK_SECRET="), "cloud/channels.yml": CLOUD_CHANNELS });
   const r = await deploy(t, home, world);
