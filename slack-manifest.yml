@@ -1,0 +1,30 @@
+# PC の形の Slack のアプリの manifest（README の「PC の形の導入」）。
+# Slack の「Create New App」→「From an app manifest」に、このファイルの中身を貼ってアプリを作る。
+# Socket Mode でつなぐので、公開の URL（送信先の URL）は要らない。受けるのは bot へのメンション（app_mention）だけ。
+# bot の権限は 4 つだけ: app_mention を受ける app_mentions:read・スレッドに返す chat:write・
+# チャンネルへの参加を確かめる channels:read（公開のチャンネル）と groups:read（非公開のチャンネル）。
+_metadata:
+  major_version: 1
+display_information:
+  name: spin-slackbot
+  description: Slack の依頼を GitHub の課題にして Claude Code に対応させる bot（PC の形）
+features:
+  bot_user:
+    display_name: spin-slackbot
+    always_online: false
+oauth_config:
+  scopes:
+    bot:
+      - app_mentions:read
+      - chat:write
+      - channels:read
+      - groups:read
+settings:
+  event_subscriptions:
+    bot_events:
+      - app_mention
+  interactivity:
+    is_enabled: false
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false

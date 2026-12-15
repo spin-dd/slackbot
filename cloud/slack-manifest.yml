@@ -1,0 +1,31 @@
+# クラウドの形の Slack のアプリの manifest（README の「クラウドの形の導入」）。
+# PC の形とは別のアプリ（別の名前の bot）にする。メンションされた bot だけが依頼を受ける。
+# 貼る前に request_url の YOUR_SUBDOMAIN を、自分の Cloudflare の workers.dev のサブドメインに書き換える
+# （spin-slackbot cloud deploy が知らせる受付の URL と同じ値。deploy の後に Slack のアプリの画面で URL を確かめさせる）。
+# 受けるのは bot へのメンション（app_mention）だけ。bot の権限は PC の形と同じ 4 つだけ。
+_metadata:
+  major_version: 1
+display_information:
+  name: spin-slackbot-cloud
+  description: Slack の依頼を GitHub の課題にして GitHub Actions の Claude Code に対応させる bot（クラウドの形）
+features:
+  bot_user:
+    display_name: spin-slackbot-cloud
+    always_online: false
+oauth_config:
+  scopes:
+    bot:
+      - app_mentions:read
+      - chat:write
+      - channels:read
+      - groups:read
+settings:
+  event_subscriptions:
+    request_url: https://spin-slackbot.YOUR_SUBDOMAIN.workers.dev/
+    bot_events:
+      - app_mention
+  interactivity:
+    is_enabled: false
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false

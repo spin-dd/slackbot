@@ -111,6 +111,13 @@ CI（`.github/workflows/ci.yml`）も同じ形で回す: PR と main への push
 - **本物の Cloudflare に繋がない。** `wrangler deploy`・`wrangler dev --remote`・本物のトークンでの API の呼び出しを、テストでも手元の確かめでもしない（deploy は利用者が `spin-slackbot cloud deploy` で行う）。
 - **秘密（`SLACK_BOT_TOKEN`・`SLACK_SIGNING_SECRET`・`GITHUB_TOKEN`・`GITHUB_WEBHOOK_SECRET`）は Worker の secrets で渡し、受付のコードと `wrangler` の設定ファイルに書かない。** 読む口は `worker/src/env.ts` の `readSecrets`。`wrangler` の設定ファイル（`wrangler.toml`・`wrangler.json`・`wrangler.jsonc`。`worker/wrangler.json` を含む）に秘密の名前の値かトークンの形の値があると `test/worker/secrets.test.ts` が落ちる。wrangler の手元の秘密のファイル（`.dev.vars`）は `.gitignore` に入れてある。
 
+### 配るもの（D1）
+
+- **置き場所**: README（`README.md`）・`.env.example` と `cloud/.env.example`・Slack のアプリの manifest（PC の形 `slack-manifest.yml`・クラウドの形 `cloud/slack-manifest.yml`）・作業のリポジトリに置く workflow の雛形（`cloud/workflow/slackbot.yml`）・危ないことの確かめの記録（`safety/`）。中身は `test/d1.test.ts`（D1-1〜D1-11）が仕様と比べる。
+- **workflow の雛形はこのリポジトリの `.github/workflows/` に置かない**（置くとこのリポジトリで動く）。雛形の `run-name`・起動のイベント・ファイルの名前は `worker/src/workflow.ts` の `WORK_RUN_NAME`・`WORK_RUN_EVENT`・`WORK_WORKFLOW_PATH` と同じにする——片方を直したらもう片方も直す（D1-3 のテストが比べる）。
+- README の用語の表は用語集（`docs/v1/shared/glossary.csv`）の意味のまま写す（D1-4 のテストが比べる）。README の「設定の欄」の節の `### PC の形`・`### クラウドの形` は C1-7 のテストが最初に当たった見出しで読むので、ほかの節で同じ見出しを使わない。
+- `safety/` の結果の欄は人が本物の Slack で試して書く（テストで代えられない。欄の行と列は消さない）。
+
 ### マージの扱い
 
 - デプロイは無い。GitHub Actions は verify を回す CI（`.github/workflows/ci.yml`）だけで、デプロイ・公開・外への送信はしない。
