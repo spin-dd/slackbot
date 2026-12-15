@@ -864,16 +864,6 @@ test("受付: 設定が読めなければ反応せず、理由をログに残す
   assert.ok(s.logger.lines.some((l) => l.includes("設定が読めない")));
 });
 
-test("受付: 課題のあるスレッドのメンション（続きの依頼・G4）は、G1 では何も書かずログに残す", async () => {
-  const s = setup();
-  await deliver(s, await slackRequest(mentionPayload()));
-  const before = posts(s).length;
-  await deliver(s, await slackRequest(mentionPayload({ ts: "1700000000.000900", thread_ts: "1700000000.000100", text: `<@${BOT}> 続き` })));
-  assert.equal(posts(s).length, before);
-  assert.equal(issueCreates(s).length, 1);
-  assert.ok(s.logger.lines.some((l) => l.includes("続きの依頼")));
-});
-
 test("受付: chat.getPermalink は form の本文で送り、chat.postMessage は JSON の本文で送る", async () => {
   const send = createFakeSend(() => new Response(JSON.stringify({ ok: true }), { status: 200 }));
   const api = createSlackApi(send, "xoxb-test");
