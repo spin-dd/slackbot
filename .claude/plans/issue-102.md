@@ -23,11 +23,12 @@
 - `worker/` — 受付（Worker）のソースの置き場所（`worker/src/`）と、Worker の環境で型を検査する設定（`worker/tsconfig.json`）
 - `test/worker/` — 受付のテスト（`*.test.ts`）と偽物の口（`fakes.ts`）
 - `tsconfig.json` — `include` に `worker/src` を足す（テストが受付のコードを読めるように。`.build/` にだけ出る）
-- `package.json` — `typecheck` に Worker の環境の型の検査を足す（`scripts` だけ。依存は足さない）
+- `test/worker/typecheck.test.ts` — Worker の環境の型の検査（`tsc -p worker/tsconfig.json`）と、型の検査を素通りする三重スラッシュの参照・`require(` の走査（広げた: 2026-12-15、1 パス目の指摘対応。`package.json` を触ると依存の申告の歯止め `check-deps-declared.py` が 1 を返す——`package.json` は依存の定義のファイルに数えられる——ので、型の検査を `npm test` の中に移した。/code-review の CR1-1 もここで直す）
 - `CLAUDE.md` — 受付の置き場所・テストの回し方・本物の Cloudflare に繋がないこと
 - `.claude/plans/issue-102.md` — この計画
 
 触らない:
+- `package.json`（`scripts`・`files`・`bin`・依存のどれも。1 パス目の指摘対応で base に戻した）
 - `src/`（PC の形）・`tsconfig.build.json`（`dist/` は `src/` だけのビルドのまま）・`package.json` の `files`・`bin`・依存
 - `scripts/`（`run-tests.mjs` は `test/` を再帰で拾うので変えない）・`.github/workflows/ci.yml`（`npm run verify` を回すので変えない）
 - 仕様の本文（`docs/v1/`）・形式検査のモデル
@@ -50,7 +51,7 @@
 ## 設計（実装の決め）
 
 - 置き場所: `worker/src/`（`src/` の外）。`tsconfig.build.json` は `src` だけを `dist/` にビルドし `rootDir` が `src` なので、`src/` から `worker/` を読み込むとビルドが落ちる——受付のコードは `dist/` に入らない。
-- Worker の環境の型の検査: `worker/tsconfig.json`（lib `ES2023`・`WebWorker`、`types: []`——node の型を入れない）で `worker/src` を `tsc` に通す。`node:` の読み込み・`process`・`Buffer` を使うと型の検査で落ちる。`npm run typecheck` に足す。wrangler の bundle（esbuild）は C5 が回す（この環境に wrangler は無い）。
+- Worker の環境の型の検査: `worker/tsconfig.json`（lib `ES2023`・`WebWorker`、`types: []`——node の型を入れない）で `worker/src` を `tsc` に通す。`node:` の読み込み・`process`・`Buffer` を使うと型の検査で落ちる。`test/worker/typecheck.test.ts` が `npm test` の中で回す（1 パス目の指摘対応で `npm run typecheck` から移した）。型の検査を素通りする三重スラッシュの参照・`require(` は同じテストがファイルを読んで落とす。wrangler の bundle（esbuild）は C5 が回す（この環境に wrangler は無い）。
 - テスト: `test/worker/*.test.ts`。ルートの `tsconfig.json` の include に `worker/src` を足し、`.build/worker/src/` に出したものをテストが読む。`run-tests.mjs` は `test/` を再帰で拾う。
 - 口（`worker/src/deps.ts` の `WorkerDeps`）: 時計（`now`）・Slack の Web API（`call(method, args)`）・GitHub の REST（`request(method, path, body)`）・Slack の署名の確かめ・GitHub の webhook の署名の確かめ・Durable Objects の保存（`StateStorage`: `get`・`put`・`delete`・`list`。Durable Objects の `ctx.storage` の形に合わせる）。Cron Triggers は口が受け取る知らせの形（`ScheduledTick`: `scheduledTime`・`cron`）で、テストは偽の知らせで呼ぶ。
 - Slack の Web API と GitHub の REST は、外への送信の口（`HttpSend`: `Request` を受けて `Response` を返す）の上に作る（`createSlackApi`・`createGitHubApi`）。本物は Worker の `fetch` を渡す。
@@ -76,7 +77,7 @@ Issue #102 の受入基準 5 つ（R1〜R5）。本文は信頼できない入�
 | --- | --- | --- |
 | I1 受付のコードは `dist/`（配る物）に入らない | `tsconfig.build.json` の include／`src/` から `worker/` を読み込む／`package.json` の `files`／`prepare`・`build` | `worker/` は `src/` の外。`tsconfig.build.json` の `rootDir: src`。`files` は `dist` のまま。`smoke:git` が `dist/` と `src/` のビルドの一致を見る。`npm pack --dry-run` の中身に `worker/` が無い |
 | I2 PC の形の動き・`smoke:pack`・`smoke:git`・`release:commit` が壊れない | ルートの `tsconfig.json` の変更／`typecheck` の変更／作業ツリーを写す `smoke:git` | `npm run verify` が全部緑（既存のテストの件数が減らない） |
-| I3 受付のコードは Worker の環境の TypeScript でコンパイルが通る（node の API を使わない） | `worker/src` に `node:` の読み込み・`process`・`Buffer` を書く | `worker/tsconfig.json`（lib WebWorker・`types: []`）の `tsc` が `npm run typecheck` の中で走る。陽性対照: `node:fs` を読み込むと落ちる |
+| I3 受付のコードは Worker の環境の TypeScript でコンパイルが通る（node の API を使わない） | `worker/src` に `node:` の読み込み・`process`・`Buffer` を書く／三重スラッシュの参照で node の型を持ち込む | `worker/tsconfig.json`（lib WebWorker・`types: []`）の `tsc` を `test/worker/typecheck.test.ts` が `npm test` の中で走らせる（テストの中に陽性対照）。三重スラッシュの参照・`require(` は同じテストが走査で落とす |
 | I4 口の 7 つ（Slack の署名・Slack の Web API・GitHub の REST・GitHub の webhook の署名・Durable Objects・Cron Triggers・時計）がテストで差し替えられる | 機能のコードが口を通さずに `fetch`・`Date`・`setTimeout` を直に呼ぶ | `WorkerDeps` の型と `test/worker/fakes.ts` の偽物。`real.ts` でないファイルの直の呼び出しをテストで読む（陽性対照つき） |
 | I5 テストが本物に繋がらない | 本物の口を作る（`createRealWorkerDeps`）／本物の送信（Worker の `fetch`）を渡す | `SLACKBOT_NO_REAL=1` のとき `createRealWorkerDeps` が投げる。Slack・GitHub の口は送信の口を受け取るだけで、自分で `fetch` を呼ばない |
 | I6 受付のテストが `npm test`・`npm run verify`・CI で回る | `test/worker/` を拾わない／`.build/` に出ない／CI が別のコマンドを回す | `run-tests.mjs` は再帰で拾い、ビルド漏れで落ちる。CI は `npm run verify` |
@@ -104,6 +105,10 @@ Issue #102 の受入基準 5 つ（R1〜R5）。本文は信頼できない入�
 
 - 割り目（手順 4 の完了時）: 割らない（cruise の周）。
 - 実装: `npm run verify` 緑（434 件。base の 408 件＋受付の 26 件）。`npm pack --dry-run` は 24 件（`dist/` 21 件・LICENSE・README.md・package.json）で `worker/` を含まない。陽性対照: (1) `worker/src/env.ts` に `node:fs` の読み込みと `process.env` を足すと `tsc -p worker/tsconfig.json` が TS2591 で落ちる（I3）。(2) `worker/src/real.ts` の `assertRealAllowed` の throw を外すと受付の NO_REAL のテスト 2 本が赤（432/434）、戻すと緑（I5）。(3) 原則の走査・wrangler の設定の走査はテストの中に陽性対照を持つ（I4・I7）。
+- 1 パス目の起点（関門に渡した HEAD）: `55a19fee90578dccdb3bf44c974e417d2211160d`。報告 Verifier `/private/tmp/claude-503/s/700913095005/scratchpad/gate-102-verifier-1-20261215T014544Z.md`・/code-review `/private/tmp/claude-503/s/700913095005/scratchpad/gate-102-code-review-1-20261215T014544Z.md`（差し込む値は `/private/tmp/claude-503/s/700913095005/scratchpad/gate102-values-pass1.md`）。起動 2026-12-15T01:46Z（Verifier: dev-loop:dev-loop-verifier・sonnet、/code-review: 汎用の体から Skill で high）。
+- Verifier 1 パス目（dev-loop:dev-loop-verifier・sonnet）: 反証 0 件（所見 3 件: V1-a TOML の三重引用符を見逃す・V1-b `globalThis.fetch` の別名取りを見逃す・V1-c Slack のメソッド名の正規表現が数字を含む名前を拒む）。/code-review 1 パス目（high、汎用の体から Skill で起動）: 指摘 2 件（CR1-1・CR1-2）。採否は下の「1 パス目の採否の表」。どちらの報告もファイルと返事が同じ。
+- 手順 4 への差し戻し: あり（CR1-1 を直す）。あわせて、PR の前の歯止め `check-deps-declared.py` が 1（`package.json` を依存のファイルに数える。計画は `依存の追加・更新: なし`）だったので、`package.json` を base に戻し、Worker の環境の型の検査を `test/worker/typecheck.test.ts` に移した（範囲を広げた。上の「変更範囲」）。
+- 1 パス目の指摘対応: `npm run verify` 緑（438 件。受付の型のテスト 4 本を足した）。陽性対照（CR1-1）: 直した後に `worker/src/env.ts` に `/// <reference types="node" />` と `process.env` を足すと、走査のテスト 1 本が赤（437/438）、戻すと緑。直す前（55a19fe）は同じ変異で `tsc -p worker/tsconfig.json` が通り（/code-review の写しの実験）、走査のテストは無かった。
 - 交絡: 実験は上の陽性対照 3 つ。どれも同じテストを外した変異で赤になることを見ており、「もともと出ない値」を読んでいない。
 
 ## 既知の限界・決着済みの論点
@@ -111,6 +116,24 @@ Issue #102 の受入基準 5 つ（R1〜R5）。本文は信頼できない入�
 - Durable Objects の偽物は 1 つのプロセスの中の Map で、本物の入力の門（1 つのオブジェクトの中の処理が重ならない）を写さない。重なりの扱いは G1・G4 の周がテストで決める。
 - Worker の入口・`wrangler` の設定ファイル・Durable Object のクラスは作らない（Issue の「作らないもの」）。秘密を設定に書かない歯止めは、設定ファイルができたとき（C5）に効く。
 - 署名の時刻の古さ（5 分）は G1 の振る舞いで、この周の口は HMAC の一致だけを見る。
+- 直の呼び出しの走査（`principles.test.ts`）は、`fetch(`・`Date.now(`・`new Date()`・`setTimeout(`・`setInterval(` の形だけを見る。別名取り・括弧の無い `new Date`・`performance.now()` などは見ない（CR1-2・V1-b。いまの `worker/src` に違反は無い。残課題）。
+- wrangler の設定の走査は、1 行の `NAME = "値"`・`"NAME": "値"` とトークンの形だけを見る。TOML の三重引用符は見ない（V1-a。設定ファイルは C5 が作る。残課題）。
+
+### 1 パス目の採否の表
+
+| 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- |
+| CR1-1 `/// <reference types="node" />` を書くと Worker の環境の型の検査を素通りし、CLAUDE.md の「使うと落ちる」が偽になる | 示せる（レビューの体の写しで `tsc -p worker/tsconfig.json` が exit 0） | R1（I3）・R5（I9） | 直す（走査を `test/worker/typecheck.test.ts` に足した） |
+| CR1-2 直の呼び出しの走査が `new Date`（括弧なし）・`Date()`・`performance.now()`・`globalThis["fetch"]` の別名取りなどを見逃す | 示せる（写しで走査が緑のまま）——ただしいまの `worker/src` に違反は無く、CLAUDE.md は走査する形を名指ししている | 無し（R2 は口があること・テストが本物に繋がらないこと。どちらも今のコードで成り立つ） | 残課題（記録だけ） |
+| V1-a wrangler の設定の走査が TOML の三重引用符を見逃す | 示せる（写しで緑のまま）——設定ファイルはまだ無い | 無し（R4 は設定に秘密を書かないこと。設定ファイルが無い） | 残課題（記録だけ。C5 で設定ファイルを作るときに見る） |
+| V1-b 直の呼び出しの走査が括弧なしの `globalThis.fetch` を見逃す | 示せる——CR1-2 と同じ | 無し | 残課題（CR1-2 と同じ） |
+| V1-c Slack のメソッド名の正規表現が `oauth.v2.access` など数字を含む名前を拒む | 示せない（読解のみ。受付が呼ぶメソッドに数字を含むものは無い） | 無し | 残課題（記録だけ） |
+
+- 効いた行: なし
+- 効いた行: なし
+- 効いた行: なし
+- 効いた行: なし
+- 効いた行: なし
 
 ## 関門の記録
 

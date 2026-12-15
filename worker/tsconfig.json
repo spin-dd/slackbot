@@ -1,6 +1,6 @@
 {
-  // 受付（クラウドの形の Worker）のソースを、Worker の環境の型で検査する（npm run typecheck が回す）。
-  // node の型を入れない（types: []）ので、node: の読み込み・process・Buffer を使うと落ちる。
+  // 受付（クラウドの形の Worker）のソースを、Worker の環境の型で検査する（test/worker/typecheck.test.ts が npm test の中で回す）。
+  // node の型を入れない（types: []）ので、node: の読み込み・process・Buffer を使うと落ちる（三重スラッシュの参照は同じテストがファイルを読んで落とす）。
   // 受付のコードは src/ の外に置き、配る物（dist/。tsconfig.build.json は src だけ）に入れない。bundle は wrangler がする（C5）。
   "compilerOptions": {
     "target": "ES2023",
