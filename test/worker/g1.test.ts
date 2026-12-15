@@ -554,6 +554,33 @@ test("G1-24: 発言へのリンクの取得で止まっている間に見回り�
   assert.equal(r.issue?.number, 101);
 });
 
+test("G1-24: 前の回と受け付け直した回がどちらも発言へのリンクの取得で止まり、前の回が先に戻っても、前の回は課題を立てない（#119）", async () => {
+  const s = setup();
+  const gates: Array<() => void> = [];
+  s.deps.slack.respond = async (call) => {
+    if (call.method === "chat.getPermalink") await new Promise<void>((resolve) => gates.push(resolve));
+    return slackBehavior(call);
+  };
+  const h = await s.receptionist.handle(await slackRequest(mentionPayload()));
+  const after = h.after!();
+  await settle();
+  s.deps.clock.advance(3601 * 1000);
+  await s.receptionist.patrol(scheduledTick(s.deps.clock));
+  const h2 = await s.receptionist.handle(await slackRequest(mentionPayload(), { timestamp: String(Math.floor(s.deps.clock.now().getTime() / 1000)) }));
+  const after2 = h2.after!();
+  await settle();
+  assert.equal(gates.length, 2);
+  gates[0]!(); // 前の回が先に戻る（記録は受け付け直した回の「受け付けた」のまま）
+  await after;
+  assert.equal(issueCreates(s).length, 0, "前の回は課題を立てない");
+  gates[1]!();
+  await after2;
+  assert.equal(issueCreates(s).length, 1);
+  const r = await requestRecord(s);
+  assert.equal(r.state, "作業中");
+  assert.equal(r.issue?.number, 101);
+});
+
 test("G1-24: 課題を立てている間に見回りが失敗にし、課題が立つ前に同じ発言が送り直されたら受け付け直し、後から立った課題は記録せず失敗の文だけを書く（Q-D-101・#119）", async () => {
   const s = setup();
   let release!: () => void;
