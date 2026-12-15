@@ -3,7 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as pc from "../../src/accept.js";
+import * as pcr from "../../src/result.js";
 import { slackTimestampFresh } from "../../worker/src/reception.js";
+import * as wkr from "../../worker/src/result.js";
 import * as wk from "../../worker/src/text.js";
 
 const PIECES = [
@@ -63,4 +65,34 @@ test("I13: 署名の時刻の差の境目（乱数の 2000 例。300 秒ちょ�
   assert.equal(slackTimestampFresh("1700000000", 1_699_999_700_000), true);
   assert.equal(slackTimestampFresh("1700000000", 1_699_999_699_999), false);
   for (const bad of [null, "", "abc", "1700000000.5", "-1", " 1700000000"]) assert.equal(slackTimestampFresh(bad, 1_700_000_000_000), false, String(bad));
+});
+
+const SUMMARY_PIECES = [
+  "[slackbot-summary]", " [slackbot-summary] ", "[slackbot-summary]x", "\n", "\r\n", "\n\n", " ", "\t", "　", "#", "## 見出し", "**太字**",
+  "<", "&", "\\", "\\<", "<!channel>", "&amp;", "a", "結果", "😀", "𠮷", "- 箇条", "`code`", "[x](y)",
+];
+
+function randomBody(maxPieces: number): string {
+  const n = Math.floor(Math.random() * maxPieces);
+  let s = "";
+  for (let i = 0; i < n; i++) s += SUMMARY_PIECES[Math.floor(Math.random() * SUMMARY_PIECES.length)];
+  return s;
+}
+
+test("G3: 受付の返信の文（要約の 3 行・逃がし方・1 行目・全文・文字の数）は PC の形の F3 と同じ（乱数の 2000 例）", () => {
+  for (let i = 0; i < 2000; i++) {
+    const body = randomBody(i % 10 === 0 ? 200 : 40);
+    const lines = wkr.summaryLines(body);
+    assert.deepEqual(lines, pcr.summaryLines(body), JSON.stringify(body));
+    assert.ok(lines.length <= wkr.SUMMARY_LINES);
+    for (const line of lines) assert.equal(wkr.escapeSummaryLine(line), pcr.escapeSummaryLine(line), JSON.stringify(line));
+    const url = `https://github.com/o/r/issues/1#issuecomment-${i}`;
+    const issue = i % 2 === 0 ? { number: i + 1, url: `https://github.com/o/r/issues/${i + 1}` } : undefined;
+    const head = wkr.resultHeadline(url, issue);
+    assert.equal(head, pcr.resultHeadline(url, issue));
+    assert.equal(wkr.resultReplyText(head, lines), pcr.resultReplyText(head, lines));
+    assert.equal(wkr.codePoints(body), pcr.codePoints(body));
+  }
+  assert.equal(wkr.RESULT_REPLY_LIMIT, pcr.RESULT_REPLY_LIMIT);
+  assert.equal(wkr.SUMMARY_LINES, pcr.SUMMARY_LINES);
 });

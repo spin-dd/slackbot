@@ -40,6 +40,22 @@ test("受付: 陽性対照——SLACKBOT_NO_REAL が無ければ本物の口を�
   assert.ok(deps.clock.now() instanceof Date);
 });
 
+test("受付: 本物の時計の sleep は待ってから返し、取り消されたらすぐ返す", async () => {
+  const clock = createRealClock({});
+  const t0 = performance.now();
+  await clock.sleep(20);
+  assert.ok(performance.now() - t0 >= 15, "待つ");
+  const stop = new AbortController();
+  const t1 = performance.now();
+  const waiting = clock.sleep(60_000, stop.signal);
+  stop.abort();
+  await waiting;
+  assert.ok(performance.now() - t1 < 5_000, "取り消したら待たない");
+  const aborted = new AbortController();
+  aborted.abort();
+  await clock.sleep(60_000, aborted.signal);
+});
+
 test("受付: 本物の口は秘密が欠けていると作らず、欠けた名前を知らせる", () => {
   assert.throws(
     () => createRealWorkerDeps({ env: { ...SECRETS, GITHUB_TOKEN: "" }, storage: new FakeStateStorage() }, {}),

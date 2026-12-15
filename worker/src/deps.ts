@@ -6,6 +6,11 @@
 /** 時計。受付の時計の時刻。 */
 export interface Clock {
   now(): Date;
+  /**
+   * ms ミリ秒待つ（G3 の読み直し・送り直しの間と、1 回の呼び出しを打ち切る期限）。
+   * signal が取り消されたら待つのをやめて、すぐに返す（期限に使った待ちを、決着した後に残さない）。
+   */
+  sleep(ms: number, signal?: AbortSignal): Promise<void>;
 }
 
 /** 外への送信（HTTP）。本物は Worker の fetch を渡す。Slack と GitHub の口はこの上に作る。 */

@@ -16,14 +16,51 @@ import type {
   WorkerDeps,
 } from "../../worker/src/deps.js";
 
+/**
+ * 偽の時計。sleep は実時間を使わない:
+ * - autoSleep が真（既定）なら、次の setImmediate で時計を ms 進めて返す（その前に取り消されたら進めずに返す）。
+ *   その間に決着する偽物の呼び出し（マイクロタスクで返るもの）は、期限より先に決着する。
+ * - 偽なら、advance で時計が期限を越えるまで返さない（決着しない呼び出しと期限の順をテストが決める）。
+ */
 export class FakeClock implements Clock {
+  autoSleep = true;
+  /** sleep に渡された長さ（呼ばれた順）。 */
+  readonly sleeps: number[] = [];
+  private pending: Array<{ until: number; resolve: () => void }> = [];
   constructor(private current: Date) {}
   now(): Date {
     return new Date(this.current);
   }
-  /** 時計を進める（実時間を使わない）。 */
+  /** 時計を進める（実時間を使わない）。期限を越えた手動の待ちを返す。 */
   advance(ms: number): void {
     this.current = new Date(this.current.getTime() + ms);
+    const now = this.current.getTime();
+    const due = this.pending.filter((p) => p.until <= now);
+    this.pending = this.pending.filter((p) => p.until > now);
+    for (const p of due) p.resolve();
+  }
+  sleep(ms: number, signal?: AbortSignal): Promise<void> {
+    this.sleeps.push(ms);
+    return new Promise<void>((resolve) => {
+      if (signal?.aborted === true) return resolve();
+      if (this.autoSleep) {
+        setImmediate(() => {
+          if (signal?.aborted !== true) this.advance(ms);
+          resolve();
+        });
+        return;
+      }
+      const entry = { until: this.current.getTime() + ms, resolve };
+      this.pending.push(entry);
+      signal?.addEventListener(
+        "abort",
+        () => {
+          this.pending = this.pending.filter((p) => p !== entry);
+          resolve();
+        },
+        { once: true },
+      );
+    });
   }
 }
 

@@ -27,7 +27,22 @@ function assertRealAllowed(guard: GuardEnv, what: string): void {
 
 export function createRealClock(guard: GuardEnv = processEnv()): Clock {
   assertRealAllowed(guard, "時計");
-  return { now: () => new Date() };
+  return {
+    now: () => new Date(),
+    sleep: (ms, signal) =>
+      new Promise<void>((resolve) => {
+        if (signal?.aborted === true) return resolve();
+        const timer = setTimeout(resolve, Math.max(0, ms));
+        signal?.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            resolve();
+          },
+          { once: true },
+        );
+      }),
+  };
 }
 
 /** 本物の送信（Worker の fetch）。 */

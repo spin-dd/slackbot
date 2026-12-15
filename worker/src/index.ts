@@ -85,7 +85,8 @@ export class Reception {
   ) {
     const deps = createRealWorkerDeps({ env, storage: ctx.storage });
     const secrets = SECRET_NAMES.map((name) => env[name]).filter((v): v is string => typeof v === "string");
-    this.receptionist = new Receptionist(deps, readSettings(env), redactingLogger(consoleLogger, secrets));
+    // 秘密の値はログでも結果の要約でも伏せる（原則 P-1・G3 の入出力）。
+    this.receptionist = new Receptionist(deps, readSettings(env), redactingLogger(consoleLogger, secrets), { secrets });
   }
 
   /** Durable Object の fetch（Worker の入口からだけ呼ばれる）。 */
