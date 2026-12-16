@@ -23,3 +23,20 @@
 - 「防げなかったものの理由と対応」には、防げなかったときにその理由と対応（直す Issue・README の注意で受ける、など）を書く。防げたときは `—` と書く。
 - 秘密（トークン・署名の鍵・webhook の鍵）の値と PC のパスは、記録に書かない。
 - 欄の行と列は消さない（`test/d1.test.ts` が D1-5・D1-6 として欄を見る）。
+
+## 要約の見え方の確かめ（手で走らせる e2e）
+
+結果の返信の要約を Slack がどう見せるかは、テスト（`npm test`）では確かめられない——テストは Slack に渡す文までを見る。
+要約の逃がし方（`src/result.ts` の `escapeSummaryLine`。`worker/src/result.ts` はその写し）を変えたら、[`scripts/slack-e2e.mjs`](../scripts/slack-e2e.mjs) を手で走らせて本物の Slack で確かめる（#199）。
+`npm test`・`npm run verify`・CI には入れない（本物の Slack に繋ぐ）。
+
+```bash
+npm run build                                       # スクリプトは dist/result.js を読む
+node scripts/slack-e2e.mjs [--only f320,f323,177] [チャンネルの ID]
+```
+
+- **テスト用の Slack のアプリとテスト用のチャンネルで走らせる。** 逃がし方が壊れていると、全員へのメンション（`@channel`・`@here`・`@everyone`）がチャンネルに飛びうる。
+- トークンは `SLACK_BOT_TOKEN`（環境変数か `~/.config/slackbot/.env`）。値は出力に出さない。チャンネルは引数か `SLACK_TEST_CHANNEL`、どちらも無ければ `~/.config/slackbot/channels.yml` のチャンネルが 1 つだけのときそれ。
+- 権限は `chat:write` と、送った返信を読み直す `channels:history`（非公開のチャンネルなら `groups:history`）。読み直しの権限は**テスト用のアプリにだけ一時的に足す**（配る manifest の権限は変えない）。足していなければ送った応答の `blocks` で代え、出力の「blocks の出所」にそう出る。
+- 場面の組: `f320`（F3-20: `<`・`&` が書いたとおりに見え、`**` が太字・`` ` `` がコードになる）・`f323`（F3-23・#168: `<!channel>`・`<!here>`・`<!everyone>`・`<@U…>`・`<#C…>`・`<!subteam^…>` がメンション・参照にならない）・`177`（#177: `<https://…|文字>` が見せる文字と違う行き先のリンクにならない）。どの組も、その組の観測点が動いていることを見る陽性対照を含む。
+- 出力は場面ごとの `OK`・`NG` と `blocks` の要点（`link` の url・見える文字・メンションの要素・太字・コード）。終了コードは `0`（NG なし）・`1`（NG が 1 つ以上。数は最後の行）・`2`（設定の不足・Slack の API の失敗）。
