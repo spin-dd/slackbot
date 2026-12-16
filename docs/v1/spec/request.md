@@ -11,7 +11,7 @@
 
 **bot は Slack・GitHub・Claude Code とだけ直接やり取りし、やり取りの決まりは各サービスの公式の資料に合わせる**
 
-- 契約の正: 連携先の文書 docs.slack.dev:/apis/events-api/using-socket-mode・/apis/events-api（送り直しの決まり）・/reference/events/app_mention・/reference/methods/chat.postMessage・/messaging/formatting-message-text・/reference/app-manifest（Slack の公式の資料）と docs.slack.dev:/tools/bolt-js/（Bolt for JavaScript の資料）（Q-R-009）
+- 契約の正: 連携先の文書 docs.slack.dev:/apis/events-api/using-socket-mode・/apis/events-api（送り直しの決まり）・/reference/events/app_mention・/reference/methods/chat.postMessage・/messaging/formatting-message-text・/reference/app-manifest・/authentication/tokens（トークンの接頭辞と期限）（Slack の公式の資料）と docs.slack.dev:/tools/bolt-js/（Bolt for JavaScript の資料）（Q-R-009）
 - 契約の正: 連携先の文書 docs.github.com:/rest/issues/issues・/rest/issues/comments（GitHub の公式の資料）と cli.github.com:/manual/gh_auth_status・/manual/gh_issue_create・/manual/gh_issue_comment・/manual/gh_issue_view（GitHub CLI の資料）（Q-R-009）
 - 契約の正: 連携先の文書 code.claude.com:/docs/en/cli-reference・/docs/en/headless・/docs/en/claude-code-on-the-web・/docs/en/cloud-environments・/docs/en/permission-modes・/docs/en/settings（権限の設定の「許す」「確かめる」「拒む」）（Claude Code の公式の資料。Q-R-009）
 - freee・Gmail などには bot から直接つながない（要求「連携」）。

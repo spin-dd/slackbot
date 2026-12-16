@@ -86,7 +86,7 @@ PC の形では手元の PC で Slack の依頼を受け付けます。PC を停
 
    終了コード 0 を確認します。0 以外なら、誤りとして表示された項目を修正して再実行します。
 
-   v0.1.0 と v0.1.1 は、利用者の了承後にそれぞれ `slackbot check` と `spin-slackbot check` で診断します。オフライン診断を実行した場合も、利用者の了承後に `spin-slackbot check` で認証、Slack への接続、チャンネルへの参加を確認します。オンラインの診断は「全部の項目が通った。」が表示されれば完了です。
+   v0.1.0 と v0.1.1 は、利用者の了承後にそれぞれ `slackbot check` と `spin-slackbot check` で診断します。オフライン診断を実行した場合も、利用者の了承後に `spin-slackbot check` で認証、Slack への接続、チャンネルへの参加を確認します。オンラインの診断は終了コード 0 で完了です。
 
 5. 利用者が起動を依頼したら `spin-slackbot start` を実行します。Slack に接続し、依頼を待機します。手動で停止するには Ctrl-C を押します。macOS でログイン時に起動する設定は、必要に応じて `spin-slackbot service install` で登録します。
 
