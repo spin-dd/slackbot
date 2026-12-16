@@ -318,7 +318,18 @@ test("G3-10: 実行リンクと Markdown の要約がある Claude の結果コ�
   const s = setup();
   const r = await working(s);
   const runLink = (id: number) => `[View job](https://github.com/${r.repo}/actions/runs/${id})`;
-  const resultBody = (id: number) => `**Claude finished @owner-user's task** —— ${runLink(id)}\n\n---\n\n### 結果の要約\n\n- README を修正\n- テストを追加`;
+  const resultBody = (id: number) => [
+    `**Claude finished @owner-user's task** —— ${runLink(id)}`,
+    "",
+    "- ```sh",
+    "  npm test",
+    "  ```",
+    "",
+    " ### 結果の要約  ",
+    "",
+    "- README を修正",
+    "- テストを追加",
+  ].join("\n");
   s.github.addComment(r.issue!.number, `作業中 ${runLink(9001)}`, WORK_ACCOUNT_LOGIN);
   s.github.addComment(r.issue!.number, resultBody(9002), WORK_ACCOUNT_LOGIN);
   s.github.addComment(r.issue!.number, resultBody(9001), "third-party");

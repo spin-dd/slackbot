@@ -55,14 +55,17 @@ const BLANK = /^\p{White_Space}*$/u;
 export function summaryLines(body: string): string[] {
   const lines = body.split(/\r?\n/);
   let heading = -1;
-  let fence: string | undefined;
+  let fence: { marker: string; indent: number } | undefined;
   for (const [index, line] of lines.entries()) {
-    const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
     if (fence !== undefined) {
-      if (delimiter?.[1]?.startsWith(fence) && delimiter[2]?.trim() === "") fence = undefined;
-    } else if (delimiter !== null) {
-      fence = delimiter[1];
-    } else if (line === SUMMARY_HEADING) {
+      const closing = /^( *)(`{3,}|~{3,})[ \t]*$/u.exec(line);
+      if (closing?.[2]?.startsWith(fence.marker) && closing[1]!.length <= fence.indent + 3) fence = undefined;
+      continue;
+    }
+    const marker = /^ {0,3}(?:(?:[-+*]|\d{1,9}[.)]) {1,4})?(`{3,}|~{3,})/u.exec(line)?.[1];
+    if (marker !== undefined) {
+      fence = { marker, indent: line.trimStart().startsWith(marker) ? 0 : line.indexOf(marker) };
+    } else if (line.replace(/^ {0,3}/u, "").trimEnd() === SUMMARY_HEADING) {
       heading = index;
     }
   }
