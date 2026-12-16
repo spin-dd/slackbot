@@ -382,7 +382,8 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 - 許可リストとチャンネルの ID は、表の誤りの条件のほかに形を確かめず、ID の先頭の文字も確かめない（上の「設定の検査の項目」の注・Q-S-070）。
 - トークンの形は、`.env` を C1 の読み方で読んだ後の値で確かめる。
 - bot のトークン（`SLACK_BOT_TOKEN`）は、`xoxb-` で始まるかを確かめる。
-- アプリのトークン（`SLACK_APP_TOKEN`）は PC の形だけにあり、`xapp-` か、入れ替え（rotation）を有効にしたアプリのトークンの `xoxe.xapp-` で始まるかを確かめる（Q-S-070。Slack の資料の App-level tokens の節は、`xoxe.xapp-` のトークンが `xapp-` のトークンと同じところで使えるとする）。
+- アプリのトークン（`SLACK_APP_TOKEN`）は PC の形だけにあり、`xapp-` で始まるかを確かめる（Q-S-070）。
+- 入れ替え（rotation）を有効にしたアプリのトークン（`xoxe.xapp-` で始まる）は誤りとし、直し方に、入れ替えを有効にしていないアプリのトークン（`xapp-` で始まる）を作って書くよう添える（Q-S-071。このトークンは発行から 12 時間で切れ、bot は取り直さない——Slack の資料の Rotating app-level tokens の節）。
 - クラウドの形の GitHub のトークン（`GITHUB_TOKEN`）は、`github_pat_` で始まるかを確かめる。
 - どのトークンも、接頭辞の後ろに 1 文字以上続かなければ誤りとし、接頭辞の後ろの文字の種類は確かめない。
 
@@ -462,7 +463,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | C4-20 | PC の形・前提のコマンドと手元の設定が正しい | `spin-slackbot check --offline` | 確かめた項目ごとに通ったと出し、認証と疎通を確かめていないことと `spin-slackbot check` を出して 0 で終わり、Slack・GitHub・Claude Code に問い合わせない | C4 オフライン診断 |
 | C4-21 | PC の形・`SLACK_BOT_TOKEN` が `xoxp-` で始まる・`gh` が無い・チャンネルの ID が `#general` | `spin-slackbot check --offline` | `SLACK_BOT_TOKEN`・`gh`・チャンネルの ID の 3 つを誤りとして名指して直し方を添え、トークンの値を出さず、0 以外で終わる | C4 オフライン診断・原則 P-1 |
 | C4-22 | クラウドの形・`wrangler --version` が 4.73.9・`GITHUB_TOKEN` が `ghp_` で始まる | `spin-slackbot check --cloud --offline` を走らせ、2 つを直してもう一度走らせる | 1 回目は Wrangler と GitHub のトークンの 2 つを誤りとして 0 以外で終わり、2 回目は外のサービスに問い合わせずに 0 で終わる | C4 オフライン診断 |
-| C4-23 | PC の形・`SLACK_APP_TOKEN` が `xoxe.xapp-1-abc`・ほかは正しい | `spin-slackbot check --offline` | アプリのトークンの項目は通り、0 で終わる | C4 オフライン診断・Q-S-070 |
+| C4-23 | PC の形・`SLACK_APP_TOKEN` が `xoxe.xapp-1-abc`・ほかは正しい | `spin-slackbot check --offline` | アプリのトークンの項目を誤りとして名指し、入れ替えを有効にしていないアプリのトークン（`xapp-` で始まる）を作って書くよう添え、0 以外で終わる | C4 オフライン診断・Q-S-071 |
 | C4-24 | PC の形・`SLACK_APP_TOKEN` が `xapp-`（接頭辞だけ）・ほかは正しい | `spin-slackbot check --offline` | アプリのトークンの項目を誤りとして名指し、0 以外で終わる | C4 オフライン診断 |
 | C4-25 | PC の形・許可リストが `ABC123`・チャンネルの ID が `X0123`・ほかは正しい | `spin-slackbot check --offline` と `spin-slackbot check` | オフライン診断では許可リストとチャンネルの ID の項目が通り、`spin-slackbot check` と同じく ID の先頭の文字では誤りにしない | C4 オフライン診断・共通「設定の検査の項目」・Q-S-070 |
 | C4-26 | PC の形・`.env` の `SLACK_BOT_TOKEN` を `"xoxb-123"` と引用符で囲み、前後に空白を置いた・ほかは正しい | `spin-slackbot check --offline` | C1 の読み方で引用符と空白を除いた値で確かめ、bot のトークンの項目は通る | C4 オフライン診断・C1 入出力 |
