@@ -127,3 +127,7 @@ main へのマージ = 配布（タグ無しの npx が main を取る）。デ�
 
 - この周の起票: 0 件
 
+- PR: #207。PR 側の CI（`gh pr checks 207`）: verify (Node.js 22) pass・verify (Node.js lts/*) pass（head `cc93713`）。mergeable: MERGEABLE
+- 外部レビュー: 該当なし（`external-reviews.py` が 3——`.claude/dev-loop.md` に `外部レビュー:` の宣言が無い）
+- PR コメント: 再現と証拠・関門の結果・未証明・残課題（記録だけ）・不安定なテストを書いた（#207 の issuecomment-7761623170）。Issue #206 に調査の結果と PR を書いた
+- 手順 7: マージは cruise の親がする（子は PR 側の CI を見るところまで）。反映経路なし（デプロイの手順は無い。main へのマージがタグ無しの npx への配布になる——テストのファイルは配る物に入らない）
