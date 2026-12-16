@@ -370,7 +370,7 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
       if (await checkVersion("claude", "Claude Code をインストールして PATH に追加する")) pass("claude");
     } else {
       const min = MIN_WRANGLER.join(".");
-      const fix = `npm view wrangler engines.node の要件を満たさなければ Node.js を更新し、npm install -g --engine-strict wrangler で wrangler ${min} 以上をインストールする`;
+      const fix = `npm view wrangler engines.node の要件を満たさなければ Node.js を更新し、npm install -g --engine-strict wrangler で wrangler ${min} 以上をインストールする。Node.js の切り替えで spin-slackbot が見つからない場合は、同じリビジョンを再インストールして診断を再実行する`;
       const result = await checkVersion("wrangler", fix);
       if (result !== undefined) {
         const version = parseWranglerVersion(`${result.stdout}\n${result.stderr}`);

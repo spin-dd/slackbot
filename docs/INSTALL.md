@@ -16,14 +16,20 @@ PC の形では手元の PC で Slack の依頼を受け付けます。PC を停
 
    Node.js が `v22` 以上で、npm と git のバージョンが表示されれば次に進みます。コマンドが見つからなければ Node.js と npm、または git をインストールします。
 
-2. リポジトリを clone します。既存の clone を利用する場合は、`git remote get-url origin` で対象リポジトリを確認します。未コミットの変更がある場合は別のディレクトリに clone します。
+   クラウドの形では、bot をインストールする前に `npm view wrangler engines.node` を実行して Wrangler の Node.js 要件を確認します。たとえば `>=22.19.0` と表示された場合は Node.js 22.19.0 以上が必要です。条件を満たさない場合は最新の LTS に更新し、その Node.js 環境で bot と Wrangler をインストールします。[Wrangler のシステム要件](https://developers.cloudflare.com/workers/wrangler/install-and-update/)
+
+2. URL で [公開リリース](https://github.com/spin-dd/slackbot/releases)のタグが指定された場合は、[README のタグ指定インストール](../README.md#入れ方)を実行します。たとえば v0.1.1 は `npm install -g github:spin-dd/slackbot#v0.1.1` でインストールでき、`spin-slackbot --help` で確認できます。ヘルプに `--offline` があれば PC またはクラウドの設定へ進みます。以前のリリースは、そのタグの README に従って設定します。
+
+3. ソースからインストールする場合は、リポジトリを clone します。既存の clone を利用する場合は、`git remote get-url origin` で対象リポジトリを確認します。未コミットの変更がある場合は別のディレクトリに clone します。
 
    ```sh
    git clone https://github.com/spin-dd/slackbot.git &&
      cd slackbot
    ```
 
-   リポジトリのトップ URL から新たに clone した場合は、既定ブランチで進めます。URL にブランチ、タグ、コミットが指定されている場合は、以下の `REF` を対象の `refs/heads/ブランチ名`、`refs/tags/タグ名`、またはコミット SHA に差し替えます。ブランチ名に `/` がある場合も省略しません。トップ URL で既存の clone を利用する場合は `REF` に `HEAD` を指定します。
+   リポジトリのトップ URL から新たに clone した場合は、既定ブランチで進めます。指定されたソースのリビジョンに切り替える場合は、以下の `REF` を `refs/heads/ブランチ名`、`refs/tags/タグ名`、または完全なコミット SHA に差し替えます。ブランチ名の `/` も含めます。トップ URL で既存の clone を利用する場合は `REF` に `HEAD` を指定します。
+
+   URL のコミット SHA が短縮されている場合は、GitHub のコミットページで完全な SHA を確認します。clone にそのコミットが含まれる場合は、`git rev-parse --verify 'SHORT_SHA^{commit}'` の `SHORT_SHA` を差し替えて解決できます。
 
    ```sh
    git fetch origin REF &&
@@ -48,8 +54,6 @@ PC の形では手元の PC で Slack の依頼を受け付けます。PC を停
    ```
 
    `spin-slackbot --help` に `check --offline [--cloud]` が表示されればインストールは完了です。別のシェルで `spin-slackbot` が見つからない場合は、`export PATH="$(npm prefix -g)/bin:$PATH"` を実行します。
-
-   公開済みのバージョンを指定する場合は [README のタグから入れる手順](../README.md#入れ方)を使います。たとえば v0.1.1 は `npm install -g github:spin-dd/slackbot#v0.1.1` でインストールできます。以下の診断には、ヘルプに `--offline` が表示されるリビジョンが必要です。
 
 ## PC の形
 
@@ -79,14 +83,7 @@ PC の形では手元の PC で Slack の依頼を受け付けます。PC を停
 
 ## クラウドの形
 
-1. Wrangler が要求する Node.js のバージョンを確認します。
-
-   ```sh
-   npm view wrangler engines.node
-   node --version
-   ```
-
-   たとえば `>=22.19.0` と表示された場合は、Node.js 22.19.0 以上が必要です。条件を満たさない場合は、Node.js を最新の LTS に更新します。[Wrangler のシステム要件](https://developers.cloudflare.com/workers/wrangler/install-and-update/)
+1. bot をインストールした Node.js の環境で Wrangler をインストールして、クラウドの設定を初期化します。
 
    ```sh
    npm install --global --engine-strict wrangler &&
