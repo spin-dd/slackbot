@@ -131,7 +131,7 @@ test("F3-23: 受付の経路でも、要約が 3 行で 2 行目が `<!channel> 
   );
 });
 
-test("F3-20: 受付の経路でも、要約の `<https://…|文字>` は `markdown_text` で `<` と直後の scheme の `:` を逃がした形になる（見せる文字と行き先の違うリンクにしない。#177）", async () => {
+test("F3-30: 受付の経路でも、要約の `<https://…|文字>` は `markdown_text` で `<` と直後の scheme の `:` を逃がした形になる（見せる文字と行き先の違うリンクにしない。#177）", async () => {
   const s = setup();
   const r = await working(s);
   const result = addResult(s, r, ["<https://example.com|https://github.com/o/r/pull/1> を見て", "<mailto:a@example.com|x>", "a < b:c"]);
