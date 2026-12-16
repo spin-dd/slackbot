@@ -83,13 +83,64 @@ export function summaryLines(body: string): string[] {
  * 文字 `https://b`・行き先 `https://a` のリンクになった（テスト用のチャンネルで blocks を読んで確かめた。#168）。`\<https\://a|…>` は CommonMark では
  * `<https://a|…>` の文字になる。Slack が `<…>` をリンクにするのは中身が URL の形のときだけ、という仮説に立つ（`\<\@U…>` はリンクにならなかった）——
  * 仮説と、この形が文字のまま見えることは実機で確かめていない（#177 の BLOCKED）。
+ * 最後に、コードの外の逃がした `\<` を `&lt;` にする（#209。`ltOutsideCode`）。行をまたぐコードの中の行は `inCodeBlock` で渡す（`escapeSummaryLines`）。
  * Markdown の記号（`**`・`#` など）はそのまま渡して Slack に整形させる（Q-S-048）。
  */
-export function escapeSummaryLine(line: string): string {
-  return line
+export function escapeSummaryLine(line: string, inCodeBlock = false): string {
+  const escaped = line
     .replace(/(\\*)([<&])/g, (_, bs: string, c: string) => `${bs}${bs}\\${c}`)
     .replace(/\\<([!@#])/g, "\\<\\$1")
     .replace(/\\<([A-Za-z][A-Za-z0-9+.-]*):/g, "\\<$1\\:");
+  return inCodeBlock ? escaped : ltOutsideCode(escaped);
+}
+
+/**
+ * コードの外の逃がした `\<` を `&lt;` にする（#209）。太字・斜体の中で `\<` の直後に逃がし（`\!`・`\&` など）や `_`・`*`・`` ` `` が続くと、
+ * Slack は `<` を落とした。`&lt;` は段落・箇条・太字・斜体・取り消し線・引用・リンクの文字の中で `<` に見えた（テスト用のチャンネルで blocks を読んで確かめた）。
+ * コード（インラインのコード・フェンス・字下げ）の中では `&lt;` が字のまま見えるので `\<` のまま。インラインのコードの見分けは CommonMark の書き方
+ * （同じ数の `` ` `` の並びで閉じる。逃がした `` ` `` は始めない）に倣う。どちらの形でも直後の `!`・`@`・`#` と scheme の `:` は逃がしたままなので、
+ * 見分けを誤っても見え方が変わるだけで、メンション・参照・リンクにはならない。
+ */
+function ltOutsideCode(s: string): string {
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (c === "\\") {
+      // コードの外の逃がし: `\` と次の 1 文字をひとまとまりに読む。
+      out += s[i + 1] === "<" ? "&lt;" : s.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (c === "`") {
+      let n = 0;
+      while (s[i + n] === "`") n++;
+      const close = closingBackticks(s, i + n, n);
+      const end = close < 0 ? i + n : close + n;
+      out += s.slice(i, end);
+      i = end;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out;
+}
+
+/** `from` から先で、ちょうど `n` 個の `` ` `` の並びが始まる位置。無ければ -1。 */
+function closingBackticks(s: string, from: number, n: number): number {
+  let i = from;
+  while (i < s.length) {
+    if (s[i] !== "`") {
+      i++;
+      continue;
+    }
+    let m = 0;
+    while (s[i + m] === "`") m++;
+    if (m === n) return i;
+    i += m;
+  }
+  return -1;
 }
 
 function mdLink(url: string): string {
@@ -102,9 +153,65 @@ export function resultHeadline(commentUrl: string, issue?: { number: number; url
   return issue === undefined ? head : `${head} 課題 #${issue.number} ${mdLink(issue.url)}`;
 }
 
+/**
+ * 要約の行を逃がす。行は空行で分けて 1 つの Markdown にするので、行をまたぐフェンス（```` ``` ````・`~~~`）の中の行と、
+ * 4 桁以上の字下げで始まる行（字下げのコード。タブは 4 の倍数の桁まで進める）はコードの中として扱う（`&lt;` にしない。#209）。
+ * 箇条の中では、字下げをその箇条の中身の桁から数える（`- a` の後の `    - b`・`  b` の後の `    **c**` は箇条の続きで、コードでない。テスト用のチャンネルで確かめた）。
+ */
+export function escapeSummaryLines(summary: readonly string[]): string[] {
+  let fence: { char: string; len: number; base: number } | undefined;
+  // 開いている箇条の中身の桁（入れ子ごと。外側から）。字下げはこの桁から数える（CommonMark）。
+  const items: number[] = [];
+  return summary.map((line) => {
+    const { width, rest } = leading(line);
+    if (fence !== undefined) {
+      const close = /^(`{3,}|~{3,})[ \t]*$/.exec(rest);
+      // 閉じのフェンスの字下げは 0〜3 桁まで（4 桁以上の ``` はフェンスの中身。テスト用のチャンネルで確かめた）。
+      if (close && width - fence.base <= 3 && close[1]![0] === fence.char && close[1]!.length >= fence.len) fence = undefined;
+      return escapeSummaryLine(line, true);
+    }
+    // 中身の桁に届かない行は、その箇条の外（行は空行で分けるので、続きの段落にはならない）。
+    while (items.length > 0 && width < items[items.length - 1]!) items.pop();
+    const base = items.length > 0 ? items[items.length - 1]! : 0;
+    if (width - base >= 4) return escapeSummaryLine(line, true); // 字下げのコード
+    const open = /^(`{3,}|~{3,})/.exec(rest);
+    if (open && !(open[1]![0] === "`" && rest.slice(open[1]!.length).includes("`"))) {
+      fence = { char: open[1]![0]!, len: open[1]!.length, base };
+      return escapeSummaryLine(line, true);
+    }
+    const content = listContentColumn(width, rest);
+    if (content !== undefined) items.push(content);
+    return escapeSummaryLine(line);
+  });
+}
+
+/** 行頭の空白の桁数（タブは次の 4 の倍数の桁まで進める。CommonMark。`  \t` も 4 桁）と、空白の後ろ。 */
+function leading(line: string): { width: number; rest: string } {
+  let width = 0;
+  let i = 0;
+  for (; i < line.length; i++) {
+    if (line[i] === " ") width++;
+    else if (line[i] === "\t") width += 4 - (width % 4);
+    else break;
+  }
+  return { width, rest: line.slice(i) };
+}
+
+/** 箇条の印（`-`・`*`・`+`・`1.`・`1)`）で始まる行なら、その中身の桁。印の後の空白が無いか 5 桁以上なら、印の後ろ 1 桁（CommonMark）。 */
+function listContentColumn(width: number, rest: string): number | undefined {
+  const m = /^([-*+]|\d{1,9}[.)])/.exec(rest);
+  if (!m) return undefined;
+  const after = rest.slice(m[1]!.length);
+  if (after !== "" && after[0] !== " " && after[0] !== "\t") return undefined;
+  const markerEnd = width + m[1]!.length;
+  const { width: spaced, rest: text } = leading(" ".repeat(markerEnd) + after);
+  const gap = spaced - markerEnd;
+  return text === "" || gap >= 5 ? markerEnd + 1 : spaced;
+}
+
 /** Slack に渡す返信の全文。要約の行は空行で分ける。 */
 export function resultReplyText(headline: string, summary: readonly string[]): string {
-  return [headline, ...summary.map(escapeSummaryLine)].join("\n\n");
+  return [headline, ...escapeSummaryLines(summary)].join("\n\n");
 }
 
 /** 文字の数（Unicode のコードポイント）。 */
