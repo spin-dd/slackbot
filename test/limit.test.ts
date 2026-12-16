@@ -287,7 +287,7 @@ test("F5-23: cloud・結果のコメントは上限の前に付いているが G
   assert.equal(count(s.thread(1), ABORT_A1), 1);
 });
 
-test("F7-3: 課題を立てた後に GitHub が応えなくなっても、結果を待つ依頼に「打ち切った」がスレッドに返り、課題へのリンクが添えてある", async () => {
+test("原則 P-2（#62。仕様のテストケースから外れた）: 課題を立てた後に GitHub が応えなくなっても、結果を待つ依頼に「打ち切った」がスレッドに返り、課題へのリンクが添えてある", async () => {
   const s = await setup([LOCAL_A]);
   await s.mention(LOCAL_A, 1);
   // 課題を立てた後から、GitHub は読み取りにも書き込みにも応えない。
