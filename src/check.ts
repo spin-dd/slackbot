@@ -445,7 +445,7 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
     if (offline !== undefined) {
       const checkToken = (name: string, pattern: RegExp, fix: string): void => {
         const value = envValue(name);
-        if (value !== undefined && pattern.test(value)) pass(name);
+        if (value !== undefined && !SPACE.test(value) && pattern.test(value)) pass(name);
         else fail(name, `${names.env} の ${name} が未入力か形式が違う`, fix);
       };
       checkToken("SLACK_BOT_TOKEN", /^xoxb-[A-Za-z0-9][A-Za-z0-9-]*$/, "Slack アプリの OAuth & Permissions で発行した xoxb- で始まる値を入力する");

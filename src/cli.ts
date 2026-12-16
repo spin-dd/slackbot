@@ -125,8 +125,8 @@ function init(args: readonly string[], io: CliIo, env: CliEnv): number {
   for (const p of result.leftovers) lines.push(`途中の一時のファイルを消せなかった。手で消す: ${p}`);
   lines.push(
     form === "cloud"
-      ? "雛形の欄を書いてから、spin-slackbot cloud deploy を走らせる。"
-      : "雛形の欄を書いてから、spin-slackbot check で確かめ、spin-slackbot start で動かす。",
+      ? "設定を入力したら、spin-slackbot check --cloud --offline で診断する。"
+      : "設定を入力したら、spin-slackbot check --offline で診断する。",
   );
   io.stdout(`${lines.join("\n")}\n`);
   return 0;

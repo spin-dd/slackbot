@@ -28,13 +28,14 @@ PC の形では手元の PC で Slack の依頼を受け付けます。PC を停
    `npm run build` が終了コード 0 で完了したら、同じディレクトリで実行します。
 
    ```sh
-   pack_dir="$(mktemp -d)" &&
+   pack_dir="$(mktemp -d "${TMPDIR:-/tmp}/spin-slackbot.XXXXXXXX")" &&
      pack_file="$(npm pack --ignore-scripts --silent --pack-destination "$pack_dir")" &&
      npm install --global --ignore-scripts "$pack_dir/$pack_file" &&
+     export PATH="$(npm prefix -g)/bin:$PATH" &&
      spin-slackbot --help
    ```
 
-   `spin-slackbot --help` に `check --offline [--cloud]` が表示されればインストールは完了です。`spin-slackbot` が見つからなければ `npm prefix -g` で確認したパスの `bin` を PATH に追加します。
+   `spin-slackbot --help` に `check --offline [--cloud]` が表示されればインストールは完了です。別のシェルで `spin-slackbot` が見つからない場合は、`export PATH="$(npm prefix -g)/bin:$PATH"` を実行します。
 
    公開済みのバージョンを指定する場合は [README のタグから入れる手順](../README.md#入れ方)を使います。たとえば v0.1.1 は `npm install -g github:spin-dd/slackbot#v0.1.1` でインストールできます。以下の診断には、ヘルプに `--offline` が表示されるリビジョンが必要です。
 
