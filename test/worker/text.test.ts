@@ -72,6 +72,7 @@ const SUMMARY_PIECES = [
   "[slackbot-summary]", " [slackbot-summary] ", "[slackbot-summary]x", "\n", "\r\n", "\n\n", " ", "\t", "　", "#", "## 見出し", "**太字**",
   "<", "&", "\\", "\\<", "<!channel>", "&amp;", "a", "結果", "😀", "𠮷", "- 箇条", "`code`", "[x](y)",
   "<!here>", "<@U1>", "<#C1>", "!", "@", "\\!", "`",
+  "<https://example.com|https://github.com/o/r/pull/1>", "<mailto:a@b|x>", "https:", "h", ":", "|", "\\:", "1:",
 ];
 
 function randomBody(maxPieces: number): string {
@@ -93,6 +94,11 @@ test("G3: 受付の返信の文（要約の 3 行・逃がし方・1 行目・�
       // 逃がした行には、逃がしていない `<`・`&` と、逃がした `<` の直後の逃がしていない `!`・`@`・`#` が無い（F3-23・#168）。
       assert.ok(![...escaped.matchAll(/(\\*)[<&]/g)].some((m) => m[1]!.length % 2 === 0), JSON.stringify(escaped));
       assert.ok(![...escaped.matchAll(/(\\*)<([!@#])/g)].some((m) => m[1]!.length % 2 === 1), JSON.stringify(escaped));
+      // 逃がした `<` の直後の URL の scheme の `:` は逃がしてある（見せる文字と行き先の違うリンクにしない。#177）。
+      assert.ok(
+        ![...escaped.matchAll(/(\\*)<[A-Za-z][A-Za-z0-9+.-]*:/g)].some((m) => m[1]!.length % 2 === 1),
+        JSON.stringify(escaped),
+      );
     }
     const url = `https://github.com/o/r/issues/1#issuecomment-${i}`;
     const issue = i % 2 === 0 ? { number: i + 1, url: `https://github.com/o/r/issues/${i + 1}` } : undefined;

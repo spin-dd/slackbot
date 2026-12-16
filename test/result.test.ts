@@ -139,6 +139,9 @@ const body = (...lines: string[]) => lines.join("\n");
 const unescapedAngle = (text: string) => [...text.matchAll(/(\\*)[<&]/g)].some((m) => m[1]!.length % 2 === 0);
 /** 逃がした `<`（`\\<`）の直後に、逃がしていない `!`・`@`・`#` があるか（#168。`\\<!channel>` は Slack で全員へのメンションになる）。 */
 const unescapedRef = (text: string) => [...text.matchAll(/(\\*)<([!@#])/g)].some((m) => m[1]!.length % 2 === 1);
+/** 逃がした `<`（`\\<`）の直後の URL の scheme の `:` が逃がされていないか（#177。`\\<https://a|b>` は Slack で文字 `b`・行き先 `a` のリンクになる）。 */
+const unescapedScheme = (text: string) =>
+  [...text.matchAll(/(\\*)<[A-Za-z][A-Za-z0-9+.-]*:/g)].some((m) => m[1]!.length % 2 === 1);
 const withMark = (...summary: string[]) => body(`結果です ${MARKER}`, SUMMARY_MARK, ...summary);
 const network = () => new Error("つながらない");
 
@@ -374,6 +377,44 @@ test("F3-20: 要約の `a < b && **太字**` は、Markdown として渡し、`<
   const line = m.text.split("\n\n")[1];
   assert.equal(line, "a \\< b \\&\\& **太字**");
   // 本物の Slack がどう見せるかは、ここでは確かめられない（計画の「この周で証明できないもの」の BLOCKED）。
+});
+
+test("F3-20: 要約の Slack のリンクの書き方 `<https://…|文字>`・`<mailto:…|文字>`・`<http://…>` は、`<` と直後の scheme の `:` を逃がし、見せる文字と行き先の違うリンクにしない（#177）", async () => {
+  const { slack, returner } = setup(() =>
+    commentsOut([
+      {
+        body: withMark(
+          "<https://example.com|https://github.com/o/r/pull/1> を見て",
+          "<mailto:a@example.com|https://github.com/o/r> と <http://example.com> と <Slack+1.x-y:z>",
+          "`<https://example.com|x>` と **<tel:123|y>**",
+        ),
+        url: URL1,
+      },
+    ]),
+  );
+  await returner.poll(makeItem());
+  const text = slack.posted[0]!.text;
+  assert.deepEqual(text.split("\n\n").slice(1), [
+    "\\<https\\://example.com|https://github.com/o/r/pull/1> を見て",
+    "\\<mailto\\:a@example.com|https://github.com/o/r> と \\<http\\://example.com> と \\<Slack+1.x-y\\:z>",
+    "`\\<https\\://example.com|x>` と **\\<tel\\:123|y>**",
+  ]);
+  assert.ok(!unescapedAngle(text) && !unescapedRef(text) && !unescapedScheme(text));
+  // 本物の Slack がこの形を文字のまま見せるかは、ここでは確かめられない（計画の I5。BLOCKED）。
+});
+
+test("F3-20: scheme の形でない `<`（`a < b:c`・`<1:2>`・`<dir>`・`< https:`）には `:` の逃がしを足さず、前に `\\` のある `<https:` は `\\` を倍にしてから逃がす（#177）", async () => {
+  const { slack, returner } = setup(() =>
+    commentsOut([{ body: withMark("a < b:c と <1:2> と <dir>", "< https://x と <_a:b>", "\\<https://x|y>"), url: URL1 }]),
+  );
+  await returner.poll(makeItem());
+  const text = slack.posted[0]!.text;
+  assert.deepEqual(text.split("\n\n").slice(1), [
+    "a \\< b:c と \\<1:2> と \\<dir>",
+    "\\< https://x と \\<_a:b>",
+    "\\\\\\<https\\://x|y>",
+  ]);
+  assert.ok(!unescapedAngle(text) && !unescapedScheme(text));
 });
 
 test("F3-21: `<!-- slackbot-summary -->` の行は目印でなく、要約を付けずにリンクだけを返す", async () => {

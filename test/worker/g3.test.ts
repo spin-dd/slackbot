@@ -131,6 +131,20 @@ test("F3-23: 受付の経路でも、要約が 3 行で 2 行目が `<!channel> 
   );
 });
 
+test("F3-20: 受付の経路でも、要約の `<https://…|文字>` は `markdown_text` で `<` と直後の scheme の `:` を逃がした形になる（見せる文字と行き先の違うリンクにしない。#177）", async () => {
+  const s = setup();
+  const r = await working(s);
+  const result = addResult(s, r, ["<https://example.com|https://github.com/o/r/pull/1> を見て", "<mailto:a@example.com|x>", "a < b:c"]);
+  const before = posts(s).length;
+  await successNotice(s, r);
+  const sent = resultPosts(s, before);
+  assert.equal(sent.length, 1);
+  assert.equal(
+    sent[0]!["markdown_text"],
+    `結果: ${link(result.html_url)}\n\n\\<https\\://example.com|https://github.com/o/r/pull/1> を見て\n\n\\<mailto\\:a@example.com|x>\n\na \\< b:c`,
+  );
+});
+
 test("G3-2: 途中経過の後に同じコメントに結果が書き足されたら、書き足した後の内容から要約を作り、1 回だけ返す", async () => {
   const s = setup();
   const r = await working(s);
