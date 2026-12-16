@@ -355,6 +355,13 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 - クラウドの形のトークンが課題を書けるかは、題の無い（中身の足りない）本文で課題の作成を頼んで確かめる（Q-D-002）。
 - GitHub が「中身が足りない」と断れば書ける、「権限が無い」と断れば書けないとする（課題は作られない。Q-D-002）。
 
+### オフライン診断
+
+- PC の形は `spin-slackbot check --offline`、クラウドの形は `spin-slackbot check --cloud --offline` で診断する。処理はローカル設定の参照と前提コマンドの検査に限る。
+- Node.js 22 以上と git を検査する。PC の形では `gh` と `claude`、クラウドの形では Wrangler 4.74.0 以上も検査する。
+- 共通のローカル設定の検査に加え、Slack のトークンは `xoxb-` と `xapp-`、クラウドの GitHub トークンは `github_pat_` で始まる形式を確認する。許可リストは `U` または `W`、チャンネル ID は `C` または `G` で始まる英数字を確認する（ID の大文字小文字は区別しない）。
+- 誤りは項目名と修正方法を表示し、秘密の値は表示しない。ローカルの全項目が通れば 0、誤りが 1 件でもあれば 1 で終了する。認証・疎通が未確認であることと、`--offline` を外した確認コマンドを表示する。
+
 ### エラー
 
 **Slack・GitHub に届かない項目は、届かなかったと出し、ほかの項目の確かめは続ける**
@@ -418,6 +425,9 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | C4-14 | 実行の方法が `cloud` のチャンネルがある・`claude` は API キーでログインしている | `spin-slackbot check` | Claude Code のログインの種類の項目が誤りになり、`claude auth login` で claude.ai のアカウントでログインする手順を添え、0 以外で終わる | Q-S-036 |
 | C4-15 | 実行の方法が `local` のチャンネルだけ・`claude` は API キーでログインしている | `spin-slackbot check` | Claude Code のログインの種類の項目は通る | Q-S-036 |
 | C4-16 | 実行の方法が `cloud` のチャンネルがある・`claude auth status` の `authMethod` が `oauth_token`（`claude setup-token` のトークン） | `spin-slackbot check` | Claude Code のログインの種類の項目が誤りになり、0 以外で終わる | Q-S-036・共通「設定の検査の項目」 |
+| C4-20 | PC の形の CLI とローカル設定が正しい | `spin-slackbot check --offline` | 0 で終了する。認証・疎通が未確認であることを表示し、外部サービスには接続しない | C4 オフライン診断 |
+| C4-21 | PC の形でトークンの形式・チャンネル設定・CLI に誤りがある | `spin-slackbot check --offline` | 値を表示せずに誤りと修正方法を並べ、1 で終了する | C4 オフライン診断 |
+| C4-22 | クラウドの形で Wrangler が下限未満で、GitHub トークンの形式が違う | `spin-slackbot check --cloud --offline` | 両方の誤りを表示して 1 で終了する。修正すると接続せずに 0 で終了する | C4 オフライン診断 |
 
 ## C5 spin-slackbot cloud deploy
 
@@ -551,6 +561,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 
 - README: 用語の説明・Slack の画面ごとの手順（どの画面で何を取り、どこに書くか）・導入の手順・チャンネルの設定・ハーネスの書き方の例（要求「設定のわかりやすさ」「README の注意」）。
 - README の入れ方: `npm install -g github:spin-dd/slackbot#<タグ>` で入れる手順と `npx github:spin-dd/slackbot` で動かす手順と、前提（Node.js・git・PC の形では `gh`）（要求「入れ方とコマンド」）。
+- `docs/INSTALL.md`: README と CLAUDE.md から参照する導入ガイド。PC とクラウドの手順ごとに、実行コマンドと期待する結果、ログインや秘密の入力など利用者が操作する段階、`check --offline` での診断を記載する（要求「入れ方とコマンド」）。
 - README の注意: 作業のリポジトリを private にする・Pro・Max のログインでは依頼できる人を本人 1 人にし本人のために使う・チームなら API キーかチームの契約を使う・月額契約のトークンを GitHub に登録するときも同じ・結果の要約で伏せられるのは bot が知っている値だけである・確認事項への返事や続きの依頼は、スレッドで bot にメンションして書く（メンションの無い発言は何も起こさない。Q-S-054）・止まっている間の依頼は拾わないので依頼し直す・同じチャンネル（クラウドの形では同じ課題）で依頼が動いているあいだの依頼は断られるので、終わってから依頼し直す（Q-S-058）・workflow の時間の上限は 60 分より短くする・PC の形では受け付けた依頼を途中で止める手段は無く、止めたいときは bot を止めるか時間の上限まで待つ（クラウドの形では GitHub の画面で作業を取り消せる。G5・Q-S-021）・実行の方法 `cloud` のセッションは bot から止められず、打ち切った後に付いた結果は課題にだけ残る（要求「README の注意」・Q-S-003・Q-S-026・Q-S-032・Q-S-038）。
 - README の注意の、実行の方法ごとの違い（`request.md` の「共通」の「許す操作」・Q-S-030）: `local` ではハーネスが課題へのコメント（`gh` での書き込み）を許している必要がある。`cloud` では（Anthropic が用意する環境のとき。契約の正の Claude Code の資料の cloud-environments のページの条件）、作業のリポジトリの権限の設定の「許す」の決まりが効かない・コメントを付けられるかはクラウドのセッションの GitHub へのつなぎ方で決まる・Claude の GitHub アプリを入れた作業のリポジトリでは、セッションは作業フォルダの今のブランチの push 済みの内容から始まる（手元の push していない変更は使われない）・アプリを入れていない作業のリポジトリでは、Claude Code が手元のリポジトリを束ねて送ることがあり、そのときはコミットしていない変更も送られる・claude.ai のアカウントのログインが要り、API キーのログインでは使えない・確かめずに実行される操作がありうる（契約の正の Claude Code の資料の claude-code-on-the-web のページ）・セッションの中では `gh issue`・`gh pr` が拒まれる（GraphQL を使うサブコマンドは GitHub のつなぎ役が拒む。課題へのコメントはセッションに組み込みの GitHub の道具か `gh api` で付く。契約の正の Claude Code の資料の cloud-environments のページ）。
 - README のクラウドの形: 導入の手順（`spin-slackbot init --cloud`・`spin-slackbot cloud deploy`・Slack のアプリの送信先の URL・GitHub の webhook（知らせの種類は `workflow_run`）・作業のリポジトリへの workflow とトークンの登録（workflow は作業のリポジトリの既定のブランチに置く。`issue_comment` で動くのは既定のブランチの workflow だけ）・workflow の雛形に利用者本人の GitHub のユーザー名を書くこと（Q-S-025）・Claude の GitHub アプリを作業のリポジトリに入れること（Q-S-024））・GitHub の個人のアクセストークンの作り方・PC の形との違い（要求「クラウドの形」・Q-R-024・Q-S-020）。

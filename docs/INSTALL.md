@@ -1,0 +1,91 @@
+# spin-slackbot の導入
+
+PC の形では手元の PC で Slack の依頼を受け付けます。PC を停止している間も依頼を受け付ける場合は、Cloudflare Workers と GitHub Actions を使うクラウドの形を選びます。
+
+エージェントにリポジトリの URL だけを指定した場合は、PC の形で進めてください。**人に頼む**と記載した段階では、必要な操作と入力先を案内して、完了の連絡を待ちます。トークンと署名鍵は利用者が設定ファイルやサービスの画面に直接入力します。
+
+## 共通のインストール
+
+コマンドは macOS や Linux のシェルで実行します。
+
+1. 前提を確認します。
+
+   ```sh
+   node --version && npm --version && git --version
+   ```
+
+   Node.js が `v22` 以上で、npm と git のバージョンが表示されれば次に進みます。コマンドが見つからなければ Node.js と npm、または git をインストールします。
+
+2. このガイドがあるリビジョンからビルドしてインストールします。すでにこのリポジトリを clone している場合は、そのディレクトリで `npm ci` から実行します。
+
+   ```sh
+   git clone https://github.com/spin-dd/slackbot.git &&
+     cd slackbot &&
+     npm ci --ignore-scripts &&
+     npm run build
+   ```
+
+   `npm run build` が終了コード 0 で完了したら、同じディレクトリで実行します。
+
+   ```sh
+   pack_dir="$(mktemp -d)" &&
+     pack_file="$(npm pack --ignore-scripts --silent --pack-destination "$pack_dir")" &&
+     npm install --global --ignore-scripts "$pack_dir/$pack_file" &&
+     spin-slackbot --help
+   ```
+
+   `spin-slackbot --help` に `check --offline [--cloud]` が表示されればインストールは完了です。`spin-slackbot` が見つからなければ `npm prefix -g` で確認したパスの `bin` を PATH に追加します。
+
+   公開済みのバージョンを指定する場合は [README のタグから入れる手順](../README.md#入れ方)を使います。たとえば v0.1.1 は `npm install -g github:spin-dd/slackbot#v0.1.1` でインストールできます。以下の診断には、ヘルプに `--offline` が表示されるリビジョンが必要です。
+
+## PC の形
+
+1. `gh --version` と `claude --version` を実行します。バージョンが表示されなければ [GitHub CLI](https://cli.github.com/) と [Claude Code](https://code.claude.com/docs/en/setup) をインストールします。次に雛形を作成します。
+
+   ```sh
+   spin-slackbot init
+   ```
+
+   `~/.config/slackbot/` の `.env` と `channels.yml` について、作成または既存ファイルの保持が表示されます。
+
+2. **人に頼む**。必要に応じて `gh auth login --hostname github.com` と `claude auth login` でログインします。この PC から Claude Code on the web を使う設定（`mode: cloud`）では、Claude Code に claude.ai のアカウントでログインします。
+
+   [PC 用マニフェスト](../slack-manifest.yml)から Slack アプリを作成します。アプリレベルトークンには `connections:write` を指定します。Slack の画面で発行した bot トークンを `.env` の `SLACK_BOT_TOKEN`、アプリレベルトークンを `SLACK_APP_TOKEN` に入力します。bot を対象チャンネルに招待し、メンバー ID・チャンネル ID・作業用 GitHub リポジトリを確認します。[Slack の画面での操作](../README.md#1-slack-のアプリを作るslack-の画面)
+
+3. bot のリポジトリとは別のディレクトリに、対象の作業用リポジトリを `gh repo clone OWNER/REPO` で clone します。そのルートで `pwd` を実行し、表示された絶対パスを `workdir` に指定します。確認した ID・リポジトリ・実行方法を `channels.yml` に入力し、作業用リポジトリに必要な権限を設定します。[チャンネル設定の例](../README.md#チャンネルの設定) · [権限設定の例](../README.md#ハーネスの書き方の例)
+
+4. 設定を診断します。
+
+   ```sh
+   spin-slackbot check --offline
+   ```
+
+   終了コード 0 と「ローカルの診断項目はすべて通過しました。」を確認します。`[誤り]` が表示された項目は案内に従って修正し、同じコマンドを再実行します。認証、Slack への接続、チャンネルへの参加は、利用者の了承後に `spin-slackbot check` を実行し「全部の項目が通った。」を確認します。
+
+5. 利用者が起動を依頼したら `spin-slackbot start` を実行します。Slack に接続し、依頼を待機します。手動で停止するには Ctrl-C を押します。macOS でログイン時に起動する設定は、必要に応じて `spin-slackbot service install` で登録します。
+
+## クラウドの形
+
+1. Wrangler をインストールしてバージョンを確認します。
+
+   ```sh
+   npm install --global wrangler &&
+     wrangler --version &&
+     spin-slackbot init --cloud
+   ```
+
+   Wrangler が 4.74.0 以上で、`~/.config/slackbot/cloud/` の `.env` と `channels.yml` について、作成または既存ファイルの保持が表示されれば次に進みます。
+
+2. **人に頼む**。`wrangler login` で Cloudflare にログインし、Workers & Pages で対象アカウントと `workers.dev` サブドメインを確認します。[クラウド用マニフェスト](../cloud/slack-manifest.yml)の `YOUR_SUBDOMAIN` を差し替え、Slack アプリを作成して対象チャンネルに招待します。クラウド用 `.env` に bot トークンと Signing Secret を入力します。[Slack の画面での操作](../README.md#2-slack-のアプリを作るslack-の画面)
+
+3. **人に頼む**。作業用 GitHub リポジトリに限って Issues の読み書きを許可した fine-grained personal access token を発行し、クラウド用 `.env` に `GITHUB_TOKEN` として入力します。GitHub webhook 用の秘密を `GITHUB_WEBHOOK_SECRET` に入力します。メンバー ID・チャンネル ID・作業用 GitHub リポジトリを確認して `channels.yml` に入力します。[トークンと webhook の鍵の設定](../README.md#3-github-の個人のアクセストークンを作るgithub-の画面) · [チャンネル設定の例](../README.md#チャンネルの設定)
+
+4. ローカル設定を診断します。終了コード 0 と「ローカルの診断項目はすべて通過しました。」を確認します。`[誤り]` が表示された項目は修正して再実行します。
+
+   ```sh
+   spin-slackbot check --cloud --offline
+   ```
+
+   利用者の了承後に `spin-slackbot check --cloud` で Slack と GitHub のトークンを確認します。`wrangler whoami --json` が `"loggedIn": true` を返すことも確認します。
+
+5. **人に頼む**。デプロイ先を確認して `spin-slackbot cloud deploy` を実行します。表示された受付 URL を Slack の Request URL と GitHub の webhook に登録します。作業用リポジトリに Claude の GitHub アプリと Actions secret `CLAUDE_CODE_OAUTH_TOKEN` を登録し、[workflow の雛形](../cloud/workflow/slackbot.yml)を `.github/workflows/slackbot.yml` に配置します。利用者の GitHub ユーザー名を設定して既定ブランチに反映します。[受付の URL の登録](../README.md#4-受付を-deploy-する) · [GitHub の画面での操作](../README.md#5-作業のリポジトリを用意するgithub-の画面)

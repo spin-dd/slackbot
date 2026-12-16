@@ -2,6 +2,8 @@
 
 Slack の依頼を、チャンネルごとの GitHub リポジトリの課題にして Claude Code に実行させる汎用の bot。
 
+インストールを依頼された場合は、[導入ガイド](docs/INSTALL.md)の手順に従う。
+
 ## 仕様の正本（spec-loop）
 
 - このリポジトリが spec-loop の正本。要求・仕様は `docs/v<n>/` に置く。
