@@ -428,11 +428,12 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 - コマンドの名前は `spin-slackbot cloud deploy` である（Q-S-017）。
 - 読むものは、`~/.config/slackbot/cloud/` の `.env` と `channels.yml` である（Q-S-018）。
 - 秘密（Slack のトークンと署名の鍵・GitHub のトークンと webhook の鍵）は Worker の秘密（secrets）として載せ、受付のコードと設定の中には書かない（要求「クラウドの形」）。
-- 秘密は受付のコードと同じ 1 回の deploy で載せる（下の「エラー」の「一緒に切り替える」と、版を切り替える前の失敗で前のまま動き続ける約束を守るため）。
-- deploy のために秘密を書く一時のフォルダは OS の一時の置き場所に作り、フォルダも中のファイルも持ち主だけが読める（作業のリポジトリ・cwd・入れた先のフォルダには書かない。要求「クラウドの形」の秘密の項）。
+- 受付のコードと秘密と `channels.yml` は 1 回の deploy で載せ、一緒に切り替える（版を切り替える前の失敗で前のまま動き続ける約束を守るため。下の「エラー」の Q-D-103）。
+- deploy のために秘密を書く一時のフォルダは OS の一時の置き場所に作り、フォルダも中のファイルも持ち主だけが読める（作業のリポジトリ・cwd・入れた先のフォルダには書かない。C5 の決定で、要求は秘密をリポジトリと受付のコードに出さないことだけを決める）。
 - チャンネルの設定と許可リストは、受付が読める場所に載せる（Q-R-023）。
 - 終わったら、Slack のアプリの送信先と GitHub の webhook に登録する URL を表示する。
-- deploy が通った後、動いている受付は、Cloudflare の既定のとおり、休むか最大 5 分たつまで前のコード・前の秘密・前の `channels.yml` で応えることがあり、処理中の依頼は前の版で終える（Q-S-069）。
+- deploy が通った後、動いている受付は、Cloudflare の既定のとおり、休むか最大 5 分たつまで前のコード・前の秘密・前の `channels.yml` で応えることがある（Q-S-069）。
+- 切り替わる前に受け付けた依頼の続き（応答の後の処理・作業の終わりの知らせ）を前と新しいどちらの版が扱うかは約束しない（Cloudflare は前の版で終えることを保証しない。その依頼の見え方は範囲の外で、`scope.md` の「範囲の外」の、設定を変えて再 deploy する場面の行で受ける）。
 - 書き込む先は Cloudflare の受付だけで、Slack に発言せず、GitHub に課題・コメント・webhook を作らず、設定のファイルも書き換えない（Slack と GitHub への登録は利用者が README の手順で行う）。
 
 ### エラー
@@ -440,14 +441,13 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 **起動の検査の項目に誤りがあれば、全部の誤りを並べて知らせ、何も載せずに 0 以外で終わる**
 
 - 項目は「共通」の「設定の検査の項目」を正とする。
-- `wrangler` が無い・Cloudflare にログインしていない・deploy に失敗したときは、知らせて 0 以外で終わる。
 - 起動の検査の項目のうち Slack か GitHub に届かなくて確かめられなかった項目は、C4 と同じく誤りに数え、何も載せずに 0 以外で終わる。
-- 受付のコードと秘密と `channels.yml` は 1 回の deploy で一緒に切り替える。
-- `wrangler deploy` を呼ぶより前の段（`wrangler` が無い・版が古い・ログインしていない・一時のフォルダに書けない、など）で止まったときは、何も載せずに止まったと知らせて 0 以外で終わる。
+- `wrangler` が無い・版が古い・Cloudflare にログインしていない・一時のフォルダに書けないなど、`wrangler deploy` を呼ぶより前の段（下の Q-D-104 の「呼ぶ前」）で止まったときは、何も載せずに止まったと知らせて 0 以外で終わる。
+- `wrangler deploy` が失敗したときの知らせは、下の Q-D-103 の 2 つの決まりのとおりである。
 
 **`wrangler` の版が `--secrets-file` を持つ 4.74.0 より前なら、版が古いとして何も載せずに止まる**
 
-- 版は、`wrangler --version` の出力の版の番号である。
+- 版は、`wrangler --version` の出力の版の番号である。番号が 2 つ以上出るとき（新しい版の案内を添えたときなど）は、最初の番号を読む。
 - 版の番号は、3 つの数を前から順に、数として比べる（4.100.0 は 4.74.0 より新しい）。
 - 4.74.0 ちょうどは通る。
 - 版の番号が読めないときは、版が古いとみなす。
@@ -495,7 +495,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 - 呼ぶ処理が失敗する: `wrangler` が失敗したら、上の「エラー」のとおり知らせる。Slack か GitHub に届かなければ、届かなかった項目を誤りとして知らせ、何も載せない。
 - 呼ぶ処理がやり直される: 走らせ直したら、同じ設定を載せ直す。
 - 呼ぶ処理が再起動する: 該当なし（1 回で終わるコマンド）。
-- 量が上限を超える・重なる: 該当なし（チャンネルの数に上限を置かない。同じコマンドを 2 つの端末で同時に走らせたときは、最後に載せたものが動く——載せるたびに全部を置き換えるので）。
+- 量が上限を超える・重なる: 該当なし（チャンネルの数に上限を置かない。同じコマンドを 2 つの端末で同時に走らせたときは、載せるたびに全部を置き換えるので、どちらか一方の設定がそのまま動き、2 つが混ざらない）。
 
 ### 測る値
 
@@ -528,19 +528,20 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | C5-11 | `~/.config/slackbot/cloud/` に設定のファイルが無い | `spin-slackbot cloud deploy` | `spin-slackbot init --cloud` を走らせるよう知らせて 0 以外で終わり、何も載せない | C5 呼ぶ側の分岐・Q-S-018 |
 | C5-10 | クラウドの形の設定が正しい・Slack に届かない | `spin-slackbot cloud deploy` | Slack への接続の項目を誤りとして名指しし、何も載せずに 0 以外で終わる | C5 エラー |
 | C5-12 | 動いている受付がある・`channels.yml` から許可リストの人を 1 人消した | deploy が、`wrangler` が版を切り替えた印（`Uploaded`・`Current Version ID:`）を出した後に失敗する | 受付は前のままと言い切らず、前の版のままかは分からないと知らせ、`wrangler deployments list --name spin-slackbot` で動いている版を確かめるよう案内して 0 以外で終わる | C5 エラー・Q-D-103 |
-| C5-13 | 動いている受付がある・`channels.yml` から許可リストの人を 1 人消した | deploy の最中に止める知らせ（Ctrl-C など）を受け、deploy が失敗する（`wrangler` が 0 以外で終わるか、`wrangler` を起動できない。版を切り替えた印の有無に依らない） | 版を切り替えた印が無くても有っても受付は前のままと言い切らず、前の版のままかは分からないと知らせ、`wrangler deployments list --name spin-slackbot` で動いている版を確かめるよう案内して 0 以外で終わる | C5 エラー・Q-D-103 |
-| C5-14 | 動いている受付がある・`channels.yml` から許可リストの人を 1 人消した | deploy の最中に止める知らせ（Ctrl-C など）を受けたが、`wrangler deploy` は 0 で終わる | 受付の URL を出さず、前の版のままかは分からないと知らせ、`wrangler deployments list --name spin-slackbot` で動いている版を確かめるよう案内して 0 以外で終わる | C5 エラー・Q-D-104 |
-| C5-15 | クラウドの形の設定が正しい | 設定と秘密を一時のフォルダに書いているあいだ（`wrangler deploy` を呼ぶ前）に止める知らせを受ける | `wrangler deploy` を呼ばず、何も載せずに止まったと知らせて 0 以外で終わり、一時のフォルダが残らない | C5 エラー・Q-D-104 |
-| C5-16 | クラウドの形の設定が正しい | `wrangler deploy` を呼ぶ前の段（起動の検査・`wrangler` の版とログインの確かめ・一時のフォルダを作る）で止める知らせを受ける | `wrangler deploy` を呼ばず、何も載せずに止まったと知らせて 0 以外で終わる | C5 エラー・Q-D-104 |
+| C5-13 | 動いている受付がある・`channels.yml` から許可リストの人を 1 人消した | deploy の最中に止める知らせ（Ctrl-C など）を受け、deploy が失敗する（`wrangler` が 0 以外で終わるか、`wrangler` を起動できない。版を切り替えた印の有無に依らない） | 版を切り替えた印が無くても有っても受付は前のままと言い切らず、前の版のままかは分からないと知らせ、`wrangler deployments list --name spin-slackbot` で動いている版を確かめるよう案内して 0 以外で終わり、一時のフォルダが残らない | C5 エラー・Q-D-103 |
+| C5-14 | 動いている受付がある・`channels.yml` から許可リストの人を 1 人消した | deploy の最中に止める知らせ（Ctrl-C など）を受けたが、`wrangler deploy` は 0 で終わる | 受付の URL を出さず、前の版のままかは分からないと知らせ、`wrangler deployments list --name spin-slackbot` で動いている版を確かめるよう案内して 0 以外で終わり、一時のフォルダが残らない | C5 エラー・Q-D-104 |
+| C5-15 | クラウドの形の設定が正しい | 設定と秘密を一時のフォルダに書いているあいだ（`wrangler deploy` を呼ぶ前）に止める知らせを受ける | `wrangler deploy` を呼ばず、何も載せずに止まったと知らせ、もう一度 `spin-slackbot cloud deploy` を走らせるよう添えて 0 以外で終わり、一時のフォルダが残らない | C5 エラー・Q-D-104 |
+| C5-16 | クラウドの形の設定が正しい | `wrangler deploy` を呼ぶ前の段（起動の検査・`wrangler` の版とログインの確かめ・一時のフォルダを作る）で止める知らせを受ける | `wrangler deploy` を呼ばず、何も載せずに止まったと知らせ、もう一度 `spin-slackbot cloud deploy` を走らせるよう添えて 0 以外で終わる | C5 エラー・Q-D-104 |
 | C5-17 | クラウドの形の設定が正しい・`wrangler --version` が 4.74.0 | `spin-slackbot cloud deploy` | 版が古いとして止まらず、deploy に進む | C5 エラー・C5 境界の細部 |
 | C5-18 | クラウドの形の設定が正しい・`wrangler --version` が 4.73.9 | `spin-slackbot cloud deploy` | 版が古いと知らせ、`wrangler deploy` を呼ばずに、何も載せずに止まったと知らせて 0 以外で終わる | C5 エラー・C5 境界の細部 |
 | C5-19 | クラウドの形の設定が正しい・`wrangler --version` が 4.100.0 | `spin-slackbot cloud deploy` | 版を数として比べるので、版が古いとして止まらず、deploy に進む | C5 エラー・C5 境界の細部 |
 | C5-20 | クラウドの形の設定が正しい・`wrangler --version` の出力に版の番号が無い | `spin-slackbot cloud deploy` | 版が古いとみなし、`wrangler deploy` を呼ばずに、何も載せずに止まったと知らせて 0 以外で終わる | C5 エラー・C5 境界の細部 |
 | C5-21 | クラウドの形の設定が正しい・`wrangler` が無い | `spin-slackbot cloud deploy` | 何も載せずに止まったと知らせて 0 以外で終わる | C5 エラー |
 | C5-22 | クラウドの形の設定が正しい | 止める知らせを受けずに、`wrangler deploy` が 0 以外で終わる | 一時のフォルダが残らず、0 以外で終わる | C5 エラー |
-| C5-23 | クラウドの形の設定が正しい・一時のフォルダを消せない | `wrangler deploy` が 0 で終わる | 受付の URL を出し、一時のフォルダのパスを知らせて 0 以外で終わる | C5 エラー |
+| C5-23 | クラウドの形の設定が正しい・一時のフォルダを消せない | 止める知らせを受けずに、`wrangler deploy` が 0 で終わる | 受付の URL を出し、一時のフォルダのパスを知らせて 0 以外で終わる | C5 エラー |
 | C5-24 | クラウドの形の設定が正しい・一時のフォルダに設定を書けない | `spin-slackbot cloud deploy` | `wrangler deploy` を呼ばずに、何も載せずに止まったと知らせて 0 以外で終わり、一時のフォルダが残らない | C5 エラー |
-| C5-25 | クラウドの形の設定が正しい | `spin-slackbot cloud deploy` で `wrangler deploy` を呼ぶ時点の、秘密を書いた一時のフォルダとファイルを見る | フォルダは OS の一時の置き場所の下にあり、cwd・作業のリポジトリ・入れた先のフォルダの下に無く、フォルダもファイルも持ち主のほかは読めない | C5 入出力・要求「クラウドの形」 |
+| C5-25 | クラウドの形の設定が正しい | `spin-slackbot cloud deploy` で `wrangler deploy` を呼ぶ時点の、秘密を書いた一時のフォルダとファイルを見る | フォルダは OS の一時の置き場所の下にあり、cwd・作業のリポジトリ・入れた先のフォルダの下に無く、フォルダもファイルも持ち主のほかは読めない | C5 入出力 |
+| C5-26 | クラウドの形の設定が正しい・`wrangler --version` の出力が `4.73.9 (update available 4.80.0)` | `spin-slackbot cloud deploy` | 最初の番号 4.73.9 を読み、版が古いと知らせ、`wrangler deploy` を呼ばずに、何も載せずに止まったと知らせて 0 以外で終わる | C5 エラー・C5 境界の細部 |
 
 ## D1 配るもの
 
@@ -611,5 +612,5 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 - 1: `wrangler` が版を切り替えた後に Cron の設定を別に送り、その失敗で新しい版が動いたまま終わること。Cloudflare の資料は、版に含むものにトリガーを挙げず、版を上げるだけのときは Cron などのトリガーの変更を `wrangler triggers deploy` で別に当てると書く（workers/versions-and-deployments の index・deployment-management）。概念の水準の支えで、`wrangler deploy` の中の順は書いていない。
 - 2: 本物の `wrangler` が切り替えの後に印（`Uploaded`・`Current Version ID:`）を出すこと。契約の正の Cloudflare の資料は、`wrangler deploy` の出力の文字列を決めていない。
 - 3: 印の前の失敗（通信の切断など）でも、Cloudflare が既に新しい版にしていることがあるか。資料に無い。
-- 4: コード・秘密・設定が Cloudflare の側で 1 つの版としてまとめて切り替わるか。Cloudflare の資料は、版をコードと bindings と設定の組とし、秘密を変えても新しい版ができ、`wrangler deploy` は版を 1 つ作ってすべての通信をそれに向けると書く（workers/versions-and-deployments の index）。ただし切り替えが全部の拠点に届くまでの数秒は、拠点ごとに版が違いうる（deployment-management）。さらに受付は Durable Object なので、動いているオブジェクトは既定（`deferred`・`max_delay` 300 秒）で、休むか 300 秒たつまで前の版のまま新しいリクエストも受ける（durable-objects の deployments の code updates のページ。Q-S-069）。
+- 4: コード・秘密・設定が Cloudflare の側で 1 つの版としてまとめて切り替わるか。Cloudflare の資料は、版をコードと bindings と互換性の設定（compatibility date・flags）の組とし、秘密を変えても新しい版ができ、`wrangler deploy` は版を 1 つ作ってすべての通信をそれに向けると書く（workers/versions-and-deployments の index）。ただし切り替えが全部の拠点に届くまでの数秒は、拠点ごとに版が違いうる（deployment-management）。さらに受付は Durable Object なので、動いているオブジェクトは既定（`deferred`・`max_delay` 300 秒）で、休むか 300 秒たつまで前の版のまま新しいリクエストも受ける（durable-objects の deployments の code updates のページ。Q-S-069）。
 - 1・2 は `wrangler` 4.173.1 を読んだだけで、受け付ける 4.74.0 以上のほかの版でも同じかは見ていない。
