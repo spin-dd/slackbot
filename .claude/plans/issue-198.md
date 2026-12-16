@@ -112,4 +112,8 @@ main へのマージ = 配布（タグ無しの npx が main を取る）。デ�
 | `postedTexts` と `textsOf` の写し（CR1-3） | #198 /code-review 1 パス目 | 示せない（nit） | 記録だけ |
 
 - この周の起票: 0 件
+- PR: #205。PR 側の CI（`gh pr checks 205`）: verify (Node.js 22) pass・verify (Node.js lts/*) pass（head `40e2ab1`）。mergeable: MERGEABLE
+- 外部レビュー: 該当なし（`external-reviews.py` が 3——`.claude/dev-loop.md` に `外部レビュー:` の宣言が無い）
+- check-gates.py（`--absent`・head `40e2ab1`）: 照合を通った（受入基準 6 件）
+- 手順 7: マージは cruise の親がする（子は PR 側の CI を見るところまで）。反映経路なし（デプロイの手順は無い。main へのマージがタグ無しの npx への配布になる——テストのファイルは配る物に入らない）
 
