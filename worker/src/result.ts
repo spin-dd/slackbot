@@ -110,14 +110,15 @@ export function resultHeadline(commentUrl: string, issue?: { number: number; url
  * 箇条の中では、字下げをその箇条の中身の桁から数える（`- a` の後の `    - b`・`  b` の後の `    **c**` は箇条の続きで、コードでない。テスト用のチャンネルで確かめた）。
  */
 export function escapeSummaryLines(summary: readonly string[]): string[] {
-  let fence: { char: string; len: number } | undefined;
+  let fence: { char: string; len: number; base: number } | undefined;
   // 開いている箇条の中身の桁（入れ子ごと。外側から）。字下げはこの桁から数える（CommonMark）。
   const items: number[] = [];
   return summary.map((line) => {
     const { width, rest } = leading(line);
     if (fence !== undefined) {
       const close = /^(`{3,}|~{3,})[ \t]*$/.exec(rest);
-      if (close && close[1]![0] === fence.char && close[1]!.length >= fence.len) fence = undefined;
+      // 閉じのフェンスの字下げは 0〜3 桁まで（4 桁以上の ``` はフェンスの中身。テスト用のチャンネルで確かめた）。
+      if (close && width - fence.base <= 3 && close[1]![0] === fence.char && close[1]!.length >= fence.len) fence = undefined;
       return escapeSummaryLine(line, true);
     }
     // 中身の桁に届かない行は、その箇条の外（行は空行で分けるので、続きの段落にはならない）。
@@ -126,7 +127,7 @@ export function escapeSummaryLines(summary: readonly string[]): string[] {
     if (width - base >= 4) return escapeSummaryLine(line, true); // 字下げのコード
     const open = /^(`{3,}|~{3,})/.exec(rest);
     if (open && !(open[1]![0] === "`" && rest.slice(open[1]!.length).includes("`"))) {
-      fence = { char: open[1]![0]!, len: open[1]!.length };
+      fence = { char: open[1]![0]!, len: open[1]!.length, base };
       return escapeSummaryLine(line, true);
     }
     const content = listContentColumn(width, rest);
