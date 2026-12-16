@@ -68,12 +68,18 @@
 - 指摘対応: bf67b55（V2=CR1・CR2・CR5。差分 scripts/slack-e2e.mjs +16/-2）。直した後の偽の fetch・壊れた dist の写しで CR2=2・CR5=2・F3-23b=NG を確かめ、本物の Slack で 24 場面 NG=0（ts=1797405326.780499）・verify 緑 694 件
 - 2 パス目: 残り＝Verifier 2 と /code-review 2 の両方（差分は ec39c46→bf67b55 の指摘対応。経路一覧は再導出——指摘対応は新しい入口を作っていない: 引数・環境・ファイルの読み方は変えていない）
 - 割り目（2 パス目の前）: 訊いた → 「ここで割る」（2026-12-16）。再開は worktree の中で `/clear` → `/dev-loop 199`。次は Verifier 2 と /code-review 2（周の base 17ee101 を渡し、2 パス目の差し込みに 1 パス目の採否の表を添える）
+- 再開（2026-12-16・/clear の後）: 肯定的な確認 → ブランチ `issue/199-slack-e2e-script`・HEAD bf1d62a（一致）
+- Verifier 2（dev-loop:dev-loop-verifier・sonnet）: 反証 0 件（指示 195 行・wc -l と一致）。報告 `/private/tmp/claude-503/s/998875316880/scratchpad/gate-199-verifier-2-20261216T071711Z.md`（指示 `prompt-199-verifier-2.md`）
+- /code-review 2（high）: 指摘 5 件（CR2-1〜CR2-5。important 3・nit 2）。報告 `/private/tmp/claude-503/s/998875316880/scratchpad/gate-199-code-review-2-20261216T071711Z.md`（指示 `prompt-199-code-review-2.md`）
+- 2 パス目の指摘対応: CR2-1・CR2-2・CR2-3 を直す（採否は下の「2 パス目の採否」）。狭いパスの起点は、この採否を書いたコミット（次の行に SHA）
 - 交絡: 実機確認の各組に陽性対照あり。採否の「示せる」は偽の fetch（`--import` で差し替え・HOME は空の一時フォルダ・偽のトークン）と dist の壊れた写しで走らせた出力
 
 ```dev-loop-gates
 周の base: 17ee101c85df909cbfd70e618a33e7b729e45ab1
 関門: Verifier 1 ec39c46 反証=2
 関門: /code-review 1 ec39c46 指摘=10
+関門: Verifier 2 bf1d62a 反証=0
+関門: /code-review 2 bf1d62a 指摘=5
 ```
 
 ## 既知の限界・決着済みの論点
@@ -98,3 +104,15 @@
 | CR8: テストが SLACKBOT_NO_REAL を外して偽のトークンで走らせる（順番に依って繋がない） | 示せない（今は繋がない） | 無し | 残課題 |
 | CR9: .env・channels.yml を本体と違う読み方で読む | 示せない | 無し | 残課題 |
 | CR10: `--only` の 2 回目が前を捨てる・text の無い link を見える文字に入れない | 示せない | 無し | 残課題 |
+
+### 2 パス目の採否（直す線: 既定）
+
+| 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- |
+| CR2-1: 読み直した blocks に番号の段落しか無い（本文を観測できない）と、否定の期待だけの場面が OK | 示せる——偽の fetch（blocks は番号だけ）で F3-23b〜h・177-1a〜d・177-3a〜c の 13 場面が `OK`（著者が走らせた） | 3（観測できなかった場面を NG に数えない。V2=CR1 の残り） | 直す |
+| CR2-2: `.env`・`channels.yml` の読み込みの失敗が try の外で終了コード 1・スタックにパス | 示せる——`~/.config/slackbot/.env` をフォルダにして rc=1・`node:fs` のスタック（著者が走らせた） | 3（設定の不足は 2） | 直す |
+| CR2-3: f323 の broadcast・usergroup の要素に陽性対照が無いのに、`--help`・`safety/README.md` は「どの組も、その組の観測点の陽性対照を含む」。CR4 を残課題にした理由（p1・p2）は broadcast・usergroup に当たらない | 示せる——`--help` 31 行・README 41 行と場面の表（p1・p2 は user・channel だけ）。実機の記録（1 パス目の 2 回目の出力）では F3-23b〜g の送った文がそのまま見える文字に出ていた | 2・5（陽性対照の主張・使い方の記述） | 直す（F3-23b〜g に見える文字の期待を足し、文を「broadcast・usergroup の要素の陽性対照は送らない」に弱める） |
+| CR2-4: replies の has_more・ページ送りを見ず、読み足りないと NG（1）になる | 示せない——`limit: "100"` を渡しており、場面 24 件＋親では has_more にならない。偽の fetch は limit を無視して 15 件で切っていた | 無し | 残課題 |
+| CR2-5: chat.postMessage を 24 本続けて送り Retry-After を見ない | 示せない（実機 3 回で起きていない） | 無し | 残課題 |
+
+- 気づいたこと（関門の指摘ではない。残課題）: 1 パス目の実機の出力で F3-23h（`- **\<\!channel>** に知らせる`）の見える文字が `!channel> に知らせる` で、`<` が見えていない。メンションにはなっていない（F3-23 の基準は満たす）が、F3-20 の「書いたとおりに見える」に当たる形かもしれない。この周は `src/` を触らないので、PR コメントに残す。
