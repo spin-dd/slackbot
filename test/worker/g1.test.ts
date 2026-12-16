@@ -1,4 +1,4 @@
-// G1 依頼を受け付ける（クラウドの形）。docs/v1/spec/cloud.md の「G1 依頼を受け付ける」のテストケース G1-1〜G1-35。
+// G1 依頼を受け付ける（クラウドの形）。docs/v1/spec/cloud.md の「G1 依頼を受け付ける」のテストケース G1-1〜G1-38。
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createGitHubApi, createSlackApi } from "../../worker/src/deps.js";
@@ -383,6 +383,36 @@ test("G1-17: 陽性対照——課題を作れずに失敗した発言がもう�
   await deliver(s, await slackRequest(mentionPayload()));
   assert.equal(issueCreates(s).filter((c) => c.path.endsWith("/issues")).length, 2);
   assert.equal((await requestRecord(s)).state, "作業中");
+});
+
+test("G1-38: GitHub が課題の作成を拒んで `失敗した` で終わった発言（見回りが失敗にしたものではない）がもう一度届いたら、新しい依頼として受け付け直し、課題が 1 件立ち、スレッドに「課題 #N を作りました」が返る", async () => {
+  const s = setup();
+  const original = s.deps.github.respond;
+  let reject = true;
+  s.deps.github.respond = (call) =>
+    reject && call.method === "POST" && /\/issues$/.test(call.path) ? { status: 403, body: { message: "Resource not accessible by integration" } } : original(call);
+  await deliver(s, await slackRequest(mentionPayload()));
+  const failed = await requestRecord(s);
+  assert.equal(failed.state, "失敗した");
+  assert.equal(failed.createFailed, true, "課題を作れずに失敗した（見回りは呼んでいない）");
+  assert.equal(failed.issue, undefined);
+  assert.equal(s.github.issues, 0, "拒まれた回には課題が立っていない");
+  const postsBefore = posts(s).length;
+  reject = false;
+  const h = await deliver(s, await slackRequest(mentionPayload()));
+  assertEmpty200(h.response.status, await h.response.text());
+  assert.equal(s.github.issues, 1, "課題が 1 件立つ");
+  const r = await requestRecord(s);
+  assert.equal(r.attempt, (failed.attempt ?? 1) + 1, "新しい依頼として受け付け直す");
+  assert.equal(r.createFailed, false);
+  assert.equal(r.issue?.number, 101);
+  assert.equal(r.state, "作業中");
+  assert.equal(r.createdNoticeDelivered, true);
+  const replies = posts(s).slice(postsBefore);
+  assert.deepEqual(
+    replies.filter((p) => String(p["text"]).startsWith("課題 #")),
+    [{ channel: CHANNEL, thread_ts: "1700000000.000100", text: `課題 #101 を作りました <https://github.com/${REPO}/issues/101>` }],
+  );
 });
 
 /** 課題を立てた後、作業を頼むコメントを付ける前に処理が止まった依頼を作る。 */
