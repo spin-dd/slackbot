@@ -73,7 +73,7 @@ const SUMMARY_PIECES = [
   "<", "&", "\\", "\\<", "<!channel>", "&amp;", "a", "結果", "😀", "𠮷", "- 箇条", "`code`", "[x](y)",
   "<!here>", "<@U1>", "<#C1>", "!", "@", "\\!", "`",
   "<https://example.com|https://github.com/o/r/pull/1>", "<mailto:a@b|x>", "https:", "h", ":", "|", "\\:", "1:",
-  "<Slack+1.x-y:z>", "<HTTPS://a|b>", "H", "+", ".", "-",
+  "<Slack+1.x-y:z>", "<HTTPS://a|b>", "H", "+", ".", "-", "_", "1", "<1:", "<_a:b>",
 ];
 
 function randomBody(maxPieces: number): string {
@@ -110,6 +110,19 @@ test("G3: 受付の返信の文（要約の 3 行・逃がし方・1 行目・�
   }
   assert.equal(wkr.RESULT_REPLY_LIMIT, pcr.RESULT_REPLY_LIMIT);
   assert.equal(wkr.SUMMARY_LINES, pcr.SUMMARY_LINES);
+});
+
+test("G3: 受付の要約の逃がし方は、scheme の形の `<` も scheme の形でない `<` も PC の形と同じ文を返す（決まった例。#177）", () => {
+  const cases: [string, string][] = [
+    ["<https://example.com|https://github.com/o/r/pull/1>", "\\<https\\://example.com|https://github.com/o/r/pull/1>"],
+    ["<HTTPS://a|b> と <Slack+1.x-y:z>", "\\<HTTPS\\://a|b> と \\<Slack+1.x-y\\:z>"],
+    ["<1:2> と <_a:b> と < https://x と a < b:c", "\\<1:2> と \\<_a:b> と \\< https://x と a \\< b:c"],
+    ["\\<https://x|y>", "\\\\\\<https\\://x|y>"],
+  ];
+  for (const [line, escaped] of cases) {
+    assert.equal(pcr.escapeSummaryLine(line), escaped, JSON.stringify(line));
+    assert.equal(wkr.escapeSummaryLine(line), escaped, JSON.stringify(line));
+  }
 });
 
 test("G4 の文: 「断った」「続きの依頼を書きました」・続きの依頼のコメントの本文・続きの依頼の作業を頼む文は PC の形と同じ", () => {
