@@ -167,7 +167,7 @@ npx github:spin-dd/slackbot init
 
 ### 1. Cloudflare と wrangler を用意する
 
-1. Cloudflare のアカウントを作り、`npm install -g wrangler` で `wrangler`（4.74.0 以上）を入れて、`wrangler login` でログインする。
+1. Cloudflare のアカウントを作る。`npm view wrangler engines.node` で Wrangler の Node.js 要件を確認し、必要なら Node.js を更新する。`npm install -g --engine-strict wrangler` で `wrangler`（4.74.0 以上）をインストールし、`wrangler login` でログインする。
 2. Cloudflare の画面の「Workers & Pages」で、自分の workers.dev のサブドメインを確かめる。受付の URL は `https://spin-slackbot.<workers.dev のサブドメイン>.workers.dev/` になる。
 3. `spin-slackbot init --cloud` で `~/.config/slackbot/cloud/` に `.env` と `channels.yml` の雛形を作る。
 

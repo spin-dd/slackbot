@@ -67,10 +67,17 @@ PC の形では手元の PC で Slack の依頼を受け付けます。PC を停
 
 ## クラウドの形
 
-1. Wrangler をインストールしてバージョンを確認します。
+1. Wrangler が要求する Node.js のバージョンを確認します。
 
    ```sh
-   npm install --global wrangler &&
+   npm view wrangler engines.node
+   node --version
+   ```
+
+   Node.js のバージョンが表示された条件を満たさない場合は、Node.js を最新の LTS に更新します。[Wrangler のシステム要件](https://developers.cloudflare.com/workers/wrangler/install-and-update/)
+
+   ```sh
+   npm install --global --engine-strict wrangler &&
      wrangler --version &&
      spin-slackbot init --cloud
    ```

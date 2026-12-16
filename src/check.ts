@@ -370,7 +370,7 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
       if (await checkVersion("claude", "Claude Code をインストールして PATH に追加する")) pass("claude");
     } else {
       const min = MIN_WRANGLER.join(".");
-      const fix = `npm install -g wrangler@latest で wrangler ${min} 以上をインストールする`;
+      const fix = `npm view wrangler engines.node で Node.js の要件を確認し、npm install -g --engine-strict wrangler で wrangler ${min} 以上をインストールする`;
       const result = await checkVersion("wrangler", fix);
       if (result !== undefined) {
         const version = parseWranglerVersion(`${result.stdout}\n${result.stderr}`);
