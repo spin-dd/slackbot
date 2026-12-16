@@ -73,6 +73,7 @@ const SUMMARY_PIECES = [
   "<", "&", "\\", "\\<", "<!channel>", "&amp;", "a", "結果", "😀", "𠮷", "- 箇条", "`code`", "[x](y)",
   "<!here>", "<@U1>", "<#C1>", "!", "@", "\\!", "`",
   "<https://example.com|https://github.com/o/r/pull/1>", "<mailto:a@b|x>", "https:", "h", ":", "|", "\\:", "1:",
+  "<Slack+1.x-y:z>", "<HTTPS://a|b>", "H", "+", ".", "-",
 ];
 
 function randomBody(maxPieces: number): string {
