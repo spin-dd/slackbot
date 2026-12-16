@@ -79,10 +79,17 @@ export function summaryLines(body: string): string[] {
  * `<` の直後の `!`・`@`・`#` の前にも `\` を足す（#168）——`markdown_text` では `\<!channel>` が全員へのメンション、`\<@U…>`・`\<#C…>` が
  * メンション・チャンネルの参照になり、`\<\!channel>`・`\<\@U…>`・`\<\#C…>` なら文字のまま見える（テスト用のチャンネルで blocks を読んで確かめた）。
  * コードの中かどうかは見分けない（見分けを誤るとメンションが飛ぶ側に倒れる）。代わりにコードの中の `<@` だけ `\` が見える。
+ * `<` の直後が URL の scheme の形（`https:`・`mailto:` など）なら、その `:` の前にも `\` を足す（#177）——`\<https://a|https://b>` は
+ * 文字 `https://b`・行き先 `https://a` のリンクになった（テスト用のチャンネルで blocks を読んで確かめた。#168）。`\<https\://a|…>` は CommonMark では
+ * `<https://a|…>` の文字になる。Slack が `<…>` をリンクにするのは中身が URL の形のときだけ、という仮説に立つ（`\<\@U…>` はリンクにならなかった）——
+ * 仮説と、この形が文字のまま見えることは実機で確かめていない（#177 の BLOCKED）。
  * Markdown の記号（`**`・`#` など）はそのまま渡して Slack に整形させる（Q-S-048）。
  */
 export function escapeSummaryLine(line: string): string {
-  return line.replace(/(\\*)([<&])/g, (_, bs: string, c: string) => `${bs}${bs}\\${c}`).replace(/\\<([!@#])/g, "\\<\\$1");
+  return line
+    .replace(/(\\*)([<&])/g, (_, bs: string, c: string) => `${bs}${bs}\\${c}`)
+    .replace(/\\<([!@#])/g, "\\<\\$1")
+    .replace(/\\<([A-Za-z][A-Za-z0-9+.-]*):/g, "\\<$1\\:");
 }
 
 function mdLink(url: string): string {
