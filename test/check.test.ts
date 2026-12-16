@@ -34,6 +34,7 @@ interface World {
   ghStaleOtherAccount: boolean;
   /** gh が GitHub に届かない（本物の gh の通信の失敗の文で 1 で終わる）。"repo" は repo view だけが届かない。 */
   ghDown: boolean | "repo";
+  wranglerVersion?: string;
   /** 作られた課題とコメントの数（増えてはならない）。 */
   created: number;
 }
@@ -103,6 +104,11 @@ function fakeProc(world: World): FakeProcessRunner {
     const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "" });
     const ng = (stderr: string, code = 1): RunResult => ({ code, stdout: "", stderr });
     const a = call.args;
+    if (a.length === 1 && a[0] === "--version") {
+      if (call.command === "wrangler" && world.wranglerVersion !== undefined) return ok(world.wranglerVersion);
+      if (call.command === "git" || call.command === "gh") return ok("2.0.0");
+      if (call.command === "claude" && world.claude !== "missing") return ok("2.1.0");
+    }
     if (call.command === "gh") {
       if (world.ghDown === true || (world.ghDown === "repo" && a[0] === "repo")) return ng("error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com");
       if (a[0] === "auth" && a[1] === "status") {
@@ -204,6 +210,54 @@ const lastLine = (r: Run) => {
   return last;
 };
 const errorItems = (r: Run) => r.lines.filter((l) => l.status !== "通った").map((l) => l.item).sort();
+
+test("C4-20: PC のオフライン診断は設定と CLI を検査し、外部サービスへ問い合わせない", async (t) => {
+  const channels = PC_CHANNELS.replace("U0123456789", "W0123456789").replace("C0000000002", "G0000000002");
+  const r = await check(tempHome(t, { ".env": PC_ENV, "channels.yml": channels }), newWorld(), ["check", "--offline"]);
+  assert.equal(r.code, 0, r.stderr + r.stdout);
+  assert.deepEqual(r.http.calls, []);
+  assert.deepEqual(r.proc.calls.filter((c) => c.command !== "git").map((c) => [c.command, ...c.args]), [
+    ["gh", "--version"], ["claude", "--version"],
+  ]);
+  assert.match(r.stdout, /認証・疎通は未確認/);
+});
+
+test("C4-21: PC のオフライン診断はトークンの形式・チャンネルの設定・CLI の誤りをまとめて通知する", async (t) => {
+  const env = PC_ENV.replace("xoxb-secret-bot", "INVALID_BOT_TOKEN").replace("xapp-secret-app", "xapp-");
+  const channels = PC_CHANNELS.replace("U0123456789", "display-name").replace("C0000000001", "INVALID_BOT_TOKEN");
+  const world = newWorld();
+  world.claude = "missing";
+  world.git.set("/work/two", "https://github.com/octo/%ZZ");
+  const r = await check(tempHome(t, { ".env": env, "channels.yml": channels }), world, ["check", "--offline"]);
+  assert.equal(r.code, 1, r.stderr + r.stdout);
+  assert.match(r.stdout, /SLACK_BOT_TOKEN.*xoxb-/);
+  assert.match(r.stdout, /SLACK_APP_TOKEN.*xapp-/);
+  assert.match(r.stdout, /allowed_users/);
+  assert.match(r.stdout, /チャンネルの ID/);
+  assert.match(r.stdout, /\[誤り\] claude/);
+  assert.match(r.stdout, /\[誤り\] 作業フォルダ.*origin/);
+  assert.doesNotMatch(r.stdout + r.stderr, /INVALID_BOT_TOKEN/);
+  assert.match(lastLine(r), /spin-slackbot check --offline/);
+  assert.deepEqual(r.http.calls, []);
+});
+
+test("C4-22: クラウドのオフライン診断は Wrangler の下限と GitHub のトークンの形式を検査する", async (t) => {
+  const world = newWorld();
+  const files = { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS };
+  world.wranglerVersion = "4.73.9";
+  const r = await check(tempHome(t, files), world, ["check", "--cloud", "--offline"]);
+  assert.equal(r.code, 1, r.stderr + r.stdout);
+  assert.match(r.stdout, /\[誤り\] wrangler.*4\.74\.0/);
+  assert.match(r.stdout, /GITHUB_TOKEN.*github_pat_/);
+  assert.deepEqual(r.http.calls, []);
+
+  world.wranglerVersion = "4.74.0";
+  files["cloud/.env"] = CLOUD_ENV.replace("ghp-secret-token", "github_pat_PLACEHOLDER");
+  const valid = await check(tempHome(t, files), world, ["check", "--offline", "--cloud"]);
+  assert.equal(valid.code, 0, valid.stderr + valid.stdout);
+  assert.deepEqual(valid.http.calls, []);
+  assert.deepEqual(valid.proc.calls.map((c) => [c.command, ...c.args]), [["git", "--version"], ["wrangler", "--version"]]);
+});
 
 // ---- テストケース（docs/v1/spec/cli.md の C4）----
 

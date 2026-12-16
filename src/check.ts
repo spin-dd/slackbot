@@ -10,6 +10,7 @@ import { isAbsolute, resolve } from "node:path";
 import { parseDocument, isMap, isSeq, isScalar, type Node as YamlNode } from "yaml";
 import type { ConfigStore } from "./config.js";
 import type { ProcessRunner, RunResult } from "./deps.js";
+import { MIN_WRANGLER, parseWranglerVersion, supportedWranglerVersion } from "./wrangler-version.js";
 
 export type CheckForm = "pc" | "cloud";
 
@@ -228,14 +229,13 @@ export function parseRemote(url: string): { host: string; path: string } | undef
   let path: string;
   const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(u);
   if (scheme) {
-    let parsed: URL;
     try {
-      parsed = new URL(u);
+      const parsed = new URL(u);
+      host = parsed.hostname;
+      path = decodeURIComponent(parsed.pathname);
     } catch {
       return undefined;
     }
-    host = parsed.hostname;
-    path = decodeURIComponent(parsed.pathname);
   } else {
     // scp の形: [user@]host:path
     const m = /^(?:[^@/]+@)?([^:/]+):(.+)$/.exec(u);
@@ -308,6 +308,7 @@ function lower(s: string): string {
 
 /** runCheck の任意の指定。 */
 export interface CheckOptions {
+  offline?: { nodeVersion: string };
   /**
    * 真なら起動の検査（cli.md「設定の検査の項目」の「起動の検査 ○」の項目）だけを確かめる（C2・C5）:
    * チャンネルへの参加と、GitHub・Claude Code のログイン（とログインの種類）を確かめない（呼びもしない）。
@@ -344,6 +345,7 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
       ? checkDeps
       : { store: checkDeps.store, proc: checkDeps.proc, http: abortable(checkDeps.http, options.signal), realpath: (path) => checkDeps.realpath(path) };
   const startupOnly = options.startupOnly === true;
+  const offline = options.offline;
   const lines: CheckLine[] = [];
   const pass = (item: string) => lines.push({ status: "通った", item, detail: "", fix: "" });
   const fail = (item: string, detail: string, fix: string) => lines.push({ status: "誤り", item, detail, fix });
@@ -352,6 +354,31 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
   const initCommand = initCommandOf(form);
   const recheck = `ネットワークがつながってから、もう一度 ${checkCommand(form)} を走らせる`;
   const where = (name: string) => `${deps.store.dir}/${name}`;
+
+  if (offline !== undefined) {
+    if (Number(offline.nodeVersion.split(".")[0]) >= 22) pass("Node.js");
+    else fail("Node.js", "22 以上が必要", "Node.js 22 以上をインストールする");
+    const checkVersion = async (command: string, fix: string): Promise<RunResult | undefined> => {
+      const result = await runTool(deps.proc, command, ["--version"]);
+      if (!("notFound" in result) && result.code === 0) return result;
+      fail(command, `${command} --version の実行に失敗した`, fix);
+      return undefined;
+    };
+    if (await checkVersion("git", "git をインストールして PATH に追加する")) pass("git");
+    if (form === "pc") {
+      if (await checkVersion("gh", "GitHub CLI をインストールして PATH に追加する")) pass("gh");
+      if (await checkVersion("claude", "Claude Code をインストールして PATH に追加する")) pass("claude");
+    } else {
+      const min = MIN_WRANGLER.join(".");
+      const fix = `npm view wrangler engines.node の要件を満たさなければ Node.js を更新し、npm install -g --engine-strict wrangler で wrangler ${min} 以上をインストールする。Node.js の切り替えで spin-slackbot が見つからない場合は、同じリビジョンを再インストールして診断を再実行する`;
+      const result = await checkVersion("wrangler", fix);
+      if (result !== undefined) {
+        const version = parseWranglerVersion(`${result.stdout}\n${result.stderr}`);
+        if (version !== undefined && supportedWranglerVersion(version)) pass("wrangler");
+        else fail("wrangler", `${min} 以上が必要`, fix);
+      }
+    }
+  }
 
   // 1. 設定のファイル・読み方
   const readFile = async (name: string): Promise<{ text: string } | "missing" | { error: string }> => {
@@ -415,7 +442,22 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
 
   // 2. .env の項目
   if (env !== undefined) {
-    if (form === "pc") {
+    if (offline !== undefined) {
+      const checkToken = (name: string, pattern: RegExp, fix: string): void => {
+        const value = envValue(name);
+        if (value !== undefined && !SPACE.test(value) && pattern.test(value)) pass(name);
+        else fail(name, `${names.env} の ${name} が未入力か形式が違う`, fix);
+      };
+      checkToken("SLACK_BOT_TOKEN", /^xoxb-[A-Za-z0-9][A-Za-z0-9-]*$/, "Slack アプリの OAuth & Permissions で発行した xoxb- で始まる値を入力する");
+      if (form === "pc") {
+        checkToken("SLACK_APP_TOKEN", /^xapp-[A-Za-z0-9][A-Za-z0-9-]*$/, "Slack アプリの Basic Information で発行した xapp- で始まる値を入力する");
+      } else {
+        checkToken("GITHUB_TOKEN", /^github_pat_[A-Za-z0-9_]+$/, "GitHub で発行した github_pat_ で始まる fine-grained personal access token を入力する");
+        if (envValue("SLACK_SIGNING_SECRET") === undefined) {
+          fail("SLACK_SIGNING_SECRET", `${names.env} の SLACK_SIGNING_SECRET が無いか空`, "Slack アプリの Basic Information にある Signing Secret を入力する");
+        } else pass("SLACK_SIGNING_SECRET");
+      }
+    } else if (form === "pc") {
       const lack = ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"].filter((n) => envValue(n) === undefined);
       if (lack.length > 0) fail("Slack のトークン", `.env の ${lack.join("・")} が無いか空`, `.env の ${lack.join("・")} に値を書く`);
       else pass("Slack のトークン");
@@ -423,6 +465,8 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
       const lack = ["SLACK_BOT_TOKEN", "SLACK_SIGNING_SECRET"].filter((n) => envValue(n) === undefined);
       if (lack.length > 0) fail("Slack のトークンと署名の鍵", `${names.env} の ${lack.join("・")} が無いか空`, `${names.env} の ${lack.join("・")} に値を書く`);
       else pass("Slack のトークンと署名の鍵");
+    }
+    if (form === "cloud") {
       if (envValue("GITHUB_WEBHOOK_SECRET") === undefined) fail("GitHub の webhook の鍵", `${names.env} の GITHUB_WEBHOOK_SECRET が無いか空`, `${names.env} の GITHUB_WEBHOOK_SECRET に値を書く`);
       else pass("GitHub の webhook の鍵");
     }
@@ -433,7 +477,7 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
   const str = (f: Field): string | undefined => (typeof f === "string" && f !== "" ? f : undefined);
   const label = (c: ChannelEntry): string => {
     const id = str(c.id);
-    return id !== undefined ? `チャンネル ${id}（${c.index} 番目）` : `${c.index} 番目のチャンネル`;
+    return offline === undefined && id !== undefined ? `チャンネル ${id}（${c.index} 番目）` : `${c.index} 番目のチャンネル`;
   };
   if (channels !== undefined && Array.isArray(channels.channels)) {
     if (channels.channels.length === 0) fail("チャンネルの数", `${names.channels} にチャンネルが 1 つも無い`, `${names.channels} の channels に、チャンネルの ID と作業のリポジトリを書いた設定を足す`);
@@ -450,7 +494,9 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
     else {
       const bad = au.filter((v): v is string | undefined => !isWrong(v)).filter((v) => v === undefined || v === "" || v.startsWith("@") || SPACE.test(v));
       if (bad.length > 0) fail("許可リスト", `${names.channels} の allowed_users に、空の値か、@ で始まるか空白を含む値（名前の書き間違い）がある`, "名前ではなくメンバー ID を書く");
-      else pass("許可リスト");
+      else if (offline !== undefined && au.some((v) => typeof v === "string" && !/^[UW][A-Z0-9]+$/i.test(v))) {
+        fail("許可リスト", `${names.channels} の allowed_users にメンバー ID の形式と異なる値がある`, "U または W で始まるメンバー ID を Slack からコピーする");
+      } else pass("許可リスト");
     }
   }
   if (chList !== undefined) {
@@ -462,11 +508,15 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
       const id = str(c.id);
       if (id === undefined) idErrors.push(`${c.index} 番目のチャンネルの id が書いていない`);
       else if (id.startsWith("#") || SPACE.test(id)) idErrors.push(`${c.index} 番目のチャンネルの id が # で始まるか空白を含む（チャンネルの名前の書き間違い）`);
+      else if (offline !== undefined && !/^[CG][A-Z0-9]+$/i.test(id)) idErrors.push(`${c.index} 番目のチャンネルの id が C または G で始まるチャンネル ID の形式と違う`);
       else {
         const key = lower(id);
         const first = seen.get(key);
-        if (first !== undefined) idErrors.push(`チャンネルの ID ${id} が 2 回ある（${first} 番目と ${c.index} 番目）`);
-        else seen.set(key, c.index);
+        if (first !== undefined) {
+          idErrors.push(offline === undefined
+            ? `チャンネルの ID ${id} が 2 回ある（${first} 番目と ${c.index} 番目）`
+            : `${first} 番目と ${c.index} 番目に同じチャンネル ID がある`);
+        } else seen.set(key, c.index);
       }
     }
     if (idErrors.length > 0) fail("チャンネルの ID", idErrors.join("。"), "チャンネルごとに、名前ではなくチャンネルの ID を 1 回ずつ書く");
@@ -527,7 +577,8 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
       resolved.push({ c, real });
       const top = await runTool(deps.proc, "git", ["-C", wd, "rev-parse", "--show-toplevel"]);
       if ("notFound" in top) {
-        wdErrors.push(`${label(c)} の workdir を確かめる git を走らせられない（${top.notFound}）`);
+        const detail = offline === undefined ? `（${top.notFound}）` : "";
+        wdErrors.push(`${label(c)} の workdir を確かめる git を走らせられない${detail}`);
         continue;
       }
       let topReal: string | undefined;
@@ -551,7 +602,8 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
       if (repo === undefined || !validRepo(repo)) continue; // 作業のリポジトリの項目が名指す
       const remote = parseRemote(origin.stdout);
       if (remote === undefined || remote.host !== "github.com" || lower(remote.path) !== lower(repo)) {
-        wdErrors.push(`${label(c)} の workdir の origin が github.com の ${repo} を指していない（別のリポジトリの clone）`);
+        const target = offline === undefined ? `github.com の ${repo}` : "repo で指定した GitHub リポジトリ";
+        wdErrors.push(`${label(c)} の workdir の origin が ${target} を指していない（別のリポジトリの clone）`);
       }
     }
     if (wdErrors.length > 0) fail("作業フォルダ", wdErrors.join("。"), "workdir に、作業のリポジトリを github.com から clone したフォルダの絶対パスを書く");
@@ -563,6 +615,8 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
     if (dup.length > 0) fail("同じ作業フォルダ", dup.map((cs) => `${cs.map(label).join("と")} が同じ作業フォルダを指す`).join("。"), "チャンネルごとに別の作業フォルダを書く");
     else pass("同じ作業フォルダ");
   }
+
+  if (offline !== undefined) return { lines, ok: lines.every((line) => line.status === "通った") };
 
   // 5. Slack への接続・チャンネルへの参加
   const botToken = envValue("SLACK_BOT_TOKEN");
@@ -745,15 +799,16 @@ function checkCommand(form: CheckForm): string {
 }
 
 /** 結果を出す文にする。設定のファイルが無ければ、末尾も check の代わりに init を案内する（cli.md 共通「設定の検査の項目」・C4 境界値）。 */
-export function formatResult(result: CheckResult, form: CheckForm): string {
+export function formatResult(result: CheckResult, form: CheckForm, offline = false): string {
   const out = result.lines.map(formatLine);
+  if (offline) out.push(`認証・疎通は未確認。外部サービスとの接続を確認するには ${checkCommand(form)} を実行する。`);
   const noFile = result.lines.some((l) => l.item === "設定のファイル" && l.status !== "通った");
   out.push(
     result.ok
-      ? "全部の項目が通った。"
+      ? (offline ? "ローカルの診断項目はすべて通過しました。" : "全部の項目が通った。")
       : noFile
         ? `設定のファイルが無い。まず ${initCommandOf(form)} を走らせて雛形を作り、欄を書く。`
-        : `通らなかった項目がある。直してから、もう一度 ${checkCommand(form)} を走らせる。`,
+        : `通らなかった項目がある。直してから、もう一度 ${checkCommand(form)}${offline ? " --offline" : ""} を走らせる。`,
   );
   return `${out.join("\n")}\n`;
 }
