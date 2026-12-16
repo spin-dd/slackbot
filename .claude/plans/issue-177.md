@@ -117,7 +117,16 @@
 - Verifier 1 パス目: 済み・反証 2 件（報告 `/private/tmp/claude-503/s/366490883106/scratchpad/gate-177-verifier-1-20261216T002845Z.md`。dev-loop:dev-loop-verifier・sonnet が起動。verifier.md を 260 行読んだと報告、wc -l と一致）
 - /code-review 1 パス目: 済み・指摘 7 件（報告 `/private/tmp/claude-503/s/366490883106/scratchpad/gate-177-code-review-1-20261216T002845Z.md`）
 - 手順 5 の反証・差し戻し: 反証 2 件 → 手順 4 に差し戻して直した（乱数の片を足す）。採否は下の「1 パス目の指摘の採否」
+- 1 パス目の指摘対応の最後のコミット: `e1a35c8142f47746fd67c86670b224bf4c4ad510`（起点 7e2cd0c からの成果物の差分は qa.csv と text.test.ts——0 行ではない）
+- Verifier 2 パス目: 起動。報告 `/private/tmp/claude-503/s/366490883106/scratchpad/gate-177-verifier-2-20261216T003519Z.md`
+- /code-review 2 パス目: 起動。報告 `/private/tmp/claude-503/s/366490883106/scratchpad/gate-177-code-review-2-20261216T003519Z.md`
 - 割り目（手順 6 の 2 パス目の前）: 割らない（cruise の周）。残るもの: Verifier 2 パス目（当て直し）と /code-review 2 パス目の両方
+- Verifier 2 パス目: 済み・反証 1 件（報告 `/private/tmp/claude-503/s/366490883106/scratchpad/gate-177-verifier-2-20261216T003519Z.md`。verifier.md 260 行）
+- /code-review 2 パス目: 済み・指摘 1 件（報告 `/private/tmp/claude-503/s/366490883106/scratchpad/gate-177-code-review-2-20261216T003519Z.md`）。V2-1 と同じ中身
+- 狭いパスの起点（2 パス目の指摘対応を始める直前の HEAD）: `e1a35c8142f47746fd67c86670b224bf4c4ad510`
+- 狭いパスの終点（2 パス目の指摘対応の最後のコミット）: `3e4b531f9dd34c09fbbe934e9f7d38ce7da4e1fb`
+- 狭いパス: 起動。報告 `/private/tmp/claude-503/s/366490883106/scratchpad/gate-177-narrow-1-20261216T004416Z.md`
+- verify（3e4b531 の木）: 緑（671 pass / 0 fail・smoke 緑）
 - 交絡を潰した手順: 実験なし（実機には送らない）
 
 ```dev-loop-gates
@@ -146,7 +155,15 @@ base: 418b445bf98de2217455c5cf8ea6b7023bc31699
 | CR1-6 確認の Issue がまだ無い（I6 の半分） | 示せる | I6 | 直す——PR を作った後に確認の Issue を立てる（成果物の差分は無い） |
 | CR1-7 BLOCKED の理由「環境が無い」は事実と違う（#168 は同じ手段を使った）。無いのは権限 | 示せる（#168 の計画） | 無し（計画は成果物でない） | 計画の I5 の文を書き直した（基準の中身は変えない） |
 
+### 2 パス目の指摘の採否
+
+| 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- |
+| V2-1 / CR2-1 受付の写しだけが scheme の形でない `<`（`<1:2>`・`<_a:b>`）にも `\:` を足す変異を、決まった例で拾うテストが無く、乱数で確率的にしか落ちない | 示せる（Verifier: `[A-Za-z0-9]` で 10 回中緑の回あり。/code-review: `[A-Za-z_]` で 5/5 緑） | 7・I2・I3 | 直す——`test/worker/text.test.ts` に決まった例（`<https://…|…>`・`<HTTPS://a|b>`・`<Slack+1.x-y:z>`・`<1:2>`・`<_a:b>`・`< https://x`・`a < b:c`・`\<https://x|y>`）で両方が同じ期待値を返すテストを足し、乱数の片に `_`・`1`・`<1:`・`<_a:b>` を足した。陽性対照: 受付の写しだけ `[A-Za-z0-9_]` で始めると、新しいテストと G3 の乱数が落ちる（669 pass / 2 fail）。戻して `git diff` 空 |
+
 - 効いた行: verifier.md の 10（V1-1・V1-2）
 - 効いた行: review-handoff.md の 1（CR1-1・CR1-2）
 - 効いた行: review-handoff.md の 2（CR1-3・CR1-4・CR1-5）
 - 効いた行: review-handoff.md の 6（CR1-7）
+- 効いた行: verifier.md の 10（V2-1）
+- 効いた行: review-handoff.md の 4（CR2-1）
