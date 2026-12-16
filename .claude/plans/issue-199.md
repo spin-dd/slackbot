@@ -65,6 +65,9 @@
 - Verifier 1（dev-loop:dev-loop-verifier・sonnet）: 反証 2 件（V1・V2）。報告 `/private/tmp/claude-503/s/748027312564/scratchpad/gate-199-verifier-1-20261216T071028Z.md`（指示ファイル 187 行と報告、wc -l は 186——末尾の改行の差）
 - /code-review 1（high）: 指摘 10 件（CR1〜CR10）。報告 `/private/tmp/claude-503/s/748027312564/scratchpad/gate-199-code-review-1-20261216T071028Z.md`
 - 手順 4 への差し戻し: あり（V2=CR1・CR2・CR5 を直す）
+- 指摘対応: bf67b55（V2=CR1・CR2・CR5。差分 scripts/slack-e2e.mjs +16/-2）。直した後の偽の fetch・壊れた dist の写しで CR2=2・CR5=2・F3-23b=NG を確かめ、本物の Slack で 24 場面 NG=0（ts=1797405326.780499）・verify 緑 694 件
+- 2 パス目: 残り＝Verifier 2 と /code-review 2 の両方（差分は ec39c46→bf67b55 の指摘対応。経路一覧は再導出——指摘対応は新しい入口を作っていない: 引数・環境・ファイルの読み方は変えていない）
+- 割り目（2 パス目の前）: 訊く
 - 交絡: 実機確認の各組に陽性対照あり。採否の「示せる」は偽の fetch（`--import` で差し替え・HOME は空の一時フォルダ・偽のトークン）と dist の壊れた写しで走らせた出力
 
 ```dev-loop-gates
