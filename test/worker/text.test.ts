@@ -118,6 +118,8 @@ test("G3: 受付の要約の逃がし方は、scheme の形の `<` も scheme �
     ["<HTTPS://a|b> と <Slack+1.x-y:z>", "\\<HTTPS\\://a|b> と \\<Slack+1.x-y\\:z>"],
     ["<1:2> と <_a:b> と < https://x と a < b:c", "\\<1:2> と \\<_a:b> と \\< https://x と a \\< b:c"],
     ["\\<https://x|y>", "\\\\\\<https\\://x|y>"],
+    ["<結:x> と <h結:x> と <ｈttps://x>", "\\<結:x> と \\<h結:x> と \\<ｈttps://x>"],
+    [`<${"a".repeat(40)}:x>`, `\\<${"a".repeat(40)}\\:x>`],
   ];
   for (const [line, escaped] of cases) {
     assert.equal(pcr.escapeSummaryLine(line), escaped, JSON.stringify(line));
