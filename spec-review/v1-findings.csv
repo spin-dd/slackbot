@@ -817,3 +817,62 @@
 27,2026-12-16,2回目,domain-checker,-,確かめた,実装に渡す,（機能: C4 spin-slackbot check）実装のオフライン診断が仕様と違う（R2-RT6 と同じ）,src/check.ts:448-455・:497・:511,直さない（Issue の候補）
 27,2026-12-16,2回目,domain-checker,-,確かめた,実装に渡す,（機能: C4 spin-slackbot check）C4-23〜C4-34 を名乗るテストが無く README がアプリのトークンを xapp- とだけ書く,test/check.test.ts・cli.md:465-476,直さない（Issue の候補）
 27,2026-12-16,2回目,red-team,-,確かめた,実装に渡す,（機能: C5 spin-slackbot cloud deploy）deploy の知らせに最大 5 分の遅れが無い（前の周のまま）,cli.md の C5 入出力・src/cloud-deploy.ts:311-318,直さない（Issue の候補）
+28,2026-12-16,1回目,domain-checker,判断が要る,確かめた,共有の Q&A 表に起票する,（機能: C4 spin-slackbot check）C4-23 の直し方「入れ替えを有効にしていないアプリのトークンを作って書く」は同じアプリでは取れない（入れ替えは切れず・有効にした後のトークンは短命）,cli.md:386・C4-23・qa.csv の Q-S-071・slack-docs/pages/authentication/tokens.md:60・:140・:144,Q-S-072（推奨 A を暫定反映。cli.md のオフライン診断のアプリのトークンの項・C4-23）
+28,2026-12-16,1回目,red-team,結果が割れる,確かめた,共有の Q&A 表に起票する,（機能: C4 spin-slackbot check）xoxe.xapp- の直し方の案内が同じアプリでは取れない手順（R1-DC1 と同じ）,cli.md:386・tokens.md:60・:140・:144,Q-S-072（R1-DC1 と同じ）
+28,2026-12-16,1回目,red-team,結果が割れる,確かめた,仕様を直す,（機能: C4 spin-slackbot check）--help に check --offline・--cloud を載せる決まりにテストケースが無く --help の終了コードも無い,cli.md:13・:15・:16・INSTALL.md:56-63,cli.md:17（--help は 0 で終わる）・C4-35
+28,2026-12-16,1回目,red-team,結果が割れる,確かめた,仕様を直す,（機能: 形式検査 cloud-flow）ReplyOnce の根拠 cloud.md:125 はリンク・断ったの返信も含むが式は終わりの返信だけを数える,cloud-flow/README.md の ReplyOnce・前提 20・cloud.md:125・:132,cloud-flow/README.md の ReplyOnce を終わりの返信だけに・前提 20 にリンクと断ったはテスト（G1-7・G1-33・G1-34・G4-12・G4-21）が受けると書いた
+28,2026-12-16,1回目,red-team,結果が割れる,確かめた,仕様を直す,（機能: 形式検査 cloud-flow）cfq に下限の性質が無い・ReplyOnce が式より強い（回 27 の R2-FC1・R2-RTP1 のまま）,cfq.tla・cloud.md:133,round1 の段で Formal Checker がモデルを直した（cfq の FairQ・LateNoteWritten・陽性対照 cfq_c_nonote・cf_c_redelreply）
+28,2026-12-16,1回目,red-team,結果が割れる,確かめた,仕様を直す,（機能: 形式検査 pc-flow）前の依頼の印と bot 自身のコメントを結果にしない性質が無い（回 27 の R2-RTP2・R2-RTP4 のまま）,request.md:83・:86・:66・pcf.tla,round1 の段で Formal Checker がモデルを直した（pcfo・pcfo_c_oth・pcfo_reach_oth。R2-RTP4 は前提 22 に下げた）
+28,2026-12-16,1回目,red-team,補い,確かめた,仕様を直す,（機能: C4 spin-slackbot check）【減らす】cli.md:386 の括弧は Q-S-071 の写し,cli.md:386・qa.csv の Q-S-071,括弧を外し（Q-S-071）・（Q-S-072）だけにした
+28,2026-12-16,1回目,domain-checker,補い,確かめた,仕様を直す,（機能: C4 spin-slackbot check）【減らす】cli.md:380 の括弧が照合先から引けない事実を言い切る,cli.md:380・requirements.md:146,括弧を「どれも認証か疎通の項目である」に縮めた
+28,2026-12-16,1回目,red-team,補い,確かめた,仕様を直す,（機能: C4 spin-slackbot check）【減らす】cli.md:380 の括弧（R1-DC2 と同じ）,cli.md:380,R1-DC2 と同じ直し
+28,2026-12-16,1回目,domain-checker,補い,確かめた,仕様を直す,（機能: C4 spin-slackbot check）【減らす】INSTALL.md:89 が文言を完了の基準に引く,docs/INSTALL.md:89・cli.md:73,INSTALL.md:89 を終了コード 0 で確かめる形に
+28,2026-12-16,1回目,red-team,補い,確かめた,仕様を直す,（機能: C4 spin-slackbot check）【減らす】INSTALL.md:89 の文言の引用（R1-DC4 と同じ）,docs/INSTALL.md:89,R1-DC4 と同じ直し
+28,2026-12-16,1回目,red-team,補い,確かめた,仕様を直す,（機能: C4 spin-slackbot check）同じ性質を別の入力で確かめるケースが無い,cli.md:371-376・:383-388,C4-37（git が無い・claude --version が 0 以外）・C4-38（github_pat_ だけ・XOXB-）と大文字小文字を区別する 1 行
+28,2026-12-16,1回目,domain-checker,補い,確かめた,仕様を直す,（機能: C4 spin-slackbot check）トークンの接頭辞と期限の根拠が契約の正の行から辿れない,cli.md:384-387・request.md:14,request.md:14 の Slack の契約の正に /authentication/tokens・cli.md のオフライン診断に Slack と GitHub の契約の正の行
+28,2026-12-16,1回目,red-team,補い,確かめた,仕様を直す,（機能: C4 spin-slackbot check）トークンの接頭辞の根拠が辿れない（R1-DC3 と同じ）,cli.md:384-387・request.md:14,R1-DC3 と同じ直し
+28,2026-12-16,1回目,red-team,補い,確かめた,仕様を直す,（機能: C4 spin-slackbot check）オフライン診断だけがトークンの形を確かめ check・start は確かめないことが本文に無い,cli.md:26・:431・C4-25,cli.md の文書どうしの定義に 1 行
+28,2026-12-16,1回目,red-team,補い,確かめた,退ける,（機能: C4 spin-slackbot check）Q-S-070 の選択肢 A の文が xoxe.xapp- を通すと書いたまま,qa.csv の Q-S-070,退けた: 回答の括弧が Q-S-071 の番号で上書きを記録している・回答済みの行の選択肢の文を書き換えると利用者が選んだときの文が変わる
+28,2026-12-16,1回目,red-team,補い,確かめた,仕様を直す,（機能: C4 spin-slackbot check）クラウドの形で SLACK_APP_TOKEN を確かめないことにテストケースが無い,cli.md:385・C4-30・C4-31,C4-36
+28,2026-12-16,1回目,red-team,補い,確かめた,仕様を直す,（機能: C4 spin-slackbot check）呼ぶ側の分岐「呼ぶ処理が失敗する」が前提のコマンドの失敗を指さない,cli.md:375・:418,呼ぶ側の分岐に 1 文（C4-37）
+28,2026-12-16,1回目,red-team,補い,確かめた,仕様を直す,（機能: C4 spin-slackbot check）cli.md:66 の届かない項目は誤りが --offline を除かない,cli.md:66・:380,cli.md:66 に（--offline を除く）
+28,2026-12-16,1回目,red-team,補い,確かめた,仕様を直す,（機能: 形式検査 cloud-flow）回 27 の R2-FC2・FC3・RTP3・RTP5・RTP6 のまま,cloud-flow/README.md 前提 19〜21・pc-flow/README.md 前提 23・decision-table/README.md,round1 の段で README の前提に書いた・RTP6 は decision-table の README を直した
+28,2026-12-16,1回目,formal-checker,補い,確かめた,仕様を直す,（機能: 形式検査 cloud-flow）cf.tla・cfs.tla のコメントの行番号が古い,cloud-flow/README.md 前提 22,次の回
+28,2026-12-16,1回目,formal-checker,補い,確かめた,仕様を直す,（機能: 形式検査 pc-flow）request.md:66 の設定の変更をまたぐ部分はモデルに無い,request.md:66・pcf.tla:65・F7-20,pc-flow/README.md の前提 22 に書いた（F7-20 が受ける）
+28,2026-12-16,1回目,red-team,補い,確かめた,仕様を直す,（機能: 形式検査 pc-flow）設定の変更をまたぐ部分はモデルに無い（R1-FC-N2 と同じ）,request.md:66・F7-20,R1-FC-N2 と同じ
+28,2026-12-16,1回目,formal-checker,補い,確かめた,仕様を直す,（機能: 形式検査 decision-table）README の 11・14 行目は別々が scope.md:79 と食い違って読める,decision-table/README.md:10・scope.md:79,decision-table/README.md の前提を FC 報告 §6 の文に直した
+28,2026-12-16,1回目,red-team,補い,確かめた,仕様を直す,（機能: 形式検査 decision-table）11・14 行目の前提（R1-FC-N3 と同じ）,decision-table/README.md:10・scope.md:79,R1-FC-N3 と同じ直し
+28,2026-12-16,1回目,formal-checker,補い,確かめた,仕様を直す,（機能: 形式検査 cloud-flow）LateNoteWritten の公平性は LateNoteOk だけ,cfq.tla の FairQ・cloud.md:130-133,cloud-flow/README.md の前提 18 に書いた
+28,2026-12-16,1回目,red-team,補い,確かめた,退ける,（機能: 形式検査 cloud-flow）LateNoteWritten は根拠と合う,cfq.tla・cloud.md:133,退けた: 性質は根拠と合い判定役も指摘でないとした
+28,2026-12-16,1回目,red-team,補い,確かめた,仕様を直す,（機能: 形式検査 pc-flow）ReplyOwnMark は本体で構造上自明で othp は 2 つの取り違えを 1 つの旗にする,pcfo.tla・pcf.tla:261,pc-flow/README.md の前提 21 に書いた
+28,2026-12-16,1回目,red-team,-,確かめた,実装に渡す,（機能: 形式検査 pc-flow）最初の 1 件だけを結果はモデルで回数しか受けない,request.md:87・pcf.tla:412・cloud.md:360,直さない（F3・G3 のテストが受ける）
+28,2026-12-16,1回目,red-team,補い,確かめた,退ける,（機能: 形式検査 pc-flow）LOST の扱いに食い違いなし,FC 報告 §6・pc-flow/README.md 前提 23,退けた: 食い違いは無く判定役も指摘でないとした
+28,2026-12-16,1回目,domain-checker,-,確かめた,実装に渡す,（機能: C4 spin-slackbot check）実装のオフライン診断が仕様と違う（ID の先頭の文字・接頭辞の後ろの文字・xoxe.xapp- の直し方）,src/check.ts:448・:451・:453・:455・:497・:511,直さない（Issue の候補。直し方は Q-S-072 の暫定の回答 A）
+28,2026-12-16,1回目,red-team,-,確かめた,実装に渡す,（機能: C4 spin-slackbot check）実装のオフライン診断が仕様と違う（R1-DC5 と同じ）,src/check.ts:448-455・:497・:511,直さない（Issue の候補）
+28,2026-12-16,1回目,domain-checker,-,確かめた,実装に渡す,（機能: C4 spin-slackbot check）C4-23〜C4-34 を名乗るテストが無く C4-21 のテストが仕様と逆を固定する,test/check.test.ts:214・:225-242・:244,直さない（Issue の候補。R1-DC5 と同じ Issue）
+28,2026-12-16,1回目,domain-checker,-,確かめた,実装に渡す,（機能: C5 spin-slackbot cloud deploy）deploy の知らせに最大 5 分の遅れが無い（前の周のまま）,src/cloud-deploy.ts:311-318,直さない（Issue の候補）
+28,2026-12-16,2回目,domain-checker,結果が割れる,確かめた,仕様を直す,（機能: C4 spin-slackbot check）C4-37 と呼ぶ側の分岐が git が無くても作業フォルダを確かめて通すと読める,cli.md:43・:70・:376・:422・:485・:55-59,cli.md の前提のコマンドの有無と版に git に依る項目は確かめず名指さないを 1 行・C4-37 の期待結果（狭いパスを当てた）
+28,2026-12-16,2回目,domain-checker,補い,確かめた,仕様を直す,（機能: C4 spin-slackbot check）cli.md:392 の契約の正の行が 1 行で Slack と GitHub を名指す,cli.md:392・request.md:14-16,次の回
+28,2026-12-16,2回目,red-team,補い,確かめた,仕様を直す,（機能: C4 spin-slackbot check）【減らす】テストケースが要求・決定表より速く増えている（C4-36 と C4-30・C4-31 を束ねられる）,scaffold-estimate の 379 件・v1.csv の回 26・27,次の回
+28,2026-12-16,2回目,red-team,補い,確かめた,仕様を直す,（機能: C4 spin-slackbot check）【減らす】cli.md:17・:391・:436 の説明の括弧,cli.md:17・:391・:436,次の回
+28,2026-12-16,2回目,red-team,補い,確かめた,仕様を直す,（機能: C4 spin-slackbot check）【減らす】契約の正の置き場が request.md と cli.md に割れた,request.md:14・:15・cli.md:392,次の回
+28,2026-12-16,2回目,red-team,補い,確かめた,仕様を直す,（機能: C4 spin-slackbot check）cli.md:388 の書き直して招き直すがどちらの枝にかかるか決まらない,cli.md:388・C4-23,次の回
+28,2026-12-16,2回目,formal-checker,補い,確かめた,仕様を直す,（機能: 形式検査 cloud-flow）ReplyOnce の 1 文が根拠 :362 より広い,cloud-flow/README.md の ReplyOnce・cloud.md:125・:132・:362,次の回
+28,2026-12-16,2回目,red-team,補い,確かめた,仕様を直す,（機能: 形式検査 cloud-flow）ReplyOnce の 1 文の広さ（R2-FC1 と同じ）と前提 20 のテストの一覧の書き方,cloud-flow/README.md 前提 20・cloud.md:202・:208・:209・:230,次の回
+28,2026-12-16,2回目,formal-checker,補い,確かめた,仕様を直す,（機能: 形式検査 pc-flow）前提 13 の cli.md の行番号が古い,pc-flow/README.md 前提 13・cli.md:179・:210・:223,次の回
+28,2026-12-16,2回目,formal-checker,-,確かめた,範囲の外として記録する,（機能: 形式検査 cloud-flow）前提 5 が scope.md:79 の範囲の外の場面を遷移に入れている,scope.md:79・cloud-flow/README.md 前提 5,scope.md:79 に記録済み（足すものなし）
+28,2026-12-16,2回目,red-team,-,確かめた,範囲の外として記録する,（機能: 形式検査 cloud-flow）前提 5 の範囲の外の場面（R2-FC3 と同じ）,scope.md:79,R2-FC3 と同じ
+28,2026-12-16,2回目,formal-checker,-,確かめた,実装に渡す,（機能: 形式検査 cloud-flow）混んだ機械で cf_ok の走らせ直しが時間切れになりうる,build/formal-c20r2/rep-d.txt・rep-cfok.txt,直さない（次にモデルを直すときに cf_ok を分けるかを決める）
+28,2026-12-16,2回目,formal-checker,補い,確かめた,仕様を直す,（機能: 形式検査 cloud-flow）cf.tla・cfs.tla のコメントの行番号が古い（前の N1）,cloud-flow/README.md 前提 22,次の回
+28,2026-12-16,2回目,formal-checker,補い,確かめた,仕様を直す,（機能: 形式検査 pc-flow）request.md:66 の設定の変更をまたぐ部分はモデルに無い（前の N2）,pc-flow/README.md 前提 22・F7-20,前提 22 に書いてある（直すものなし）
+28,2026-12-16,2回目,red-team,補い,確かめた,退ける,（機能: 形式検査 decision-table）decision-table の前提の直しは scope.md:79 と合う,decision-table/README.md・scope.md:79,退けた: 指摘でなく判定役も直すものなしとした
+28,2026-12-16,2回目,formal-checker,-,確かめた,実装に渡す,（機能: 形式検査 pc-flow）--jobs 4 の並列で pcf_reach_issuegiveup が 1 回だけ解析に失敗,FC 報告 §6 #7・rep-c.txt:64,直さない（道具の側の check-formal-rerun の並列。判定の根拠にしない）
+28,2026-12-16,2回目,domain-checker,-,確かめた,実装に渡す,（機能: C4 spin-slackbot check）実装のオフライン診断が仕様と違う（ID の先頭・接頭辞の後ろ・xoxe.xapp- の直し方・git が無いときの作業フォルダ）,src/check.ts:448・:451・:453・:455・:497・:511・:578-582,直さない（Issue の候補）
+28,2026-12-16,2回目,red-team,-,確かめた,実装に渡す,（機能: C4 spin-slackbot check）実装のオフライン診断が仕様と違う（R2-DC3 と同じ）,src/check.ts:448-455・:497・:511,直さない（Issue の候補）
+28,2026-12-16,2回目,domain-checker,-,確かめた,実装に渡す,（機能: C4 spin-slackbot check）C4-23〜C4-38 を名乗るテストが無く C4-21 のテストが仕様と逆,test/check.test.ts:214・:225・:244,直さない（Issue の候補。R2-DC3 と同じ Issue）
+28,2026-12-16,2回目,domain-checker,-,確かめた,実装に渡す,（機能: C5 spin-slackbot cloud deploy）deploy の知らせに最大 5 分の遅れが無い,src/cloud-deploy.ts:311-318,直さない（Issue の候補）
+28,2026-12-16,狭いパス,domain-checker,-,確かめた,範囲の外として記録する,（機能: C4 spin-slackbot check）git が無くかつ作業フォルダを書いていないとき書いていないを名指すかが割れうる,cli.md:43・:58・:70・:377・:486・scope.md:66・:76,次の回（範囲の文書に 1 行足すか :377 を言い切る）
+28,2026-12-16,狭いパス,red-team,-,確かめた,範囲の外として記録する,（機能: C4 spin-slackbot check）git が無く作業フォルダを書いていない場面（N-DC1 と同じ）,cli.md:377・:486,次の回（N-DC1 と同じ）
+28,2026-12-16,狭いパス,domain-checker,補い,確かめた,仕様を直す,（機能: C4 spin-slackbot check）:383 と :423 のほかの項目が字面では作業フォルダを含めて読める,cli.md:377・:383・:423・:486,次の回
+28,2026-12-16,狭いパス,domain-checker,-,確かめた,実装に渡す,（機能: C4 spin-slackbot check）実装は git が走らないときも作業フォルダを確かめ重ねて名指す・C4-37 を名乗るテストが無い,src/check.ts:578-582・cli.md:377・:486,直さない（Issue の候補。R2-DC3 と同じ Issue の (d)）
+28,2026-12-16,狭いパス,red-team,-,確かめた,実装に渡す,（機能: C4 spin-slackbot check）実装は git が走らないときも作業フォルダを確かめる（N-DC3 と同じ）,src/check.ts:578-582,直さない（Issue の候補）
