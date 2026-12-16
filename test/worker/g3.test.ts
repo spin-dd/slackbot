@@ -569,7 +569,7 @@ test("G3-21: 依頼 1 が `結果を返した` で終わり続きの依頼 2 が
   assert.equal((await requestRecord(s)).state, "結果を返した", "依頼 1 の記録は変えない");
 });
 
-test("G3-9:読み直しの後に Slack が応えなくても、応答の後の処理は予算（30 秒）を越えて続けない", { timeout: 10_000 }, async () => {
+test("G3-9: 読み直しの後に Slack が応えなくても、応答の後の処理は予算（30 秒）を越えて続けない", { timeout: 10_000 }, async () => {
   const s = setup();
   const r = await working(s);
   addResult(s, r);
