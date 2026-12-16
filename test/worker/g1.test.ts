@@ -428,7 +428,7 @@ test("G1-19: 受け付けた後、課題を立てる前に止まった依頼は�
   assert.equal((await requestRecord(s)).state, "失敗した", "陽性対照: 3601 秒で失敗にする");
 });
 
-test("G1-24: 課題を立てている間に見回りが失敗にした依頼は、後から課題が立っても作業を頼まず、課題に失敗の文を書き、送り直しで課題を立て直さない（CR2-1）", async () => {
+test("Q-D-101（範囲の外。Q-S-068）: 課題を立てている間に見回りが失敗にした依頼は、後から課題が立っても作業を頼まず、課題に失敗の文を書き、送り直しで課題を立て直さない（CR2-1）", async () => {
   const s = setup();
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
@@ -501,7 +501,7 @@ test("G1-17: 課題を作れずに失敗の返信を送っている最中に同�
   assert.equal(texts.filter((t) => t.startsWith("課題 #101 を作りました")).length, 1);
 });
 
-test("G1-24: 課題を立てている間に見回りが失敗にし、課題の作成が決着しないまま同じ発言が届いたら、受け付け直して課題を立てる（F2・#119）", async () => {
+test("Q-D-101（範囲の外。Q-S-068）: 課題を立てている間に見回りが失敗にし、課題の作成が決着しないまま同じ発言が届いたら、受け付け直して課題を立てる（F2・#119）", async () => {
   const s = setup();
   const original = s.deps.github.respond;
   let first = true;
@@ -527,7 +527,7 @@ test("G1-24: 課題を立てている間に見回りが失敗にし、課題の�
   assert.equal(comments(s).filter((c) => bodyOf(c)["body"]!.includes("@claude")).length, 1, "作業を頼むのは 1 回");
 });
 
-test("G1-24: 発言へのリンクの取得で止まっている間に見回りが失敗にし、同じ発言を受け付け直したら、前の処理は戻っても課題を立てない（#119）", async () => {
+test("Q-D-101（範囲の外。Q-S-068）: 発言へのリンクの取得で止まっている間に見回りが失敗にし、同じ発言を受け付け直したら、前の処理は戻っても課題を立てない（#119）", async () => {
   const s = setup();
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
@@ -554,7 +554,7 @@ test("G1-24: 発言へのリンクの取得で止まっている間に見回り�
   assert.equal(r.issue?.number, 101);
 });
 
-test("G1-24: 発言へのリンクの取得で止まっている間に見回りが失敗にし、送り直しの前にリンクの取得が戻っても、課題を立てず、後の送り直しを受け付け直す（#119）", async () => {
+test("Q-D-101（範囲の外。Q-S-068）: 発言へのリンクの取得で止まっている間に見回りが失敗にし、送り直しの前にリンクの取得が戻っても、課題を立てず、後の送り直しを受け付け直す（#119）", async () => {
   const s = setup();
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
@@ -584,7 +584,7 @@ test("G1-24: 発言へのリンクの取得で止まっている間に見回り�
   assert.equal(r.issue?.number, 101);
 });
 
-test("G1-24: 前の回と受け付け直した回がどちらも発言へのリンクの取得で止まり、前の回が先に戻っても、前の回は課題を立てない（#119）", async () => {
+test("Q-D-101（範囲の外。Q-S-068）: 前の回と受け付け直した回がどちらも発言へのリンクの取得で止まり、前の回が先に戻っても、前の回は課題を立てない（#119）", async () => {
   const s = setup();
   const gates: Array<() => void> = [];
   s.deps.slack.respond = async (call) => {
@@ -682,7 +682,7 @@ test("Q-D-101（範囲の外。Q-S-068）: 課題を立てている間に見回�
   assert.equal(texts.filter((t) => /依頼を課題にできませんでした/.test(t)).length, 1, "失敗の文は見回りの 1 回だけ");
 });
 
-test("G1-24: 受け付け直した回の課題の作成が戻る前に、前の回の課題が先に立っても、前の回の課題は記録せず失敗の文だけを書く（Q-D-101・#119）", async () => {
+test("Q-D-101（範囲の外。Q-S-068）: 受け付け直した回の課題の作成が戻る前に、前の回の課題が先に立っても、前の回の課題は記録せず失敗の文だけを書く（Q-D-101・#119）", async () => {
   const s = setup();
   const gates: Array<() => void> = [];
   const original = s.deps.github.respond;
