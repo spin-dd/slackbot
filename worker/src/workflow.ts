@@ -2,8 +2,6 @@
 // 作業の終わりの知らせ（workflow_run の completed）の読み方と、どの依頼の作業かの引き方、結果のコメントの見分け方。
 // 外の世界には触らない（読むだけの関数）。
 
-import { SUMMARY_HEADING } from "./text.js";
-
 /**
  * workflow の雛形（D1・#109）が書く `run-name`。作業の終わりの知らせ（`workflow_run.display_title`）から、
  * どの課題のどの作業を頼むコメントで起動した実行かを引けるようにする（cli.md の D1・cloud.md の設計メモ）。
@@ -115,8 +113,7 @@ export function findResultComment(
   return comments.find((comment) => {
     if (comment.id === request.workCommentId || comment.login !== WORK_ACCOUNT_LOGIN) return false;
     if (comment.body.includes(request.marker)) return true;
-    const lines = comment.body.split(/\r?\n/);
-    return runLink !== undefined && lines[0]?.toLowerCase().includes(runLink) === true
-      && lines.some((line) => line.trim() === SUMMARY_HEADING);
+    const [headline] = comment.body.toLowerCase().split("\n", 1);
+    return runLink !== undefined && headline?.startsWith("**claude finished @") === true && headline.includes(runLink);
   });
 }

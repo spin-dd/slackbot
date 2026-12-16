@@ -428,6 +428,10 @@ test("F3-21: `<!-- slackbot-summary -->` の行は目印でなく、要約を付
 test("F3-30: Markdown の結果コメントから、内部の識別子を除いた箇条書きを Slack に返信する", async () => {
   const comment = body(
     `<!-- ${MARKER} -->`,
+    "```markdown",
+    "### 結果の要約",
+    "- コードブロック内の例",
+    "```",
     "### 結果の要約",
     "",
     "- **README** を更新",
@@ -437,6 +441,10 @@ test("F3-30: Markdown の結果コメントから、内部の識別子を除い�
     "",
     "### 補足",
     "- Slack には掲載しない補足",
+    "~~~markdown",
+    "### 結果の要約",
+    "- 別のコードブロック内の例",
+    "~~~",
   );
   const { slack, returner } = setup(() => commentsOut([{ body: comment, url: URL1 }]));
   await returner.poll(makeItem());

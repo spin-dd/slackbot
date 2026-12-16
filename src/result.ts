@@ -54,8 +54,19 @@ const BLANK = /^\p{White_Space}*$/u;
 
 export function summaryLines(body: string): string[] {
   const lines = body.split(/\r?\n/);
-  const heading = lines.findIndex((line) => line.trim() === SUMMARY_HEADING);
-  const start = heading >= 0 ? heading : lines.findIndex((line) => line.trim() === SUMMARY_MARK);
+  let heading = -1;
+  let fence: string | undefined;
+  for (const [index, line] of lines.entries()) {
+    const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
+    if (fence !== undefined) {
+      if (delimiter?.[1]?.startsWith(fence) && delimiter[2]?.trim() === "") fence = undefined;
+    } else if (delimiter !== null) {
+      fence = delimiter[1];
+    } else if (line === SUMMARY_HEADING) {
+      heading = index;
+    }
+  }
+  const start = heading >= 0 ? heading : lines.findIndex((line) => line.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "") === SUMMARY_MARK);
   if (start < 0) return [];
   const out: string[] = [];
   for (const line of lines.slice(start + 1)) {

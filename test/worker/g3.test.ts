@@ -318,13 +318,23 @@ test("G3-10: 実行リンクと Markdown の要約がある Claude の結果コ�
   const s = setup();
   const r = await working(s);
   const runLink = (id: number) => `[View job](https://github.com/${r.repo}/actions/runs/${id})`;
-  const resultBody = (id: number) => `**Claude finished the task** —— ${runLink(id)}\n\n---\n\n### 結果の要約\n\n- README を修正\n- テストを追加`;
+  const resultBody = (id: number) => `**Claude finished @owner-user's task** —— ${runLink(id)}\n\n---\n\n### 結果の要約\n\n- README を修正\n- テストを追加`;
   s.github.addComment(r.issue!.number, `作業中 ${runLink(9001)}`, WORK_ACCOUNT_LOGIN);
   s.github.addComment(r.issue!.number, resultBody(9002), WORK_ACCOUNT_LOGIN);
   s.github.addComment(r.issue!.number, resultBody(9001), "third-party");
   const c = s.github.addComment(r.issue!.number, resultBody(9001), WORK_ACCOUNT_LOGIN);
   await successNotice(s, r);
   assert.equal(resultPosts(s).at(-1)!["markdown_text"], `**作業結果** · ${link(c.html_url)}\n\n- README を修正\n- テストを追加`);
+});
+
+test("G3-22: 完了した実行の結果コメントに要約が無ければリンクを返す", async () => {
+  const s = setup();
+  const r = await working(s);
+  const jobLink = `[View job](https://github.com/${r.repo}/actions/runs/9001)`;
+  const comment = s.github.addComment(r.issue!.number, `**Claude finished @owner-user's task** —— ${jobLink}\n\n---\n\nREADME を修正しました。`, WORK_ACCOUNT_LOGIN);
+  await successNotice(s, r);
+  assert.equal((await requestRecord(s)).state, "結果を返した");
+  assert.equal(resultPosts(s).at(-1)!["markdown_text"], `**作業結果** · ${link(comment.html_url)}`);
 });
 
 test("G3-11: 要約の受付の秘密の値は「（伏せました）」に置き換わり、`/home/runner/work/r` はそのまま返る", async () => {
