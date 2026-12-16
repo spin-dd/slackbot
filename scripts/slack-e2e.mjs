@@ -170,8 +170,11 @@ async function main() {
     // フェンスの中の \& と \@ は \ が見える（#168 からの振る舞い。2026-12-16 の実機で「Vec<\&str> と <\@U…>」）。ここでは < が &lt; の字にならないことだけを見る。
     ["f320", "F3-20f", "フェンスの中の Vec<str> と <@bot>", es(["```", `Vec<str> と <@${botUser}>`, "```"]).join("\n\n"), { mention: false, visibleIncludes: "Vec<str> と <" }],
     ["f320", "F3-20g", "字下げのコードの中の <x>", es(["    a <x> b"])[0], { visibleIncludes: "a <x> b" }],
+    ["f320", "F3-20h", "空白＋タブの字下げのコードの中の <x>", es(["  \ta <x> b"])[0], { visibleIncludes: "a <x> b" }],
+    // 箇条の後の字下げの行は、Slack では入れ子の箇条・続きの段落になる（コードでない）。太字の中でも < が見える。
+    ["f320", "F3-20i", "箇条の続きの太字の中の <_x", es(["- 親", "    **<_x>** 続き"]).join("\n\n"), { visibleIncludes: "<_x> 続き", bold: "<_x>" }],
     ["f320", "F3-20p", "陽性対照: 逃がさない \\<x（\\ が逃がしに使われて見えない）", "\\<x の逆斜線", { visible: "<x の逆斜線" }],
-    ["f323", "F3-23a", "3 行の 2 行目に <!channel>", ["1 行目の要約", "<!channel> に知らせる", "3 行目の要約"].map(e).join("\n\n"), { mention: false, visibleIncludes: "<!channel> に知らせる" }],
+    ["f323", "F3-23a", "3 行の 2 行目に <!channel>", es(["1 行目の要約", "<!channel> に知らせる", "3 行目の要約"]).join("\n\n"), { mention: false, visibleIncludes: "<!channel> に知らせる" }],
     // broadcast・usergroup の要素の陽性対照は送らない（全員・グループに知らせが飛ぶ）。代わりに、送った文が要素でなく文字のまま見えることを見る。
     ["f323", "F3-23b", "<!here>", e("<!here> に知らせる"), { mention: false, visibleIncludes: "<!here> に知らせる" }],
     ["f323", "F3-23c", "<!everyone>", e("<!everyone> に知らせる"), { mention: false, visibleIncludes: "<!everyone> に知らせる" }],
@@ -183,6 +186,7 @@ async function main() {
     ["f323", "F3-23h", "太字・箇条の中の <!channel>", e("- **<!channel>** に知らせる"), { mention: false, visibleIncludes: "<!channel> に知らせる", bold: "<!channel>" }],
     ["f323", "F3-23i", "斜体の中の <@bot>", e(`*<@${botUser}>* へ`), { mention: false, visibleIncludes: `<@${botUser}> へ` }],
     ["f323", "F3-23j", "太字の途中の <#このチャンネル>", e(`**で <#${channel}>** へ`), { mention: false, visibleIncludes: `で <#${channel}> へ`, bold: `<#${channel}>` }],
+    ["f323", "F3-23l", "入れ子の箇条の太字の中の <!channel>", es(["- 親", "    - **<!channel>** 子"]).join("\n\n"), { mention: false, visibleIncludes: "<!channel> 子", bold: "<!channel>" }],
     ["f323", "F3-23k", "コードの中の <!here>（\\< のまま）", e("`<!here>` と書く"), { mention: false, code: "<!here>" }],
     ["f323", "F3-23p1", "陽性対照: 逃がさない <@bot>", `<@${botUser}> へ`, { mention: true }],
     ["f323", "F3-23p2", "陽性対照: 逃がさない <#このチャンネル>", `<#${channel}> で`, { mention: true }],

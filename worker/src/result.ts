@@ -106,22 +106,41 @@ export function resultHeadline(commentUrl: string, issue?: { number: number; url
 
 /**
  * 要約の行を逃がす。行は空行で分けて 1 つの Markdown にするので、行をまたぐフェンス（```` ``` ````・`~~~`）の中の行と、
- * 4 つの空白かタブで始まる行（字下げのコード）はコードの中として扱う（`&lt;` にしない。#209）。
+ * 4 桁以上の字下げで始まる行（字下げのコード。タブは 4 の倍数の桁まで進める）はコードの中として扱う（`&lt;` にしない。#209）。
+ * ただし箇条の行の後の字下げの行は、箇条の続きとして扱う（コードにしない）。
  */
 export function escapeSummaryLines(summary: readonly string[]): string[] {
   let fence: { char: string; len: number } | undefined;
+  let inList = false;
   return summary.map((line) => {
     const m = /^ {0,3}(`{3,}|~{3,})/.exec(line);
     if (fence === undefined) {
       if (m && !(m[1]![0] === "`" && line.slice(m[0].length).includes("`"))) {
         fence = { char: m[1]![0]!, len: m[1]!.length };
+        inList = false;
         return escapeSummaryLine(line, true);
       }
-      return escapeSummaryLine(line, /^( {4}|\t)/.test(line));
+      if (indentWidth(line) >= 4) {
+        // 箇条の後の字下げの行は、箇条の続き（入れ子の箇条・続きの段落）で、コードではない（テスト用のチャンネルで確かめた）。
+        return escapeSummaryLine(line, !inList);
+      }
+      inList = /^ {0,3}([-*+]|\d{1,9}[.)])([ \t]|$)/.test(line);
+      return escapeSummaryLine(line);
     }
     if (m && m[1]![0] === fence.char && m[1]!.length >= fence.len && line.slice(m[0].length).trim() === "") fence = undefined;
     return escapeSummaryLine(line, true);
   });
+}
+
+/** 行頭の空白の桁数。タブは次の 4 の倍数の桁まで進める（CommonMark。`  \t` も 4 桁で字下げのコードになる）。 */
+function indentWidth(line: string): number {
+  let width = 0;
+  for (const c of line) {
+    if (c === " ") width++;
+    else if (c === "\t") width += 4 - (width % 4);
+    else break;
+  }
+  return width;
 }
 
 /** Slack に渡す返信の全文。要約の行は空行で分ける。 */

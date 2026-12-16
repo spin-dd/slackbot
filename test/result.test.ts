@@ -492,6 +492,14 @@ test("F3-20: 要約の行がフェンスか字下げのコードの中なら、`
   assert.ok(!unescapedAngle(text) && !unescapedRef(text));
 });
 
+test("F3-20: 箇条の後の字下げの行は箇条の続きとして逃がし（`&lt;`）、太字の中でも `<` が見える形にする（#209）", async () => {
+  const { slack, returner } = setup(() => commentsOut([{ body: withMark("- 親", "    - **<!x>** 子", "    **<_y>**"), url: URL1 }]));
+  await returner.poll(makeItem());
+  const text = slack.posted[0]!.text;
+  assert.deepEqual(text.split("\n\n").slice(1), ["- 親", "    - **&lt;\\!x>** 子", "    **&lt;_y>**"]);
+  assert.ok(!unescapedAngle(text) && !unescapedRef(text));
+});
+
 test("F3-23: 要約の `<!channel>` の前に `\\` があっても、逃がしが打ち消されない（`\\` を倍にしてから逃がす）", async () => {
   const { slack, returner } = setup(() => commentsOut([{ body: withMark("一", "\\<!channel> に知らせる", "C:\\\\<dir> & \\&x"), url: URL1 }]));
   await returner.poll(makeItem());
