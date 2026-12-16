@@ -71,7 +71,7 @@ test("I13: 署名の時刻の差の境目（乱数の 2000 例。300 秒ちょ�
 const SUMMARY_PIECES = [
   "[slackbot-summary]", " [slackbot-summary] ", "[slackbot-summary]x", "\n", "\r\n", "\n\n", " ", "\t", "　", "#", "## 見出し", "**太字**",
   "<", "&", "\\", "\\<", "<!channel>", "&amp;", "a", "結果", "😀", "𠮷", "- 箇条", "`code`", "[x](y)",
-  "<!here>", "<@U1>", "<#C1>", "!", "@", "\\!", "`",
+  "<!here>", "<@U1>", "<#C1>", "!", "@", "\\!", "`", "``", "*", "\\`",
   "<https://example.com|https://github.com/o/r/pull/1>", "<mailto:a@b|x>", "https:", "h", ":", "|", "\\:", "1:",
   "<Slack+1.x-y:z>", "<HTTPS://a|b>", "H", "+", ".", "-", "_", "1", "<1:", "<_a:b>",
 ];
@@ -93,7 +93,8 @@ test("G3: 受付の返信の文（要約の 3 行・逃がし方・1 行目・�
       const escaped = pcr.escapeSummaryLine(line);
       assert.equal(wkr.escapeSummaryLine(line), escaped, JSON.stringify(line));
       // 逃がした行には、逃がしていない `<`・`&` と、逃がした `<` の直後の逃がしていない `!`・`@`・`#` が無い（F3-23・#168）。
-      assert.ok(![...escaped.matchAll(/(\\*)[<&]/g)].some((m) => m[1]!.length % 2 === 0), JSON.stringify(escaped));
+      // 逃がしの代わりに書いた `&lt;` は、直後が `\\`（次の文字も逃がしてある）か次の `&lt;` のときだけ認める（#209）。
+      assert.ok(![...escaped.matchAll(/(\\*)(<|&(?!lt;(?:\\|&lt;)))/g)].some((m) => m[1]!.length % 2 === 0), JSON.stringify(escaped));
       assert.ok(![...escaped.matchAll(/(\\*)<([!@#])/g)].some((m) => m[1]!.length % 2 === 1), JSON.stringify(escaped));
       // 逃がした `<` の直後の URL の scheme の `:` は逃がしてある（見せる文字と行き先の違うリンクにしない。#177）。
       assert.ok(
@@ -120,6 +121,9 @@ test("G3: 受付の要約の逃がし方は、scheme の形の `<` も scheme �
     ["\\<https://x|y>", "\\\\\\<https\\://x|y>"],
     ["<結:x> と <h結:x> と <ｈttps://x>", "\\<結:x> と \\<h結:x> と \\<ｈttps://x>"],
     [`<${"a".repeat(40)}:x>`, `\\<${"a".repeat(40)}\\:x>`],
+    // 太字・斜体の中で `\\<` の直後に逃がしが続くと Slack が `<` を落とすので、コードの外では `&lt;` で書く（#209）。
+    ["- **<!channel>** と *<&x* と **<\\*x**", "- **&lt;\\!channel>** と *&lt;\\&x* と **&lt;\\*x**"],
+    ["`<!x>` と ``<@U1>`` と \\`<#C1>\\` と `<!y>", "`\\<\\!x>` と ``\\<\\@U1>`` と \\`&lt;\\#C1>\\` と `&lt;\\!y>"],
   ];
   for (const [line, escaped] of cases) {
     assert.equal(pcr.escapeSummaryLine(line), escaped, JSON.stringify(line));

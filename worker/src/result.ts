@@ -35,13 +35,63 @@ export function summaryLines(body: string): string[] {
  * Markdown として渡す要約の 1 行の書き方: `<` と `&` を `\` で逃がす（Slack の書式の記号・`<!channel>` にさせず、書いたとおりの文字に見せる）。
  * `<`・`&` の直前に続く `\` は倍にしてから逃がす。`<` の直後の `!`・`@`・`#` の前にも `\` を足す（全員へのメンション・メンション・
  * チャンネルの参照にさせない。#168）。`<` の直後が URL の scheme の形（`https:` など）なら、その `:` の前にも `\` を足す（見せる文字と行き先の違う
- * リンクにさせない。#177）。PC の形の src/result.ts の説明を正とする。Markdown の記号（`**`・`#` など）はそのまま渡して Slack に整形させる（Q-S-048）。
+ * リンクにさせない。#177）。コードの外で逃がした `<` の直後が逃がしなら、その `\<` を `&lt;` にする（#209）。PC の形の src/result.ts の説明を正とする。Markdown の記号（`**`・`#` など）はそのまま渡して Slack に整形させる（Q-S-048）。
  */
 export function escapeSummaryLine(line: string): string {
-  return line
-    .replace(/(\\*)([<&])/g, (_, bs: string, c: string) => `${bs}${bs}\\${c}`)
-    .replace(/\\<([!@#])/g, "\\<\\$1")
-    .replace(/\\<([A-Za-z][A-Za-z0-9+.-]*):/g, "\\<$1\\:");
+  return ltBeforeEscape(
+    line
+      .replace(/(\\*)([<&])/g, (_, bs: string, c: string) => `${bs}${bs}\\${c}`)
+      .replace(/\\<([!@#])/g, "\\<\\$1")
+      .replace(/\\<([A-Za-z][A-Za-z0-9+.-]*):/g, "\\<$1\\:"),
+  );
+}
+
+/**
+ * コードの外で、逃がした `\<` の直後が `\` で始まる（`\!`・`\@`・`\#`・`\&`・利用者の `\`）なら、`\<` を `&lt;` にする（#209）。
+ * 太字・斜体の中で `\<` の直後にもう 1 つ逃がしが続くと、Slack は `<` を落とした（テスト用のチャンネルで blocks を読んで確かめた）。`&lt;` ならどの文脈でも `<` が見えた。
+ * コードの中は `&lt;` がそのまま見えるので `\<` のまま。コードの見分けは CommonMark のコードの書き方（同じ数の `` ` `` の並びで閉じる）に倣う。
+ * どちらの形でも直後の `!`・`@`・`#` は逃がしたままなので、見分けを誤っても見え方が変わるだけで、メンション・参照にはならない。
+ */
+function ltBeforeEscape(s: string): string {
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (c === "\\") {
+      // コードの外の逃がし: `\` と次の 1 文字をひとまとまりに読む（逃がした `` ` `` はコードを始めない）。
+      out += s.startsWith("\\<\\", i) ? "&lt;" : s.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (c === "`") {
+      let n = 0;
+      while (s[i + n] === "`") n++;
+      const close = closingBackticks(s, i + n, n);
+      const end = close < 0 ? i + n : close + n;
+      out += s.slice(i, end);
+      i = end;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out;
+}
+
+/** `from` から先で、ちょうど `n` 個の `` ` `` の並びが始まる位置。無ければ -1。 */
+function closingBackticks(s: string, from: number, n: number): number {
+  let i = from;
+  while (i < s.length) {
+    if (s[i] !== "`") {
+      i++;
+      continue;
+    }
+    let m = 0;
+    while (s[i + m] === "`") m++;
+    if (m === n) return i;
+    i += m;
+  }
+  return -1;
 }
 
 function mdLink(url: string): string {

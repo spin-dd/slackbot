@@ -135,8 +135,11 @@ function setup(
 }
 
 const body = (...lines: string[]) => lines.join("\n");
-/** `<`・`&` のうち、直前に続く `\\` が偶数個（逃がされていない）ものがあるか（CommonMark の逃がしの読み方）。 */
-const unescapedAngle = (text: string) => [...text.matchAll(/(\\*)[<&]/g)].some((m) => m[1]!.length % 2 === 0);
+/**
+ * `<`・`&` のうち、直前に続く `\\` が偶数個（逃がされていない）ものがあるか（CommonMark の逃がしの読み方）。
+ * 逃がしの代わりに書いた `&lt;` は、直後が `\\`（次の文字も逃がしてある）か次の `&lt;` のときだけ数えない（#209）。
+ */
+const unescapedAngle = (text: string) => [...text.matchAll(/(\\*)(<|&(?!lt;(?:\\|&lt;)))/g)].some((m) => m[1]!.length % 2 === 0);
 /** 逃がした `<`（`\\<`）の直後に、逃がしていない `!`・`@`・`#` があるか（#168。`\\<!channel>` は Slack で全員へのメンションになる）。 */
 const unescapedRef = (text: string) => [...text.matchAll(/(\\*)<([!@#])/g)].some((m) => m[1]!.length % 2 === 1);
 /** 逃がした `<`（`\\<`）の直後の URL の scheme の `:` が逃がされていないか（#177。`\\<https://a|b>` は Slack で文字 `b`・行き先 `a` のリンクになる）。 */
@@ -443,7 +446,7 @@ test("F3-23: 要約が 3 行で 2 行目が `<!channel> に知らせる` なら�
   const { slack, returner } = setup(() => commentsOut([{ body: withMark("一", "<!channel> に知らせる", "三"), url: URL1 }]));
   await returner.poll(makeItem());
   const text = slack.posted[0]!.text;
-  assert.deepEqual(text.split("\n\n").slice(1), ["一", "\\<\\!channel> に知らせる", "三"]);
+  assert.deepEqual(text.split("\n\n").slice(1), ["一", "&lt;\\!channel> に知らせる", "三"]);
   assert.ok(!unescapedAngle(text), "逃がしていない `<` が無い");
   assert.ok(!unescapedRef(text), "`\\<` の直後に逃がしていない `!`・`@`・`#` が無い");
 });
@@ -455,9 +458,24 @@ test("F3-23: 要約の `<!here>`・`<!everyone>`・`<!channel|channel>`・`<@U�
   await returner.poll(makeItem());
   const text = slack.posted[0]!.text;
   assert.deepEqual(text.split("\n\n").slice(1), [
-    "\\<\\!here> と \\<\\!everyone>",
-    "\\<\\!channel|channel> と \\<\\!subteam^S0123> と \\<\\!date^1392734382^{date}|x>",
-    "\\<\\@U0123ABCD> と \\<\\#C0123ABCD> と `\\<\\@U1>`",
+    "&lt;\\!here> と &lt;\\!everyone>",
+    "&lt;\\!channel|channel> と &lt;\\!subteam^S0123> と &lt;\\!date^1392734382^{date}|x>",
+    "&lt;\\@U0123ABCD> と &lt;\\#C0123ABCD> と `\\<\\@U1>`",
+  ]);
+  assert.ok(!unescapedAngle(text) && !unescapedRef(text));
+});
+
+test("F3-20: 要約の `<` の直後が `!`・`@`・`#`・`&`・`\\` なら、太字・斜体・箇条の中でも `<` が見えるよう、コードの外では `&lt;` で書き、直後は逃がしたままにする（#209）", async () => {
+  const { slack, returner } = setup(() =>
+    commentsOut([{ body: withMark("- **<!channel>** に知らせる", "*<@U1>* と **<&x** と **<\\*x**", "`<!x>` と **<#C1>** と ``a ` <!y>`` と \\`<!z>\\` と `<!w>"), url: URL1 }]),
+  );
+  await returner.poll(makeItem());
+  const text = slack.posted[0]!.text;
+  assert.deepEqual(text.split("\n\n").slice(1), [
+    "- **&lt;\\!channel>** に知らせる",
+    "*&lt;\\@U1>* と **&lt;\\&x** と **&lt;\\*x**",
+    // コードの中は `\\<` のまま（`&lt;` がそのまま見えるので）。逃がした `` ` `` と閉じない `` ` `` はコードを始めない。
+    "`\\<\\!x>` と **&lt;\\#C1>** と ``a ` \\<\\!y>`` と \\`&lt;\\!z>\\` と `&lt;\\!w>",
   ]);
   assert.ok(!unescapedAngle(text) && !unescapedRef(text));
 });
@@ -466,7 +484,7 @@ test("F3-23: 要約の `<!channel>` の前に `\\` があっても、逃がし�
   const { slack, returner } = setup(() => commentsOut([{ body: withMark("一", "\\<!channel> に知らせる", "C:\\\\<dir> & \\&x"), url: URL1 }]));
   await returner.poll(makeItem());
   const lines = slack.posted[0]!.text.split("\n\n").slice(1);
-  assert.deepEqual(lines, ["一", "\\\\\\<\\!channel> に知らせる", "C:\\\\\\\\\\<dir> \\& \\\\\\&x"]);
+  assert.deepEqual(lines, ["一", "\\\\&lt;\\!channel> に知らせる", "C:\\\\\\\\\\<dir> \\& \\\\\\&x"]);
   assert.ok(!unescapedAngle(slack.posted[0]!.text) && !unescapedRef(slack.posted[0]!.text));
 });
 

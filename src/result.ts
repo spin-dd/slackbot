@@ -83,13 +83,64 @@ export function summaryLines(body: string): string[] {
  * 文字 `https://b`・行き先 `https://a` のリンクになった（テスト用のチャンネルで blocks を読んで確かめた。#168）。`\<https\://a|…>` は CommonMark では
  * `<https://a|…>` の文字になる。Slack が `<…>` をリンクにするのは中身が URL の形のときだけ、という仮説に立つ（`\<\@U…>` はリンクにならなかった）——
  * 仮説と、この形が文字のまま見えることは実機で確かめていない（#177 の BLOCKED）。
+ * 最後に、コードの外で逃がした `<` の直後が逃がし（`\!`・`\&` など）なら、その `\<` を `&lt;` にする（#209。`ltBeforeEscape`）。
  * Markdown の記号（`**`・`#` など）はそのまま渡して Slack に整形させる（Q-S-048）。
  */
 export function escapeSummaryLine(line: string): string {
-  return line
-    .replace(/(\\*)([<&])/g, (_, bs: string, c: string) => `${bs}${bs}\\${c}`)
-    .replace(/\\<([!@#])/g, "\\<\\$1")
-    .replace(/\\<([A-Za-z][A-Za-z0-9+.-]*):/g, "\\<$1\\:");
+  return ltBeforeEscape(
+    line
+      .replace(/(\\*)([<&])/g, (_, bs: string, c: string) => `${bs}${bs}\\${c}`)
+      .replace(/\\<([!@#])/g, "\\<\\$1")
+      .replace(/\\<([A-Za-z][A-Za-z0-9+.-]*):/g, "\\<$1\\:"),
+  );
+}
+
+/**
+ * コードの外で、逃がした `\<` の直後が `\` で始まる（`\!`・`\@`・`\#`・`\&`・利用者の `\`）なら、`\<` を `&lt;` にする（#209）。
+ * 太字・斜体の中で `\<` の直後にもう 1 つ逃がしが続くと、Slack は `<` を落とした（テスト用のチャンネルで blocks を読んで確かめた）。`&lt;` ならどの文脈でも `<` が見えた。
+ * コードの中は `&lt;` がそのまま見えるので `\<` のまま。コードの見分けは CommonMark のコードの書き方（同じ数の `` ` `` の並びで閉じる）に倣う。
+ * どちらの形でも直後の `!`・`@`・`#` は逃がしたままなので、見分けを誤っても見え方が変わるだけで、メンション・参照にはならない。
+ */
+function ltBeforeEscape(s: string): string {
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (c === "\\") {
+      // コードの外の逃がし: `\` と次の 1 文字をひとまとまりに読む（逃がした `` ` `` はコードを始めない）。
+      out += s.startsWith("\\<\\", i) ? "&lt;" : s.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (c === "`") {
+      let n = 0;
+      while (s[i + n] === "`") n++;
+      const close = closingBackticks(s, i + n, n);
+      const end = close < 0 ? i + n : close + n;
+      out += s.slice(i, end);
+      i = end;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out;
+}
+
+/** `from` から先で、ちょうど `n` 個の `` ` `` の並びが始まる位置。無ければ -1。 */
+function closingBackticks(s: string, from: number, n: number): number {
+  let i = from;
+  while (i < s.length) {
+    if (s[i] !== "`") {
+      i++;
+      continue;
+    }
+    let m = 0;
+    while (s[i + m] === "`") m++;
+    if (m === n) return i;
+    i += m;
+  }
+  return -1;
 }
 
 function mdLink(url: string): string {

@@ -162,6 +162,8 @@ async function main() {
     ["f320", "F3-20a", "a < b && **太字**", e("a < b && **太字**"), { visible: "a < b && 太字", bold: "太字" }],
     ["f320", "F3-20b", "`Map<K, V>` のコード", e("`Map<K, V>` のコード"), { visible: "Map<K, V> のコード", code: "Map<K, V>" }],
     ["f320", "F3-20c", "\\<x の逆斜線", e("\\<x の逆斜線"), { visible: "\\<x の逆斜線" }],
+    // #209: 太字の中で < の直後が & や \ でも < が見える（\* は Markdown の逃がしなので * に見える）。
+    ["f320", "F3-20d", "太字の中の <&x と <\\*x", e("**<&x** と **<\\*x**"), { visible: "<&x と <*x", bold: "<&x" }],
     ["f320", "F3-20p", "陽性対照: 逃がさない \\<x（\\ が逃がしに使われて見えない）", "\\<x の逆斜線", { visible: "<x の逆斜線" }],
     ["f323", "F3-23a", "3 行の 2 行目に <!channel>", ["1 行目の要約", "<!channel> に知らせる", "3 行目の要約"].map(e).join("\n\n"), { mention: false, visibleIncludes: "<!channel> に知らせる" }],
     // broadcast・usergroup の要素の陽性対照は送らない（全員・グループに知らせが飛ぶ）。代わりに、送った文が要素でなく文字のまま見えることを見る。
@@ -171,8 +173,11 @@ async function main() {
     ["f323", "F3-23e", "<@bot>（利用者の参照）", e(`<@${botUser}> へ`), { mention: false, visibleIncludes: `<@${botUser}> へ` }],
     ["f323", "F3-23f", "<#このチャンネル>（チャンネルの参照）", e(`<#${channel}> で`), { mention: false, visibleIncludes: `<#${channel}> で` }],
     ["f323", "F3-23g", "<!subteam^S0>（グループの参照）", e("<!subteam^S00000000> へ"), { mention: false, visibleIncludes: "<!subteam^S00000000> へ" }],
-    // h は 2026-12-16 の実機で見える文字が「!channel> に知らせる」だった（先頭の < が見えない。#199 の PR に残課題として記録）。メンションにならないことと、文字で残ることだけを見る。
-    ["f323", "F3-23h", "太字・箇条の中の <!channel>", e("- **<!channel>** に知らせる"), { mention: false, visibleIncludes: "!channel> に知らせる" }],
+    // h〜k: 太字・斜体の中で \< の直後に逃がしが続くと Slack が < を落とした（#209）。逃がし方はコードの外でそこを &lt; で書く。
+    ["f323", "F3-23h", "太字・箇条の中の <!channel>", e("- **<!channel>** に知らせる"), { mention: false, visibleIncludes: "<!channel> に知らせる", bold: "<!channel>" }],
+    ["f323", "F3-23i", "斜体の中の <@bot>", e(`*<@${botUser}>* へ`), { mention: false, visibleIncludes: `<@${botUser}> へ` }],
+    ["f323", "F3-23j", "太字の途中の <#このチャンネル>", e(`**で <#${channel}>** へ`), { mention: false, visibleIncludes: `で <#${channel}> へ`, bold: `<#${channel}>` }],
+    ["f323", "F3-23k", "コードの中の <!here>（\\< のまま）", e("`<!here>` と書く"), { mention: false, code: "<!here>" }],
     ["f323", "F3-23p1", "陽性対照: 逃がさない <@bot>", `<@${botUser}> へ`, { mention: true }],
     ["f323", "F3-23p2", "陽性対照: 逃がさない <#このチャンネル>", `<#${channel}> で`, { mention: true }],
     ["177", "177-1a", "<https://…|…>・段落", e(L), { link: false }],
