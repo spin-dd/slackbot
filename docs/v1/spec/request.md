@@ -373,6 +373,7 @@
 - bot が知らない値を伏せられないことは、README の注意に書く（Q-S-026）。
 - 結果の返信は Slack に Markdown として渡し、要約の Markdown（太字・見出し・リンクなど）は Slack が整形して見せる（契約の正の Slack の chat.postMessage のページの `markdown_text`。Q-S-048）。
 - bot は Markdown を Slack の書式に変換しない。
+- 要約の Markdown のリンク `[文字](URL)` は、見せる文字が URL の形で押したときの行き先と違っても、Slack の整形のまま見せる（Q-D-105）。
 - 要約の文字（`&`・`<`・`>` を含む）は、Markdown の記号を除いて、Claude Code が書いたとおりの文字としてスレッドに見える（Markdown として渡すときの書き方は実装で決める）。
 - 結果のコメントを見つけたら、依頼は `結果を返した` で終わる。
 
