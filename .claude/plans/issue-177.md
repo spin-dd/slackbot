@@ -211,6 +211,7 @@
 ## 手順 7・8（周の記録）
 
 - PR: #183。マージは親（cruise #181）がする。merge-base を取り直した base: `1330ec6f7066ac021de856c51374a9ff0980e13e`（origin/main を取り込んだ後。check-deps-declared・check-spec-writeback・formal-sync は 0、check-gates --absent は通った）
+- マージの直前の取り込み（親の依頼 2026-12-16T01:50Z。利用者が #183 のマージを決めた）: origin/main 970870a（#185）を取り込んだ（e3d436c）。git の衝突なし。main 側の追加は spec-review 周 18（qa.csv は Q-S-069 の 1 行の書き換えだけ）で、テストケースの番号（F3-20 ほか）・Q-D-105 とぶつからない。軽い検査: typecheck 緑・関係するテスト（result・worker/g3・worker/text）75 pass / 0 fail。全部の歯止めは PR 側の CI で見る
 - マージ前の判断: I5（BLOCKED）——推奨「マージする」。理由は PR コメント
 - 反映経路: なし（デプロイは無い。main へのマージはタグ無しの npx が取る中身を変える）
 - 切り分けの層: 学びは「#168 の周が範囲の外にした理由（Q-S-048）が誤っていて、この周が後から起きた」こと——戻し先は親 Issue の書き方ではなく、関門が理由の誤りを指摘したときの記録の仕方で、作業者向けの層に足す学びは無い
