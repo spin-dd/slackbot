@@ -379,7 +379,7 @@ test("F3-20: 要約の `a < b && **太字**` は、Markdown として渡し、`<
   // 本物の Slack がどう見せるかは、ここでは確かめられない（計画の「この周で証明できないもの」の BLOCKED）。
 });
 
-test("F3-20: 要約の Slack のリンクの書き方 `<https://…|文字>`・`<mailto:…|文字>`・`<http://…>` は、`<` と直後の scheme の `:` を逃がし、見せる文字と行き先の違うリンクにしない（#177）", async () => {
+test("F3-30: 要約の Slack のリンクの書き方 `<https://…|文字>`・`<mailto:…|文字>`・`<http://…>` は、`<` と直後の scheme の `:` を逃がし、見せる文字と行き先の違うリンクにしない（#177）", async () => {
   const { slack, returner } = setup(() =>
     commentsOut([
       {
