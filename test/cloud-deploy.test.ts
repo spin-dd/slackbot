@@ -518,7 +518,12 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     const { world, home } = await withRunningWorker(t);
     world.interruptDeploy = signal;
     world.interruptedDeploySucceeds = true;
-    world.failDeployWith = { stdout: "Uploaded spin-slackbot (1.2 sec)\nCurrent Version ID: 1111", stderr: "✘ [ERROR] interrupted", switched: true };
+    // wrangler は Cron を更新した後に受付の URL を出してから落ちる。
+    world.failDeployWith = {
+      stdout: `Uploaded spin-slackbot (1.2 sec)\nDeployed spin-slackbot triggers (0.3 sec)\n  ${world.wrangler.url}\nCurrent Version ID: 1111`,
+      stderr: "✘ [ERROR] interrupted",
+      switched: true,
+    };
     const r = await deploy(t, home, world);
     assert.equal(deployCalls(r).length, 1);
     assert.notEqual(r.code, 0);
@@ -526,6 +531,9 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     assert.match(r.stderr, LIST);
     assert.doesNotMatch(r.stderr, KEPT);
     assert.doesNotMatch(r.stdout, SUCCESS);
+    // 止める知らせを受けたので、wrangler の出力の終わりを見せるときも受付の URL を出さない（Q-D-104）。
+    assert.ok(!r.stdout.includes(world.wrangler.url) && !r.stderr.includes(world.wrangler.url), `受付の URL を出した:\n${r.stderr}`);
+    assert.match(r.stderr, /wrangler の出力の終わり:[\s\S]*Current Version ID: 1111/);
     assert.ok(!existsSync(world.deployed[1]!.dir), "一時のフォルダが残った");
     assert.deepEqual(readdirSync(r.tmpRoot), []);
   });

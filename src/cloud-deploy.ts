@@ -82,6 +82,9 @@ export function findWorkerUrl(text: string): string | undefined {
   return /https:\/\/[A-Za-z0-9.-]+\.workers\.dev\b/.exec(text)?.[0];
 }
 
+/** 出力の中の受付の URL（workers.dev）の全部。 */
+const WORKER_URL_ALL = /https:\/\/[A-Za-z0-9.-]+\.workers\.dev\b/g;
+
 /** 受付に載せるチャンネルの設定と許可リスト（channels.yml の欄の名前のまま）。 */
 export interface DeployedSettings {
   allowed_users: string[];
@@ -303,7 +306,9 @@ async function deployOnce(io: CliIo, deps: CloudDeployDeps, stoppedBy: () => str
     `wrangler deployments list --name ${workerName}（か Cloudflare の画面の Workers の ${workerName}）で、いま動いている版を確かめる。\n`;
   if ("notFound" in deploy || deploy.code !== 0) {
     const output = "notFound" in deploy ? deploy.notFound : `${deploy.stdout}\n${deploy.stderr}`;
-    const tail = output.trim().split("\n").slice(-15).join("\n");
+    const last = output.trim().split("\n").slice(-15).join("\n");
+    // 止める知らせを受けたときは、wrangler の出力の終わりを見せるときも受付の URL を出さない（Q-D-104）。
+    const tail = stopped !== undefined ? last.replace(WORKER_URL_ALL, "（受付の URL は伏せた——止める知らせを受けたので）") : last;
     const state =
       stopped !== undefined || (!("notFound" in deploy) && mayHaveSwitched(output))
         ? unsure
