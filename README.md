@@ -16,7 +16,7 @@ bot には 2 つの形がある。どちらか、または両方を使う（別�
 | bot の目的、対応範囲、受け入れ条件 | [要求](docs/v1/requirements/requirements.md)・[範囲と原則](docs/v1/spec/scope.md) |
 | CLI のコマンド、設定の検査、終了コード | [CLI の仕様](docs/v1/spec/cli.md) |
 | Slack の依頼受付、Claude Code の実行、結果の返信 | [PC の仕様](docs/v1/spec/request.md)・[クラウドの仕様](docs/v1/spec/cloud.md) |
-| 仕様レビューの資料、Q&A | [仕様サイトの目次](docs/index.md) |
+| 依頼を処理する条件、仕様の質問と回答 | [決定表](docs/v1/shared/decision_table.csv)・[Q&A](docs/v1/shared/qa.csv) |
 
 ## 目次
 
@@ -85,8 +85,9 @@ GitHub を指定して npm で入れる。版はタグで固定する（`<タグ
 
 ```bash
 npm install -g github:spin-dd/slackbot#<タグ>
-spin-slackbot --help
 ```
+
+インストールの確認は v0.1.1 で `spin-slackbot --help`、v0.1.0 で `slackbot --help` を実行する。
 
 入れずに動かすときは `npx` を使う（既定のブランチの今の中身を取ってビルドする）:
 
@@ -95,7 +96,7 @@ npx github:spin-dd/slackbot --help
 npx github:spin-dd/slackbot init
 ```
 
-- コマンド名は `spin-slackbot` である。
+- コマンド名は `spin-slackbot` である（v0.1.0 は `slackbot`）。
 - `npx` で取得したものでは、PC で常に動かす設定（`spin-slackbot service install`）は作れない（取得した場所が消えうるため）。常駐させるなら `npm install -g` で入れる。
 - 入れ直すときも同じコマンドを打つ。設定（`~/.config/slackbot/`）は入れた先のフォルダに置かないので、入れ直しても残る。
 

@@ -18,7 +18,14 @@ PC の形では手元の PC で Slack の依頼を受け付けます。PC を停
 
    クラウドの形では、bot をインストールする前に `npm view wrangler engines.node` を実行して Wrangler の Node.js 要件を確認します。たとえば `>=22.19.0` と表示された場合は Node.js 22.19.0 以上が必要です。条件を満たさない場合は最新の LTS に更新し、その Node.js 環境で bot と Wrangler をインストールします。[Wrangler のシステム要件](https://developers.cloudflare.com/workers/wrangler/install-and-update/)
 
-2. URL で [公開リリース](https://github.com/spin-dd/slackbot/releases)のタグが指定された場合は、[README のタグ指定インストール](../README.md#入れ方)を実行します。たとえば v0.1.1 は `npm install -g github:spin-dd/slackbot#v0.1.1` でインストールでき、`spin-slackbot --help` で確認できます。ヘルプに `--offline` があれば PC またはクラウドの設定へ進みます。以前のリリースは、そのタグの README に従って設定します。
+2. URL で [公開リリース](https://github.com/spin-dd/slackbot/releases)のタグが指定された場合は、[README のタグ指定インストール](../README.md#入れ方)を実行します。たとえば v0.1.1 は `npm install -g github:spin-dd/slackbot#v0.1.1` でインストールできます。
+
+   | タグ | インストールの確認 | PC の形の初期化 |
+   | --- | --- | --- |
+   | v0.1.1 | `spin-slackbot --help` | `spin-slackbot init` |
+   | v0.1.0 | `slackbot --help` | `slackbot init` |
+
+   [PC の形](#pc-の形)に進み、ログイン、Slack アプリの作成、トークン入力を利用者に依頼します。v0.1.0 の PC 用コマンドでは、`spin-slackbot` を `slackbot` に読み替えます。オフライン診断またはクラウドへのデプロイが必要な場合は、対応するリビジョンを利用者に確認して、手順 3 からインストールします。
 
 3. ソースからインストールする場合は、リポジトリを clone します。既存の clone を利用する場合は、`git remote get-url origin` で対象リポジトリを確認します。未コミットの変更がある場合は別のディレクトリに clone します。
 
@@ -77,7 +84,7 @@ PC の形では手元の PC で Slack の依頼を受け付けます。PC を停
    spin-slackbot check --offline
    ```
 
-   終了コード 0 と「ローカルの診断項目はすべて通過しました。」を確認します。`[誤り]` が表示された項目は案内に従って修正し、同じコマンドを再実行します。認証、Slack への接続、チャンネルへの参加は、利用者の了承後に `spin-slackbot check` を実行し「全部の項目が通った。」を確認します。
+   終了コード 0 と「ローカルの診断項目はすべて通過しました。」を確認します。`[誤り]` が表示された項目は案内に従って修正し、同じコマンドを再実行します。認証、Slack への接続、チャンネルへの参加は、利用者の了承後に `spin-slackbot check` を実行し「全部の項目が通った。」を確認します。ヘルプに `--offline` がないリリースでは、設定後に利用者の了承を得て `check` から実行します。
 
 5. 利用者が起動を依頼したら `spin-slackbot start` を実行します。Slack に接続し、依頼を待機します。手動で停止するには Ctrl-C を押します。macOS でログイン時に起動する設定は、必要に応じて `spin-slackbot service install` で登録します。
 
