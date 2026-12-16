@@ -58,7 +58,12 @@ main へのマージ = 配布（タグ無しの npx が main を取る）。デ�
 ## 関門の進捗（再開点）
 
 - 周の在り処: ブランチ `issue/198-g1-39-g1-40-g4-25-tests`・worktree `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-198`・切った元の参照 `origin/main`（`refs/remotes/origin/HEAD`）・起点 = base `103d5c186c79f02f9b508dba6c3b2d7618c01bf9`
-- 実験: なし（まだ）
+- 割り目（手順 4）: 割らない（cruise の周）——このまま続ける
+- 実装のコミット: `7903887`（`npm run verify` を run-serial.py 越しに 1 本で回して緑——テスト 679/679。base の 676 に 3 件足した）
+- 形式検査: `formal-sync.py touched` は「触れたモデルは無い」（3 つとも `対応の無いモデル`——この周はテストだけを足し、モデルの行為を実装していない）
+- 1 パス目の指摘対応の起点（1 パス目の関門に渡した時点の HEAD）: `790388708d4c74e5cab7bbb84b4301ade5eecf1f`
+- 1 パス目の関門の報告のファイル: Verifier `/private/tmp/claude-503/s/645922739006/scratchpad/gate-198-verifier-1-20261216T051031Z.md`・/code-review `/private/tmp/claude-503/s/645922739006/scratchpad/gate-198-code-review-1-20261216T051031Z.md`
+- 実験: 著者はしていない（陽性対照の変異は関門の体に設計させる）
 
 ## 既知の限界・決着済みの論点
 
