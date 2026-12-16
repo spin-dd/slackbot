@@ -1,5 +1,5 @@
-// G4 続きの依頼と同時の依頼（クラウドの形）。docs/v1/spec/cloud.md の「G4 続きの依頼と同時の依頼」のテストケース G4-1〜G4-24 と、
-// 計画（.claude/plans/issue-106.md）の G4-25（見回りが止まった続きの依頼を失敗にするときの課題への書き方）。
+// G4 続きの依頼と同時の依頼（クラウドの形）。docs/v1/spec/cloud.md の「G4 続きの依頼と同時の依頼」のテストケース G4-1〜G4-25 と、
+// 見回りが止まった続きの依頼を失敗にするときの課題への書き方（#106。仕様のテストケースに無い）。
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { redactingLogger } from "../../worker/src/log.js";
@@ -547,6 +547,44 @@ test("G4-24: チャンネルの作業のリポジトリを書き換えて deploy
   const h2 = await same.handle(await slackRequest(followUp(F2)));
   await h2.after?.();
   assert.equal(followUpComments(s).length, 1);
+});
+
+test("G4-25: 課題 #N のスレッドで続きを頼み、続きの依頼のコメントの付け加えに GitHub が応えないまま 3601 秒後の見回りで `失敗した` になった後に付け加えが戻ると、`失敗した` のままで、スレッドには何も足さず、課題 #N に失敗の文が付き、作業を頼むコメントは付かない", async () => {
+  const s = setup();
+  const parent = await finished(s);
+  const n = parent.issue!.number;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const original = s.deps.github.respond;
+  s.deps.github.respond = async (call: GitHubCall) => {
+    const body = String((call.body as Record<string, unknown> | undefined)?.["body"] ?? "");
+    if (call.method === "POST" && call.path.endsWith(`/issues/${n}/comments`) && /\nSlack の発言: /.test(body)) await gate;
+    return original(call);
+  };
+  const c0 = comments(s).length;
+  const ic0 = issueComments(s, n).length;
+  const p0 = posts(s).length;
+  const h = await s.receptionist.handle(await slackRequest(followUp(F1)));
+  const after = h.after!();
+  for (let i = 0; i < 20 && followUpComments(s, c0).length === 0; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(followUpComments(s, c0).length, 1, "続きの依頼のコメントの付け加えを送った（GitHub はまだ応えない）");
+  assert.equal(issueComments(s, n).length, ic0, "まだ付いていない");
+  s.deps.clock.advance(3601 * 1000);
+  await s.receptionist.patrol(scheduledTick(s.deps.clock));
+  assert.equal((await requestRecord(s, F1)).state, "失敗した");
+  assert.deepEqual(textsOf(s, p0), [failedReply(parent.issue)], "見回りがスレッドに失敗の文を返した");
+  release(); // 続きの依頼のコメントの付け加えが戻る
+  await after;
+  const r = await requestRecord(s, F1);
+  assert.equal(r.state, "失敗した", "`失敗した` のまま");
+  assert.equal(r.followUpCommentUrl, issueComments(s, n)[ic0]?.html_url, "付いたコメントを記録に残す（G4 の「エラー」の決まり）");
+  assert.deepEqual(textsOf(s, p0), [failedReply(parent.issue)], "スレッドには何も足さない");
+  const added = issueComments(s, n).slice(ic0);
+  assert.equal(added.length, 2, "課題 #N に付くのは続きの依頼のコメントと失敗の文の 2 件だけ");
+  assert.match(added[0]!.body, /\nSlack の発言: /, "続きの依頼のコメント");
+  assert.equal(added[1]!.body, failedText(parent.issue), "課題 #N に失敗の文が付く");
+  assert.equal(workTriggers(s, c0).length, 0, "作業を頼むコメントは付かない");
+  assert.equal(r.workCommentId, undefined);
 });
 
 test("見回りの続きの依頼（#106。仕様のテストケースに無い）: 見回りが止まった続きの依頼を失敗にするとき、続きの依頼のコメントを付けていなければ課題に書かず受け付け直しの印を付け、付けていれば課題にも書く", async () => {

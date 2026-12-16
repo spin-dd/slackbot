@@ -1,10 +1,11 @@
-// G1 依頼を受け付ける（クラウドの形）。docs/v1/spec/cloud.md の「G1 依頼を受け付ける」のテストケース G1-1〜G1-38。
+// G1 依頼を受け付ける（クラウドの形）。docs/v1/spec/cloud.md の「G1 依頼を受け付ける」のテストケース G1-1〜G1-40。
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createGitHubApi, createSlackApi } from "../../worker/src/deps.js";
 import { redactingLogger, REDACTED } from "../../worker/src/log.js";
 import { Receptionist, resultHeadlineFor, slackResponseOnTime } from "../../worker/src/reception.js";
 import { readSettings } from "../../worker/src/settings.js";
+import { failedReply, failedText } from "../../worker/src/text.js";
 import { createFakeSend, scheduledTick } from "./fakes.js";
 import {
   BOT,
@@ -456,6 +457,73 @@ test("G1-19: 受け付けた後、課題を立てる前に止まった依頼は�
   s.deps.clock.advance(1);
   await s.receptionist.patrol(scheduledTick(s.deps.clock));
   assert.equal((await requestRecord(s)).state, "失敗した", "陽性対照: 3601 秒で失敗にする");
+});
+
+/** スレッドに返した文（付いた順）。 */
+function postedTexts(s: ReturnType<typeof setup>): string[] {
+  return posts(s).map((p) => String(p["text"] ?? p["markdown_text"]));
+}
+
+test("G1-39: 課題の作成に GitHub が応えないまま 3601 秒後の見回りで `失敗した` になった後に課題 #N の作成が戻ると、`失敗した` のまま課題 #N を記録し、スレッドには何も足さず、課題 #N に失敗の文が付き、作業を頼むコメントは付かない", async () => {
+  const s = setup();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const original = s.deps.github.respond;
+  s.deps.github.respond = async (call) => {
+    if (call.method === "POST" && /\/issues$/.test(call.path)) await gate;
+    return original(call);
+  };
+  const h = await s.receptionist.handle(await slackRequest(mentionPayload()));
+  const after = h.after!();
+  await settle();
+  assert.equal(issueCreates(s).length, 1, "課題の作成の要求を送った（GitHub はまだ応えない）");
+  s.deps.clock.advance(3601 * 1000);
+  await s.receptionist.patrol(scheduledTick(s.deps.clock));
+  assert.equal((await requestRecord(s)).state, "失敗した");
+  assert.deepEqual(postedTexts(s), [failedReply(undefined)], "見回りがスレッドに失敗の文を返した");
+  release(); // 課題 #101 の作成が戻る
+  await after;
+  const r = await requestRecord(s);
+  assert.equal(r.state, "失敗した", "`失敗した` のまま");
+  assert.equal(r.issue?.number, 101, "課題 #N を記録する");
+  assert.deepEqual(postedTexts(s), [failedReply(undefined)], "スレッドには何も足さない");
+  const cs = comments(s);
+  assert.deepEqual(
+    cs.map((c) => c.path),
+    [`/repos/${REPO}/issues/101/comments`],
+    "課題 #N に付くのは失敗の文の 1 件だけ（作業を頼むコメントは付かない）",
+  );
+  assert.equal(bodyOf(cs[0]!)["body"], failedText({ number: 101 }), "課題 #N に失敗の文が付く");
+  assert.ok(!/@claude/i.test(bodyOf(cs[0]!)["body"]!), "作業を起動しない");
+  assert.equal(r.workCommentId, undefined, "作業を頼むコメントは付かない");
+});
+
+test("G1-40: 発言へのリンクの取得に Slack が応えないまま 3601 秒後の見回りで `失敗した` になった後にリンクの取得が戻ると、課題を立てず、`失敗した` のまま", async () => {
+  const s = setup();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let links = 0;
+  s.deps.slack.respond = async (call) => {
+    if (call.method === "chat.getPermalink") {
+      links++;
+      await gate;
+    }
+    return slackBehavior(call);
+  };
+  const h = await s.receptionist.handle(await slackRequest(mentionPayload()));
+  const after = h.after!();
+  await settle();
+  assert.equal(links, 1, "リンクの取得の要求を送った（Slack はまだ応えない）");
+  s.deps.clock.advance(3601 * 1000);
+  await s.receptionist.patrol(scheduledTick(s.deps.clock));
+  assert.equal((await requestRecord(s)).state, "失敗した");
+  release(); // リンクの取得が戻る
+  await after;
+  assert.equal(issueCreates(s).length, 0, "課題を立てない");
+  const r = await requestRecord(s);
+  assert.equal(r.state, "失敗した", "`失敗した` のまま");
+  assert.equal(r.issue, undefined);
+  assert.equal(comments(s).length, 0);
 });
 
 test("Q-D-101（範囲の外。Q-S-068）: 課題を立てている間に見回りが失敗にした依頼は、後から課題が立っても作業を頼まず、課題に失敗の文を書き、送り直しで課題を立て直さない（CR2-1）", async () => {
