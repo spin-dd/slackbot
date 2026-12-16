@@ -611,7 +611,7 @@ test("G1-24: 前の回と受け付け直した回がどちらも発言へのリ�
   assert.equal(r.issue?.number, 101);
 });
 
-test("G1-36: 課題を立てている間に見回りが失敗にし、課題が立つ前に同じ発言が送り直されたら受け付け直し、後から立った課題は記録せず失敗の文だけを書く（Q-D-101・#119）", async () => {
+test("Q-D-101（範囲の外。Q-S-068）: 課題を立てている間に見回りが失敗にし、課題が立つ前に同じ発言が送り直されたら受け付け直し、後から立った課題は記録せず失敗の文だけを書く（Q-D-101・#119）", async () => {
   const s = setup();
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
@@ -648,7 +648,7 @@ test("G1-36: 課題を立てている間に見回りが失敗にし、課題が�
   assert.ok(texts.every((t) => !t.includes("#102")));
 });
 
-test("G1-37: 課題を立てている間に見回りが失敗にし、同じ発言を受け付け直した後に前の課題の作成が失敗で戻っても、新しい回の依頼を失敗にしない（Q-D-101・#119）", async () => {
+test("Q-D-101（範囲の外。Q-S-068）: 課題を立てている間に見回りが失敗にし、同じ発言を受け付け直した後に前の課題の作成が失敗で戻っても、新しい回の依頼を失敗にしない（Q-D-101・#119）", async () => {
   const s = setup();
   const gates: Array<() => void> = [];
   const original = s.deps.github.respond;
