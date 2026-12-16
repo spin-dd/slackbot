@@ -53,6 +53,7 @@ Slack の依頼を、チャンネルごとの GitHub リポジトリの課題に
   init --cloud    クラウドの形の設定の雛形を ~/.config/slackbot/cloud/ に作る
   check           PC の形の設定を 1 項目ずつ確かめる（読むだけで、設定・Slack・GitHub を書き換えない）
   check --cloud   クラウドの形の設定（~/.config/slackbot/cloud/）を確かめる
+  check --offline [--cloud]  設定の形式と前提コマンドを確認する（外部サービスへの認証・疎通は未確認）
   start           PC の形の bot を動かす（設定を確かめ、Slack につないで依頼を待つ。止めるときは Ctrl-C）
   service install    ログインしたら bot が起動する常駐の設定を作り、bot を起動する（macOS）
   service uninstall  常駐を止めて、常駐の設定を消す（.env・channels.yml は残す）
@@ -124,8 +125,8 @@ function init(args: readonly string[], io: CliIo, env: CliEnv): number {
   for (const p of result.leftovers) lines.push(`途中の一時のファイルを消せなかった。手で消す: ${p}`);
   lines.push(
     form === "cloud"
-      ? "雛形の欄を書いてから、spin-slackbot cloud deploy を走らせる。"
-      : "雛形の欄を書いてから、spin-slackbot check で確かめ、spin-slackbot start で動かす。",
+      ? "設定を入力したら、spin-slackbot check --cloud --offline で診断する。"
+      : "設定を入力したら、spin-slackbot check --offline で診断する。",
   );
   io.stdout(`${lines.join("\n")}\n`);
   return 0;
@@ -133,9 +134,14 @@ function init(args: readonly string[], io: CliIo, env: CliEnv): number {
 
 function check(args: readonly string[], io: CliIo, env: CliEnv): number | Promise<number> {
   let form: CheckForm = "pc";
+  let offline = false;
   for (const arg of args) {
     if (arg === "--cloud" && form === "pc") {
       form = "cloud";
+      continue;
+    }
+    if (arg === "--offline" && !offline) {
+      offline = true;
       continue;
     }
     io.stderr(`知らないコマンドか指定: check ${arg}\n\n${USAGE}`);
@@ -153,15 +159,15 @@ function check(args: readonly string[], io: CliIo, env: CliEnv): number | Promis
     io.stderr(`設定を確かめる準備ができない: ${error instanceof Error ? error.message : String(error)}\n`);
     return EXIT_FAILURE;
   }
-  return runCheckCommand(form, deps, io);
+  return runCheckCommand(form, deps, io, offline);
 }
 
-async function runCheckCommand(form: CheckForm, deps: CheckDeps, io: CliIo): Promise<number> {
+async function runCheckCommand(form: CheckForm, deps: CheckDeps, io: CliIo, offline: boolean): Promise<number> {
   try {
     // check.ts（と YAML を読む部品）は check のときだけ読み込む。init などは部品が無くても動く。
     const { formatResult, runCheck } = await import("./check.js");
-    const result = await runCheck(form, deps);
-    io.stdout(formatResult(result, form));
+    const result = await runCheck(form, deps, offline ? { offline: { nodeVersion: process.versions.node } } : {});
+    io.stdout(formatResult(result, form, offline));
     return result.ok ? 0 : EXIT_FAILURE;
   } catch (error) {
     io.stderr(`設定を確かめている途中で止まった: ${error instanceof Error ? error.message : String(error)}\n`);

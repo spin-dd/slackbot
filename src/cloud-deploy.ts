@@ -11,15 +11,13 @@ import { EXIT_FAILURE, type CliIo } from "./cli.js";
 import type { ProcessRunner, RunResult } from "./deps.js";
 import { redact } from "./redact.js";
 import type { StopSignals } from "./start.js";
+import { MIN_WRANGLER, parseWranglerVersion, supportedWranglerVersion } from "./wrangler-version.js";
 
 /** 受付が env から読む秘密の名前（worker/src/env.ts の SECRET_NAMES と同じ。test/cloud-deploy.test.ts が一致を見る）。 */
 export const DEPLOY_SECRET_NAMES = ["SLACK_BOT_TOKEN", "SLACK_SIGNING_SECRET", "GITHUB_TOKEN", "GITHUB_WEBHOOK_SECRET"] as const;
 
 /** 受付が読むチャンネルの設定と許可リストの、平文の変数の名前（#103 G1 と合わせた）。 */
 export const SETTINGS_VAR = "SLACKBOT_SETTINGS";
-
-/** wrangler deploy --secrets-file を持つ最も古い wrangler（npm の wrangler 4.73.0 に無く 4.74.0 にある）。 */
-export const MIN_WRANGLER: readonly [number, number, number] = [4, 74, 0];
 
 /** 受付のソースの中で、wrangler の設定の元と入口の場所（workerDir から）。 */
 export const WRANGLER_BASE = "wrangler.json";
@@ -61,20 +59,6 @@ function join(dir: string, name: string): string {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/** wrangler --version の出力から版を読む（例: " ⛅️ wrangler 4.74.0" や "4.74.0"）。 */
-export function parseWranglerVersion(text: string): [number, number, number] | undefined {
-  const m = /(?:^|[^0-9.])(\d+)\.(\d+)\.(\d+)(?![0-9])/.exec(text);
-  if (!m) return undefined;
-  return [Number(m[1]), Number(m[2]), Number(m[3])];
-}
-
-function atLeast(v: readonly [number, number, number], min: readonly [number, number, number]): boolean {
-  for (let i = 0; i < 3; i++) {
-    if (v[i]! !== min[i]!) return v[i]! > min[i]!;
-  }
-  return true;
 }
 
 /** wrangler の出力から、deploy した受付の URL（workers.dev）を拾う。 */
@@ -235,7 +219,7 @@ async function deployOnce(io: CliIo, deps: CloudDeployDeps, stoppedBy: () => str
     return EXIT_FAILURE;
   }
   const v = parseWranglerVersion(`${version.stdout}\n${version.stderr}`);
-  if (v === undefined || !atLeast(v, MIN_WRANGLER)) {
+  if (v === undefined || !supportedWranglerVersion(v)) {
     err(
       `wrangler の版が古い（${v === undefined ? "版が読めない" : v.join(".")}。${MIN_WRANGLER.join(".")} 以上が要る）ので、何も載せずに止まった。` +
         "npm install -g wrangler@latest で入れ直してから、もう一度走らせる。\n",

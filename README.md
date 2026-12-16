@@ -1,6 +1,8 @@
 # slackbot
 Slack の依頼を、チャンネルごとの GitHub リポジトリの課題にして Claude Code に実行させる汎用の bot
 
+リポジトリの URL だけを指定して導入する場合は、最初に [導入ガイド](docs/INSTALL.md) を参照し、その手順に従ってインストールと初期設定を進める。
+
 bot は依頼を課題に変えて Claude Code に渡すだけで、作業の中身を持たない。作業のしかたと許す操作は、作業のリポジトリのハーネス（`CLAUDE.md`・スキル・権限の設定）で決まる。
 
 bot には 2 つの形がある。どちらか、または両方を使う（別々の Slack のアプリにする）。
@@ -8,8 +10,19 @@ bot には 2 つの形がある。どちらか、または両方を使う（別�
 - **PC の形**: bot を自分の PC で動かす。Slack とは Socket Mode でつなぎ、公開の URL は要らない。PC が止まっている間は依頼を受けない。
 - **クラウドの形**: 受付を Cloudflare Workers、作業を作業のリポジトリの GitHub Actions（claude-code-action）に分け、PC を起動しておかなくても依頼を受ける。
 
+## ドキュメント
+
+| 確認したいこと | 参照先 |
+| --- | --- |
+| インストール、初期設定、導入時の診断 | [導入ガイド](docs/INSTALL.md) |
+| bot の目的、対応範囲、受け入れ条件 | [要求](docs/v1/requirements/requirements.md)・[範囲と原則](docs/v1/spec/scope.md) |
+| CLI のコマンド、設定の検査、終了コード | [CLI の仕様](docs/v1/spec/cli.md) |
+| Slack の依頼受付、Claude Code の実行、結果の返信 | [PC の仕様](docs/v1/spec/request.md)・[クラウドの仕様](docs/v1/spec/cloud.md) |
+| 依頼を処理する条件、仕様の質問と回答 | [決定表](docs/v1/shared/decision_table.csv)・[Q&A](docs/v1/shared/qa.csv) |
+
 ## 目次
 
+- [ドキュメント](#ドキュメント)
 - [用語](#用語)
 - [入れ方](#入れ方)
 - [設定の欄](#設定の欄)
@@ -62,20 +75,23 @@ Slack と GitHub の画面で出てくる言葉:
 
 ## 入れ方
 
+URL から導入する場合は、まず [導入ガイド](docs/INSTALL.md) の手順を実行する。
+
 前提:
 
 - Node.js 22 以上
 - git
 - PC の形では `gh`（GitHub CLI）。GitHub には `gh auth login` のログインで入る
 - PC の形では Claude Code（`claude`）とそのログイン
-- クラウドの形では Cloudflare のアカウントと `wrangler` 4.74.0 以上（`spin-slackbot cloud deploy` が使う）
+- クラウドの形では Cloudflare のアカウントと `wrangler` 4.74.0 以上（`spin-slackbot cloud deploy` が使う）。bot をインストールする前に `npm view wrangler engines.node` で Node.js の要件を確認し、必要なら Node.js を更新する。
 
-GitHub を指定して npm で入れる。版はタグで固定する（`<タグ>` には [リリースのタグ](https://github.com/spin-dd/slackbot/tags)、たとえば `v0.1.1` を書く）:
+公開リリースのバージョンを指定された場合は、npm で該当するタグをインストールする（`<タグ>` には [リリースのタグ](https://github.com/spin-dd/slackbot/tags)、たとえば `v0.1.1` を書く）:
 
 ```bash
 npm install -g github:spin-dd/slackbot#<タグ>
-spin-slackbot --help
 ```
+
+インストールの確認は v0.1.1 で `spin-slackbot --help`、v0.1.0 で `slackbot --help` を実行する。
 
 入れずに動かすときは `npx` を使う（既定のブランチの今の中身を取ってビルドする）:
 
@@ -84,7 +100,7 @@ npx github:spin-dd/slackbot --help
 npx github:spin-dd/slackbot init
 ```
 
-- コマンド名は `spin-slackbot` である。
+- コマンド名は `spin-slackbot` である（v0.1.0 は `slackbot`）。
 - `npx` で取得したものでは、PC で常に動かす設定（`spin-slackbot service install`）は作れない（取得した場所が消えうるため）。常駐させるなら `npm install -g` で入れる。
 - 入れ直すときも同じコマンドを打つ。設定（`~/.config/slackbot/`）は入れた先のフォルダに置かないので、入れ直しても残る。
 
@@ -165,7 +181,7 @@ npx github:spin-dd/slackbot init
 
 ### 1. Cloudflare と wrangler を用意する
 
-1. Cloudflare のアカウントを作り、`npm install -g wrangler` で `wrangler`（4.74.0 以上）を入れて、`wrangler login` でログインする。
+1. Cloudflare のアカウントを作る。[入れ方](#入れ方)で確認した Node.js の環境で `npm install -g --engine-strict wrangler` を実行し、`wrangler`（4.74.0 以上）をインストールする。`wrangler login` でログインする。
 2. Cloudflare の画面の「Workers & Pages」で、自分の workers.dev のサブドメインを確かめる。受付の URL は `https://spin-slackbot.<workers.dev のサブドメイン>.workers.dev/` になる。
 3. `spin-slackbot init --cloud` で `~/.config/slackbot/cloud/` に `.env` と `channels.yml` の雛形を作る。
 

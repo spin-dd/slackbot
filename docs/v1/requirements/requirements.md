@@ -138,10 +138,12 @@
 - 利用者が打つ入れ方のコマンドは、リリースの作り方に依らず変わらない（Q-D-001）。
 - 前提は Node.js と git である（Issue #1）。
 - PC の形では、GitHub に `gh` コマンドのログインで入るので、`gh` も前提に足す（Q-S-011）。
+- リポジトリの URL を指定されたエージェントが導入できるよう、README と CLAUDE.md から PC とクラウドの導入ガイドを参照できるようにする。手順には実行するコマンド、結果の確認方法、利用者が操作する箇所を記載する。
 
 **spin-slackbot のコマンドで設定・起動・常駐を行う**
 
 - `spin-slackbot init` は設定の雛形（`.env`・`channels.yml`）を `~/.config/slackbot/` に作る（Issue #1）。
+- `spin-slackbot check --offline` は、外部サービスへの問い合わせを行わずに、導入に必要な CLI と設定の形式を検査し、項目ごとに結果と修正方法を表示する。追加の依存パッケージを要求しない。
 - 設定と秘密は、入れた先のフォルダに置かない（Issue #1）。
 - `spin-slackbot start` は bot を起動する（Issue #1）。
 - `spin-slackbot service install`・`uninstall` は PC で常に動かす設定を作り・消す（Issue #1）。
