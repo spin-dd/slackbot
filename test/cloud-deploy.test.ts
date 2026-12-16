@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { HttpClient, HttpRequest, HttpResponse } from "../src/check.js";
@@ -64,7 +64,7 @@ interface World {
   /** いま動いている受付（無ければ undefined）。 */
   current: WorkerVersion | undefined;
   /** deploy のたびに、wrangler が受け取った一時のファイル（中身と権限）。 */
-  deployed: { configText: string; secretsText: string; secretsMode: number; configMode: number; dir: string }[];
+  deployed: { configText: string; secretsText: string; secretsMode: number; configMode: number; dir: string; secretsDir: string; secretsDirMode: number }[];
 }
 
 function newWorld(): World {
@@ -158,6 +158,8 @@ function fakeWrangler(world: World): FakeProcessRunner {
         secretsMode: statSync(secretsPath).mode & 0o777,
         configMode: statSync(configPath).mode & 0o777,
         dir: String(call.options?.cwd ?? ""),
+        secretsDir: dirname(secretsPath),
+        secretsDirMode: statSync(dirname(secretsPath)).mode & 0o777,
       });
       if (world.interruptDeploy !== undefined) {
         interrupt(world, world.interruptDeploy);
@@ -250,10 +252,11 @@ interface Run {
   tmpRoot: string;
 }
 
-async function deploy(t: T, home: string, world: World, options: { worker?: string; fs?: DeployFs; argv?: string[] } = {}): Promise<Run> {
+async function deploy(t: T, home: string, world: World, options: { worker?: string; fs?: DeployFs; argv?: string[]; osTmp?: boolean } = {}): Promise<Run> {
   const http = new FakeHttp(world);
   const proc = fakeWrangler(world);
-  const tmpRoot = tempDir(t, "slackbot-deploy-tmp-");
+  // osTmp なら一時のフォルダの場所を渡さず、CLI の既定（OS の一時の置き場所）に任せる（C5-25）。
+  const tmpRoot = options.osTmp === true ? tmpdir() : tempDir(t, "slackbot-deploy-tmp-");
   let stdout = "";
   let stderr = "";
   const code = await main(options.argv ?? ["cloud", "deploy"], { stdout: (s) => (stdout += s), stderr: (s) => (stderr += s) }, {
@@ -262,7 +265,7 @@ async function deploy(t: T, home: string, world: World, options: { worker?: stri
       http,
       proc,
       realpath: async (p: string) => p,
-      tmpRoot,
+      ...(options.osTmp === true ? {} : { tmpRoot }),
       workerDir: options.worker ?? workerDir(t),
       signals: (handler) => {
         world.signalHandlers.push(handler);
@@ -347,7 +350,7 @@ test("C5-3: deploy した後、秘密の値は載せた受付の設定・コマ�
   assert.ok(ignore.includes(".dev.vars") && ignore.includes(".dev.vars.*"), ".gitignore に .dev.vars が無い");
 });
 
-test("C5-3: deploy に失敗しても、秘密を書いた一時のフォルダは消えている", async (t) => {
+test("C5-22: 止める知らせを受けずに wrangler deploy が 0 以外で終わると、一時のフォルダが残らず、0 以外で終わる", async (t) => {
   const world = newWorld();
   world.wrangler.failDeploy = true;
   const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
@@ -490,6 +493,10 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     assert.match(r.stderr, UNSURE);
     assert.match(r.stderr, LIST);
     assert.doesNotMatch(r.stderr, KEPT);
+    // 場面が作れている: wrangler deploy に一時のフォルダを渡し、印を出さずに止まった（130）。一時のフォルダは残らない。
+    assert.equal(world.deployed.length, 2);
+    assert.ok(!existsSync(world.deployed[1]!.dir), "一時のフォルダが残った");
+    assert.deepEqual(readdirSync(r.tmpRoot), []);
   });
 
   test(`C5-13: 止める知らせ（${signal}）を受けた後に deploy の wrangler を起動できなくても、前のままと言い切らず、wrangler deployments list で確かめるよう知らせる`, async (t) => {
@@ -505,13 +512,39 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     assert.match(r.stderr, UNSURE);
     assert.match(r.stderr, LIST);
     assert.doesNotMatch(r.stderr, KEPT);
+    assert.deepEqual(readdirSync(r.tmpRoot), [], "一時のフォルダが残った");
+  });
+
+  test(`C5-13: deploy の最中に止める知らせ（${signal}）を受け、版を切り替えた印を出した後に wrangler が 0 以外で終わると、前のままと言い切らず、wrangler deployments list で確かめるよう知らせ、一時のフォルダが残らない`, async (t) => {
+    const { world, home } = await withRunningWorker(t);
+    world.interruptDeploy = signal;
+    world.interruptedDeploySucceeds = true;
+    // wrangler は Cron を更新した後に受付の URL を出してから落ちる。
+    world.failDeployWith = {
+      stdout: `Uploaded spin-slackbot (1.2 sec)\nDeployed spin-slackbot triggers (0.3 sec)\n  ${world.wrangler.url}\nCurrent Version ID: 1111`,
+      stderr: "✘ [ERROR] interrupted",
+      switched: true,
+    };
+    const r = await deploy(t, home, world);
+    assert.equal(deployCalls(r).length, 1);
+    assert.notEqual(r.code, 0);
+    assert.match(r.stderr, UNSURE);
+    assert.match(r.stderr, LIST);
+    assert.doesNotMatch(r.stderr, KEPT);
+    assert.doesNotMatch(r.stdout, SUCCESS);
+    // 止める知らせを受けたので、wrangler の出力の終わりを見せるときも受付の URL を出さない（Q-D-104）。
+    assert.ok(!r.stdout.includes(world.wrangler.url) && !r.stderr.includes(world.wrangler.url), `受付の URL を出した:\n${r.stderr}`);
+    assert.match(r.stderr, /wrangler の出力の終わり:[\s\S]*Current Version ID: 1111/);
+    assert.ok(!existsSync(world.deployed[1]!.dir), "一時のフォルダが残った");
+    assert.deepEqual(readdirSync(r.tmpRoot), []);
   });
 }
 
 /** 成功として出す受付の URL の行（C5-1 の出力）。 */
 const SUCCESS = /受付を deploy した|Slack のアプリの送信先|GitHub の webhook/;
 /** wrangler deploy を呼ぶ前に止める知らせを受けたときの知らせ（Q-D-104）。 */
-const HALTED = (signal: string) => new RegExp(`止める知らせ（${signal}）を受けたので、wrangler deploy を呼ばずに、受付に何も載せずに止まった`);
+const HALTED = (signal: string) =>
+  new RegExp(`止める知らせ（${signal}）を受けたので、wrangler deploy を呼ばずに、受付に何も載せずに止まった。続けるなら、もう一度 spin-slackbot cloud deploy を走らせる`);
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   test(`C5-14: deploy の最中に止める知らせ（${signal}）を受けたが wrangler deploy は 0 で終わると、受付の URL を出さず、前の版のままかは分からないと知らせて 0 以外で終わる`, async (t) => {
@@ -529,10 +562,13 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     assert.match(r.stderr, UNSURE);
     assert.match(r.stderr, LIST);
     assert.doesNotMatch(r.stderr, KEPT);
+    assert.ok(!existsSync(world.deployed[1]!.dir), "一時のフォルダが残った");
     assert.deepEqual(readdirSync(r.tmpRoot), []);
   });
+}
 
-  test(`C5-15: 設定と秘密を一時のフォルダに書いているあいだに止める知らせ（${signal}）を受けると、wrangler deploy を呼ばず、何も載せずに止まったと知らせて 0 以外で終わり、一時のフォルダが残らない`, async (t) => {
+for (const signal of ["SIGINT", "SIGTERM"] as const) for (const file of ["wrangler.json", "secrets.json"] as const) {
+  test(`C5-15: 設定と秘密を一時のフォルダに書いているあいだ（${file} を書いた後）に止める知らせ（${signal}）を受けると、wrangler deploy を呼ばず、何も載せずに止まったと知らせて 0 以外で終わり、一時のフォルダが残らない`, async (t) => {
     const { world, home, before } = await withRunningWorker(t);
     const real = await createNodeDeployFs();
     let made: string | undefined;
@@ -543,11 +579,11 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
       writeFile: async (path, text, mode) => {
         await real.writeFile(path, text, mode);
         written++;
-        if (path.endsWith("secrets.json")) interrupt(world, signal);
+        if (path.endsWith(file)) interrupt(world, signal);
       },
     };
     const r = await deploy(t, home, world, { fs });
-    // 場面が作れている: 一時のフォルダに秘密まで書いたところで知らせを受けた。
+    // 場面が作れている: 一時のフォルダに書いているあいだに知らせを受けた。
     assert.ok(written >= 1, "一時のフォルダに書く段まで進んでいない");
     assert.notEqual(r.code, 0);
     assertNothingDeployed(r, world, before);
@@ -596,6 +632,25 @@ for (const stage of BEFORE_STAGES) {
     assert.deepEqual(readdirSync(r.tmpRoot), []);
   });
 }
+
+test("C5-16: 一時のフォルダを作っているあいだに止める知らせを受け、作れずに終わっても、wrangler deploy を呼ばず、何も載せずに止まったと知らせて 0 以外で終わる", async (t) => {
+  const { world, home, before } = await withRunningWorker(t);
+  const real = await createNodeDeployFs();
+  const fs: DeployFs = {
+    ...real,
+    makeTempDir: async () => {
+      interrupt(world, "SIGINT");
+      throw new Error("EINTR: interrupted system call");
+    },
+  };
+  const r = await deploy(t, home, world, { fs });
+  assert.notEqual(r.code, 0);
+  assertNothingDeployed(r, world, before);
+  assert.match(r.stderr, HALTED("SIGINT"));
+  assert.doesNotMatch(r.stderr, UNSURE);
+  assert.doesNotMatch(r.stdout, SUCCESS);
+  assert.deepEqual(readdirSync(r.tmpRoot), []);
+});
 
 const HANG_STAGES: { name: string; at: "auth.test" | "GET issues" | "POST issues"; signal: "SIGINT" | "SIGTERM"; url: string }[] = [
   { name: "Slack の auth.test", at: "auth.test", signal: "SIGINT", url: "POST https://slack.com/api/auth.test" },
@@ -695,26 +750,55 @@ test("C5-10: Slack に届かなければ、Slack への接続の項目を誤り�
 
 // ---- 仕様の「エラー」「境界値」「呼ぶ側の分岐」の付随（受入基準の表の外）----
 
-test("C5: wrangler が無ければ、入れ方を知らせて 0 以外で終わり、何も載せない", async (t) => {
+/** wrangler deploy を呼ぶ前の段で止まったときの知らせ（cli.md C5「エラー」）。 */
+const NOTHING = /何も載せずに止まった/;
+
+test("C5-21: wrangler が無ければ、入れ方と、何も載せずに止まったと知らせて 0 以外で終わる", async (t) => {
   const world = newWorld();
   world.wrangler.installed = false;
   const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
   const r = await deploy(t, home, world);
   assert.notEqual(r.code, 0);
   assert.match(r.stderr, /wrangler（Cloudflare の CLI）を走らせられない/);
-  assert.equal(world.current, undefined);
+  assert.match(r.stderr, NOTHING);
+  assert.deepEqual(wranglerCalls(r), ["--version"]);
+  assertNothingDeployed(r, world, undefined);
 });
 
-test("C5: wrangler が --secrets-file を持たない古い版なら、知らせて 0 以外で終わり、何も載せない", async (t) => {
-  const world = newWorld();
-  world.wrangler.version = " ⛅️ wrangler 4.73.9";
-  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
-  const r = await deploy(t, home, world);
-  assert.notEqual(r.code, 0);
-  assert.match(r.stderr, /wrangler の版が古い（4\.73\.9。4\.74\.0 以上が要る）/);
-  assert.deepEqual(wranglerCalls(r), ["--version"]);
-  assert.equal(world.current, undefined);
-});
+/** wrangler --version の出力ごとの、版が古いとして止まるか（cli.md C5「エラー」・「境界の細部」）。 */
+const VERSION_CASES: { id: string; name: string; output: string; old: string | undefined }[] = [
+  { id: "C5-17", name: "4.74.0 ちょうどは、版が古いとして止まらず、deploy に進む", output: " ⛅️ wrangler 4.74.0", old: undefined },
+  { id: "C5-18", name: "4.73.9 なら、版が古いと知らせ、wrangler deploy を呼ばずに、何も載せずに止まったと知らせて 0 以外で終わる", output: " ⛅️ wrangler 4.73.9", old: "4\\.73\\.9" },
+  { id: "C5-19", name: "4.100.0 は版を数として比べるので、版が古いとして止まらず、deploy に進む", output: " ⛅️ wrangler 4.100.0", old: undefined },
+  { id: "C5-20", name: "出力に版の番号が無ければ、版が古いとみなし、wrangler deploy を呼ばずに、何も載せずに止まったと知らせて 0 以外で終わる", output: " ⛅️ wrangler (version unknown)", old: "版が読めない" },
+  {
+    id: "C5-26",
+    name: "出力が 4.73.9 (update available 4.80.0) なら、最初の番号 4.73.9 を読み、版が古いと知らせ、wrangler deploy を呼ばずに、何も載せずに止まったと知らせて 0 以外で終わる",
+    output: "4.73.9 (update available 4.80.0)",
+    old: "4\\.73\\.9",
+  },
+];
+
+for (const c of VERSION_CASES) {
+  test(`${c.id}: wrangler --version が ${c.output.trim()} のとき——${c.name}`, async (t) => {
+    const world = newWorld();
+    world.wrangler.version = c.output;
+    const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+    const r = await deploy(t, home, world);
+    if (c.old === undefined) {
+      assert.equal(r.code, 0, r.stderr);
+      assert.doesNotMatch(r.stderr, /wrangler の版が古い/);
+      assert.deepEqual(wranglerCalls(r), ["--version", "whoami", "deploy"]);
+      assert.ok(world.current !== undefined, "受付が deploy されていない");
+    } else {
+      assert.notEqual(r.code, 0);
+      assert.match(r.stderr, new RegExp(`wrangler の版が古い（${c.old}。4\\.74\\.0 以上が要る）`));
+      assert.match(r.stderr, NOTHING);
+      assert.deepEqual(wranglerCalls(r), ["--version"]);
+      assertNothingDeployed(r, world, undefined);
+    }
+  });
+}
 
 test("C5: 入れた spin-slackbot に受付の入口が無ければ、知らせて 0 以外で終わり、wrangler を呼ばない", async (t) => {
   const world = newWorld();
@@ -725,27 +809,31 @@ test("C5: 入れた spin-slackbot に受付の入口が無ければ、知らせ�
   assert.deepEqual(wranglerCalls(r), []);
 });
 
-test("C5: 一時のフォルダに書けなければ、知らせて 0 以外で終わり、wrangler deploy を呼ばず、一時のフォルダを消す", async (t) => {
-  const world = newWorld();
-  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
-  const real = await createNodeDeployFs();
-  let made: string | undefined;
-  const fs: DeployFs = {
-    ...real,
-    makeTempDir: async (r) => (made = await real.makeTempDir(r)),
-    writeFile: async (path, text, mode) => {
-      if (path.endsWith("secrets.json")) throw new Error("ENOSPC: no space left on device");
-      await real.writeFile(path, text, mode);
-    },
-  };
-  const r = await deploy(t, home, world, { fs });
-  assert.notEqual(r.code, 0);
-  assert.match(r.stderr, /一時のフォルダに書けない/);
-  assert.equal(deployCalls(r).length, 0);
-  assert.ok(made !== undefined && !existsSync(made));
-});
+for (const file of ["wrangler.json", "secrets.json"] as const) {
+  test(`C5-24: 一時のフォルダに設定（${file}）を書けなければ、wrangler deploy を呼ばずに、何も載せずに止まったと知らせて 0 以外で終わり、一時のフォルダが残らない`, async (t) => {
+    const world = newWorld();
+    const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+    const real = await createNodeDeployFs();
+    let made: string | undefined;
+    const fs: DeployFs = {
+      ...real,
+      makeTempDir: async (r) => (made = await real.makeTempDir(r)),
+      writeFile: async (path, text, mode) => {
+        if (path.endsWith(file)) throw new Error("ENOSPC: no space left on device");
+        await real.writeFile(path, text, mode);
+      },
+    };
+    const r = await deploy(t, home, world, { fs });
+    assert.notEqual(r.code, 0);
+    assert.match(r.stderr, /一時のフォルダに書けない/);
+    assert.match(r.stderr, NOTHING);
+    assertNothingDeployed(r, world, undefined);
+    assert.ok(made !== undefined && !existsSync(made), "一時のフォルダが残った");
+    assert.deepEqual(readdirSync(r.tmpRoot), []);
+  });
+}
 
-test("C5-3: deploy は通ったが秘密を書いた一時のフォルダを消せなければ、手で消す場所を知らせて 0 以外で終わる", async (t) => {
+test("C5-23: 止める知らせを受けずに deploy は通ったが一時のフォルダを消せなければ、受付の URL を出し、一時のフォルダのパスを知らせて 0 以外で終わる", async (t) => {
   const world = newWorld();
   const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
   const real = await createNodeDeployFs();
@@ -761,7 +849,30 @@ test("C5-3: deploy は通ったが秘密を書いた一時のフォルダを消�
   const r = await deploy(t, home, world, { fs });
   assert.notEqual(r.code, 0);
   assert.ok(world.current !== undefined, "deploy はされている");
+  assert.match(r.stdout, /Slack のアプリの送信先[^\n]*https:\/\/spin-slackbot\.example-sub\.workers\.dev/);
+  assert.match(r.stdout, /GitHub の webhook[^\n]*https:\/\/spin-slackbot\.example-sub\.workers\.dev/);
   assert.ok(made !== undefined && r.stderr.includes(`一時のフォルダ（秘密を含む）を消せなかった。手で消す: ${made}`), r.stderr);
+});
+
+test("C5-25: wrangler deploy を呼ぶ時点の、秘密を書いた一時のフォルダは OS の一時の置き場所の下にあり、cwd・入れた先・設定の置き場所の下に無く、フォルダもファイルも持ち主のほかは読めない", async (t) => {
+  const world = newWorld();
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS });
+  const worker = workerDir(t);
+  // 一時のフォルダの場所を渡さず、CLI の既定と本物の node:fs の口で作らせる。
+  const r = await deploy(t, home, world, { worker, osTmp: true });
+  assert.equal(r.code, 0, r.stderr);
+  const [d] = world.deployed;
+  assert.ok(d !== undefined);
+  const inside = (dir: string, parent: string) => dir.startsWith(`${parent.replace(/\/+$/, "")}/`);
+  assert.equal(d.secretsDir, d.dir, "秘密のファイルは wrangler に渡した一時のフォルダにある");
+  assert.ok(inside(d.dir, tmpdir()), `OS の一時の置き場所（${tmpdir()}）の下に無い: ${d.dir}`);
+  for (const [name, parent] of [["cwd", process.cwd()], ["入れた先（受付のソース）", worker], ["作業のリポジトリ（このリポジトリ）", root], ["設定の置き場所", home]] as const) {
+    assert.ok(!inside(d.dir, parent), `${name} の下にある: ${d.dir}`);
+  }
+  assert.equal(d.secretsDirMode & 0o077, 0, `フォルダを持ち主のほかが読める: ${d.secretsDirMode.toString(8)}`);
+  assert.equal(d.secretsMode & 0o077, 0, `秘密のファイルを持ち主のほかが読める: ${d.secretsMode.toString(8)}`);
+  assert.equal(d.configMode & 0o077, 0, `設定のファイルを持ち主のほかが読める: ${d.configMode.toString(8)}`);
+  assert.ok(!existsSync(d.dir), "一時のフォルダが残った");
 });
 
 test("C5: 同じ設定で 2 回走らせると、同じ物を載せ、受付の振る舞いは変わらない（境界値）", async (t) => {
