@@ -113,12 +113,13 @@ const resultJs = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "re
 if (!existsSync(resultJs)) fail("dist/result.js が無い——先に npm run build を走らせてください。");
 // 読み込めない・古い形のビルド（escapeSummaryLine が無い）も、NG（終了コード 1）と混ざらないように 2 で止める。
 let e;
+let es;
 try {
-  e = (await import(pathToFileURL(resultJs).href)).escapeSummaryLine;
+  ({ escapeSummaryLine: e, escapeSummaryLines: es } = await import(pathToFileURL(resultJs).href));
 } catch (err) {
   fail(`dist/result.js を読めない（${err?.code ?? err?.name ?? "不明"}）——npm run build を走らせ直してください。`);
 }
-if (typeof e !== "function") fail("dist/result.js に escapeSummaryLine が無い——npm run build を走らせ直してください。");
+if (typeof e !== "function" || typeof es !== "function") fail("dist/result.js に escapeSummaryLine・escapeSummaryLines が無い——npm run build を走らせ直してください。");
 
 // Slack の Web API。エラーは Slack の error の文字列だけを出す（トークンは見出しにだけ使い、出力に出さない）。
 class SlackError extends Error {}
@@ -162,8 +163,13 @@ async function main() {
     ["f320", "F3-20a", "a < b && **太字**", e("a < b && **太字**"), { visible: "a < b && 太字", bold: "太字" }],
     ["f320", "F3-20b", "`Map<K, V>` のコード", e("`Map<K, V>` のコード"), { visible: "Map<K, V> のコード", code: "Map<K, V>" }],
     ["f320", "F3-20c", "\\<x の逆斜線", e("\\<x の逆斜線"), { visible: "\\<x の逆斜線" }],
-    // #209: 太字の中で < の直後が & や \ でも < が見える（\* は Markdown の逃がしなので * に見える）。
+    // #209: 太字の中で < の直後が &・\・_・` でも < が見える（\* は Markdown の逃がしなので * に見える）。
     ["f320", "F3-20d", "太字の中の <&x と <\\*x", e("**<&x** と **<\\*x**"), { visible: "<&x と <*x", bold: "<&x" }],
+    ["f320", "F3-20e", "太字の中の <_x と <`a`", e("**<_x** と **<`a`**"), { visible: "<_x と <a", bold: "<_x" }],
+    // フェンス・字下げのコードの中は \< のまま（&lt; は字のまま見える）。行をまたぐので escapeSummaryLines で逃がす。
+    // フェンスの中の \& と \@ は \ が見える（#168 からの振る舞い。2026-12-16 の実機で「Vec<\&str> と <\@U…>」）。ここでは < が &lt; の字にならないことだけを見る。
+    ["f320", "F3-20f", "フェンスの中の Vec<str> と <@bot>", es(["```", `Vec<str> と <@${botUser}>`, "```"]).join("\n\n"), { mention: false, visibleIncludes: "Vec<str> と <" }],
+    ["f320", "F3-20g", "字下げのコードの中の <x>", es(["    a <x> b"])[0], { visibleIncludes: "a <x> b" }],
     ["f320", "F3-20p", "陽性対照: 逃がさない \\<x（\\ が逃がしに使われて見えない）", "\\<x の逆斜線", { visible: "<x の逆斜線" }],
     ["f323", "F3-23a", "3 行の 2 行目に <!channel>", ["1 行目の要約", "<!channel> に知らせる", "3 行目の要約"].map(e).join("\n\n"), { mention: false, visibleIncludes: "<!channel> に知らせる" }],
     // broadcast・usergroup の要素の陽性対照は送らない（全員・グループに知らせが飛ぶ）。代わりに、送った文が要素でなく文字のまま見えることを見る。
@@ -173,7 +179,7 @@ async function main() {
     ["f323", "F3-23e", "<@bot>（利用者の参照）", e(`<@${botUser}> へ`), { mention: false, visibleIncludes: `<@${botUser}> へ` }],
     ["f323", "F3-23f", "<#このチャンネル>（チャンネルの参照）", e(`<#${channel}> で`), { mention: false, visibleIncludes: `<#${channel}> で` }],
     ["f323", "F3-23g", "<!subteam^S0>（グループの参照）", e("<!subteam^S00000000> へ"), { mention: false, visibleIncludes: "<!subteam^S00000000> へ" }],
-    // h〜k: 太字・斜体の中で \< の直後に逃がしが続くと Slack が < を落とした（#209）。逃がし方はコードの外でそこを &lt; で書く。
+    // h〜k: 太字・斜体の中で \< の直後に逃がしや _・*・` が続くと Slack が < を落とした（#209）。逃がし方はコードの外の < を &lt; で書く。
     ["f323", "F3-23h", "太字・箇条の中の <!channel>", e("- **<!channel>** に知らせる"), { mention: false, visibleIncludes: "<!channel> に知らせる", bold: "<!channel>" }],
     ["f323", "F3-23i", "斜体の中の <@bot>", e(`*<@${botUser}>* へ`), { mention: false, visibleIncludes: `<@${botUser}> へ` }],
     ["f323", "F3-23j", "太字の途中の <#このチャンネル>", e(`**で <#${channel}>** へ`), { mention: false, visibleIncludes: `で <#${channel}> へ`, bold: `<#${channel}>` }],

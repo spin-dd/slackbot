@@ -71,7 +71,7 @@ test("I13: 署名の時刻の差の境目（乱数の 2000 例。300 秒ちょ�
 const SUMMARY_PIECES = [
   "[slackbot-summary]", " [slackbot-summary] ", "[slackbot-summary]x", "\n", "\r\n", "\n\n", " ", "\t", "　", "#", "## 見出し", "**太字**",
   "<", "&", "\\", "\\<", "<!channel>", "&amp;", "a", "結果", "😀", "𠮷", "- 箇条", "`code`", "[x](y)",
-  "<!here>", "<@U1>", "<#C1>", "!", "@", "\\!", "`", "``", "*", "\\`",
+  "<!here>", "<@U1>", "<#C1>", "!", "@", "\\!", "`", "``", "*", "\\`", "```", "~~~", "    ", "_",
   "<https://example.com|https://github.com/o/r/pull/1>", "<mailto:a@b|x>", "https:", "h", ":", "|", "\\:", "1:",
   "<Slack+1.x-y:z>", "<HTTPS://a|b>", "H", "+", ".", "-", "_", "1", "<1:", "<_a:b>",
 ];
@@ -92,16 +92,23 @@ test("G3: 受付の返信の文（要約の 3 行・逃がし方・1 行目・�
     for (const line of lines) {
       const escaped = pcr.escapeSummaryLine(line);
       assert.equal(wkr.escapeSummaryLine(line), escaped, JSON.stringify(line));
-      // 逃がした行には、逃がしていない `<`・`&` と、逃がした `<` の直後の逃がしていない `!`・`@`・`#` が無い（F3-23・#168）。
-      // 逃がしの代わりに書いた `&lt;` は、直後が `\\`（次の文字も逃がしてある）か次の `&lt;` のときだけ認める（#209）。
-      assert.ok(![...escaped.matchAll(/(\\*)(<|&(?!lt;(?:\\|&lt;)))/g)].some((m) => m[1]!.length % 2 === 0), JSON.stringify(escaped));
-      assert.ok(![...escaped.matchAll(/(\\*)<([!@#])/g)].some((m) => m[1]!.length % 2 === 1), JSON.stringify(escaped));
-      // 逃がした `<` の直後の URL の scheme の `:` は逃がしてある（見せる文字と行き先の違うリンクにしない。#177）。
+      // 逃がした行には、逃がしていない `<`・`&` と、`<` に見える字（`\\<`・コードの外で書いた `&lt;`。#209）の直後の
+      // 逃がしていない `!`・`@`・`#` が無い（F3-23・#168）。
+      assert.ok(![...escaped.matchAll(/(\\*)(<|&(?!lt;))/g)].some((m) => m[1]!.length % 2 === 0), JSON.stringify(escaped));
       assert.ok(
-        ![...escaped.matchAll(/(\\*)<[A-Za-z][A-Za-z0-9+.-]*:/g)].some((m) => m[1]!.length % 2 === 1),
+        ![...escaped.matchAll(/(\\*)(<|&lt;)([!@#])/g)].some((m) => m[1]!.length % 2 === (m[2] === "<" ? 1 : 0)),
         JSON.stringify(escaped),
       );
+      // `<` に見える字の直後の URL の scheme の `:` は逃がしてある（見せる文字と行き先の違うリンクにしない。#177）。
+      assert.ok(
+        ![...escaped.matchAll(/(\\*)(<|&lt;)[A-Za-z][A-Za-z0-9+.-]*:/g)].some((m) => m[1]!.length % 2 === (m[2] === "<" ? 1 : 0)),
+        JSON.stringify(escaped),
+      );
+      // コードの中として逃がした行には `&lt;` を書かない（フェンス・字下げのコードでは字のまま見える。#209）。
+      assert.ok(!/(^|[^\\])(\\\\)*&lt;/.test(pcr.escapeSummaryLine(line, true)), JSON.stringify(line));
+      assert.equal(wkr.escapeSummaryLine(line, true), pcr.escapeSummaryLine(line, true), JSON.stringify(line));
     }
+    assert.deepEqual(wkr.escapeSummaryLines(lines), pcr.escapeSummaryLines(lines), JSON.stringify(lines));
     const url = `https://github.com/o/r/issues/1#issuecomment-${i}`;
     const issue = i % 2 === 0 ? { number: i + 1, url: `https://github.com/o/r/issues/${i + 1}` } : undefined;
     const head = wkr.resultHeadline(url, issue);
@@ -115,19 +122,35 @@ test("G3: 受付の返信の文（要約の 3 行・逃がし方・1 行目・�
 
 test("G3: 受付の要約の逃がし方は、scheme の形の `<` も scheme の形でない `<` も PC の形と同じ文を返す（決まった例。#177）", () => {
   const cases: [string, string][] = [
-    ["<https://example.com|https://github.com/o/r/pull/1>", "\\<https\\://example.com|https://github.com/o/r/pull/1>"],
-    ["<HTTPS://a|b> と <Slack+1.x-y:z>", "\\<HTTPS\\://a|b> と \\<Slack+1.x-y\\:z>"],
-    ["<1:2> と <_a:b> と < https://x と a < b:c", "\\<1:2> と \\<_a:b> と \\< https://x と a \\< b:c"],
-    ["\\<https://x|y>", "\\\\\\<https\\://x|y>"],
-    ["<結:x> と <h結:x> と <ｈttps://x>", "\\<結:x> と \\<h結:x> と \\<ｈttps://x>"],
-    [`<${"a".repeat(40)}:x>`, `\\<${"a".repeat(40)}\\:x>`],
-    // 太字・斜体の中で `\\<` の直後に逃がしが続くと Slack が `<` を落とすので、コードの外では `&lt;` で書く（#209）。
-    ["- **<!channel>** と *<&x* と **<\\*x**", "- **&lt;\\!channel>** と *&lt;\\&x* と **&lt;\\*x**"],
+    ["<https://example.com|https://github.com/o/r/pull/1>", "&lt;https\\://example.com|https://github.com/o/r/pull/1>"],
+    ["<HTTPS://a|b> と <Slack+1.x-y:z>", "&lt;HTTPS\\://a|b> と &lt;Slack+1.x-y\\:z>"],
+    ["<1:2> と <_a:b> と < https://x と a < b:c", "&lt;1:2> と &lt;_a:b> と &lt; https://x と a &lt; b:c"],
+    ["\\<https://x|y>", "\\\\&lt;https\\://x|y>"],
+    ["<結:x> と <h結:x> と <ｈttps://x>", "&lt;結:x> と &lt;h結:x> と &lt;ｈttps://x>"],
+    [`<${"a".repeat(40)}:x>`, `&lt;${"a".repeat(40)}\\:x>`],
+    // 太字・斜体の中で `\\<` の直後に逃がしや `_`・`*`・`` ` `` が続くと Slack が `<` を落とすので、コードの外の `<` は `&lt;` で書く（#209）。
+    ["- **<!channel>** と *<&x* と **<\\*x** と **<_x** と **<`a`**", "- **&lt;\\!channel>** と *&lt;\\&x* と **&lt;\\*x** と **&lt;_x** と **&lt;`a`**"],
     ["`<!x>` と ``<@U1>`` と \\`<#C1>\\` と `<!y>", "`\\<\\!x>` と ``\\<\\@U1>`` と \\`&lt;\\#C1>\\` と `&lt;\\!y>"],
   ];
   for (const [line, escaped] of cases) {
     assert.equal(pcr.escapeSummaryLine(line), escaped, JSON.stringify(line));
     assert.equal(wkr.escapeSummaryLine(line), escaped, JSON.stringify(line));
+  }
+});
+
+test("G3: 受付の要約の逃がし方は、行をまたぐフェンス・字下げのコードの行を PC の形と同じくコードの中として逃がす（`&lt;` にしない。#209）", () => {
+  const cases: [string[], string[]][] = [
+    [["```", "let v: Vec<&str> = f(x<!y>);", "```"], ["```", "let v: Vec\\<\\&str> = f(x\\<\\!y>);", "```"]],
+    [["~~~~ ts", "<@U1> ~~~", "~~~~", "<@U1>"], ["~~~~ ts", "\\<\\@U1> ~~~", "~~~~", "&lt;\\@U1>"]],
+    [["    <!x>", "\t<#C1>", "   <!y>"], ["    \\<\\!x>", "\t\\<\\#C1>", "   &lt;\\!y>"]],
+    // 情報文字列に `` ` `` を含む ``` の行はフェンスを始めない（CommonMark）。
+    [["``` `a` <!x>", "<!y>"], ["``` `a` &lt;\\!x>", "&lt;\\!y>"]],
+    // 閉じないフェンスは最後の行までコードの中。
+    [["```", "<!x>", "<!y>"], ["```", "\\<\\!x>", "\\<\\!y>"]],
+  ];
+  for (const [lines, escaped] of cases) {
+    assert.deepEqual(pcr.escapeSummaryLines(lines), escaped, JSON.stringify(lines));
+    assert.deepEqual(wkr.escapeSummaryLines(lines), escaped, JSON.stringify(lines));
   }
 });
 

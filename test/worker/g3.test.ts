@@ -142,7 +142,7 @@ test("F3-30: 受付の経路でも、要約の `<https://…|文字>` は `markd
   assert.equal(sent.length, 1);
   assert.equal(
     sent[0]!["markdown_text"],
-    `結果: ${link(result.html_url)}\n\n\\<https\\://example.com|https://github.com/o/r/pull/1> を見て\n\n\\<mailto\\:a@example.com|x>\n\na \\< b:c`,
+    `結果: ${link(result.html_url)}\n\n&lt;https\\://example.com|https://github.com/o/r/pull/1> を見て\n\n&lt;mailto\\:a@example.com|x>\n\na &lt; b:c`,
   );
 });
 

@@ -137,14 +137,18 @@ function setup(
 const body = (...lines: string[]) => lines.join("\n");
 /**
  * `<`・`&` のうち、直前に続く `\\` が偶数個（逃がされていない）ものがあるか（CommonMark の逃がしの読み方）。
- * 逃がしの代わりに書いた `&lt;` は、直後が `\\`（次の文字も逃がしてある）か次の `&lt;` のときだけ数えない（#209）。
+ * コードの外で逃がしの代わりに書いた `&lt;`（`\\` が偶数個の前に続く）は数えない（#209）。
  */
-const unescapedAngle = (text: string) => [...text.matchAll(/(\\*)(<|&(?!lt;(?:\\|&lt;)))/g)].some((m) => m[1]!.length % 2 === 0);
-/** 逃がした `<`（`\\<`）の直後に、逃がしていない `!`・`@`・`#` があるか（#168。`\\<!channel>` は Slack で全員へのメンションになる）。 */
-const unescapedRef = (text: string) => [...text.matchAll(/(\\*)<([!@#])/g)].some((m) => m[1]!.length % 2 === 1);
-/** 逃がした `<`（`\\<`）の直後の URL の scheme の `:` が逃がされていないか（#177。`\\<https://a|b>` は Slack で文字 `b`・行き先 `a` のリンクになる）。 */
+const unescapedAngle = (text: string) => [...text.matchAll(/(\\*)(<|&(?!lt;))/g)].some((m) => m[1]!.length % 2 === 0);
+/**
+ * `<` に見える字（逃がした `\\<` か、`\\` が偶数個の前に続く `&lt;`）の直後に、逃がしていない `!`・`@`・`#` があるか
+ * （#168。`\\<!channel>` は Slack で全員へのメンションになる）。
+ */
+const unescapedRef = (text: string) =>
+  [...text.matchAll(/(\\*)(<|&lt;)([!@#])/g)].some((m) => m[1]!.length % 2 === (m[2] === "<" ? 1 : 0));
+/** `<` に見える字の直後の URL の scheme の `:` が逃がされていないか（#177。`\\<https://a|b>` は Slack で文字 `b`・行き先 `a` のリンクになる）。 */
 const unescapedScheme = (text: string) =>
-  [...text.matchAll(/(\\*)<[A-Za-z][A-Za-z0-9+.-]*:/g)].some((m) => m[1]!.length % 2 === 1);
+  [...text.matchAll(/(\\*)(<|&lt;)[A-Za-z][A-Za-z0-9+.-]*:/g)].some((m) => m[1]!.length % 2 === (m[2] === "<" ? 1 : 0));
 const withMark = (...summary: string[]) => body(`結果です ${MARKER}`, SUMMARY_MARK, ...summary);
 const network = () => new Error("つながらない");
 
@@ -378,7 +382,7 @@ test("F3-20: 要約の `a < b && **太字**` は、Markdown として渡し、`<
   const m = slack.posted[0]!;
   assert.equal(m.format, "markdown");
   const line = m.text.split("\n\n")[1];
-  assert.equal(line, "a \\< b \\&\\& **太字**");
+  assert.equal(line, "a &lt; b \\&\\& **太字**");
   // 本物の Slack がどう見せるかは、ここでは確かめられない（計画の「この周で証明できないもの」の BLOCKED）。
 });
 
@@ -398,9 +402,9 @@ test("F3-30: 要約の Slack のリンクの書き方 `<https://…|文字>`・`
   await returner.poll(makeItem());
   const text = slack.posted[0]!.text;
   assert.deepEqual(text.split("\n\n").slice(1), [
-    "\\<https\\://example.com|https://github.com/o/r/pull/1> を見て",
-    "\\<mailto\\:a@example.com|https://github.com/o/r> と \\<http\\://example.com> と \\<Slack+1.x-y\\:z>",
-    "`\\<https\\://example.com|x>` と **\\<tel\\:123|y>**",
+    "&lt;https\\://example.com|https://github.com/o/r/pull/1> を見て",
+    "&lt;mailto\\:a@example.com|https://github.com/o/r> と &lt;http\\://example.com> と &lt;Slack+1.x-y\\:z>",
+    "`\\<https\\://example.com|x>` と **&lt;tel\\:123|y>**",
   ]);
   assert.ok(!unescapedAngle(text) && !unescapedRef(text) && !unescapedScheme(text));
   // 本物の Slack がこの形を文字のまま見せるかは、ここでは確かめられない（計画の I5。BLOCKED）。
@@ -413,9 +417,9 @@ test("F3-20: scheme の形でない `<`（`a < b:c`・`<1:2>`・`<dir>`・`< htt
   await returner.poll(makeItem());
   const text = slack.posted[0]!.text;
   assert.deepEqual(text.split("\n\n").slice(1), [
-    "a \\< b:c と \\<1:2> と \\<dir>",
-    "\\< https://x と \\<_a:b>",
-    "\\\\\\<https\\://x|y>",
+    "a &lt; b:c と &lt;1:2> と &lt;dir>",
+    "&lt; https://x と &lt;_a:b>",
+    "\\\\&lt;https\\://x|y>",
   ]);
   assert.ok(!unescapedAngle(text) && !unescapedScheme(text));
 });
@@ -480,11 +484,19 @@ test("F3-20: 要約の `<` の直後が `!`・`@`・`#`・`&`・`\\` なら、�
   assert.ok(!unescapedAngle(text) && !unescapedRef(text));
 });
 
+test("F3-20: 要約の行がフェンスか字下げのコードの中なら、`<` を `&lt;` にせず `\\<` で逃がす（コードの中では `&lt;` が字のまま見える。#209）", async () => {
+  const { slack, returner } = setup(() => commentsOut([{ body: withMark("```", "Vec<&str> と <!x>", "```"), url: URL1 }]));
+  await returner.poll(makeItem());
+  const text = slack.posted[0]!.text;
+  assert.deepEqual(text.split("\n\n").slice(1), ["```", "Vec\\<\\&str> と \\<\\!x>", "```"]);
+  assert.ok(!unescapedAngle(text) && !unescapedRef(text));
+});
+
 test("F3-23: 要約の `<!channel>` の前に `\\` があっても、逃がしが打ち消されない（`\\` を倍にしてから逃がす）", async () => {
   const { slack, returner } = setup(() => commentsOut([{ body: withMark("一", "\\<!channel> に知らせる", "C:\\\\<dir> & \\&x"), url: URL1 }]));
   await returner.poll(makeItem());
   const lines = slack.posted[0]!.text.split("\n\n").slice(1);
-  assert.deepEqual(lines, ["一", "\\\\&lt;\\!channel> に知らせる", "C:\\\\\\\\\\<dir> \\& \\\\\\&x"]);
+  assert.deepEqual(lines, ["一", "\\\\&lt;\\!channel> に知らせる", "C:\\\\\\\\&lt;dir> \\& \\\\\\&x"]);
   assert.ok(!unescapedAngle(slack.posted[0]!.text) && !unescapedRef(slack.posted[0]!.text));
 });
 
@@ -554,9 +566,9 @@ test("F3-26: 長さはコードポイントで数える（UTF-16 で 2 つに数
 test("F3-26: 長さは Slack に渡す全文（`<`・`&` を逃がした後）で数え、逃がして 12,001 字になればリンクだけを返す", async () => {
   const headline = resultHeadline(URL1);
   const fixed = codePoints(resultReplyText(headline, ["", "", ""]));
-  // 逃がす前は 12,000 字、逃がすと 12,001 字（`<` 1 つに `\` が 1 つ足される）。
-  const summary = ["あ", "い", "<" + "う".repeat(RESULT_REPLY_LIMIT - fixed - 3)];
-  assert.equal(codePoints([headline, ...summary].join("\n\n")), RESULT_REPLY_LIMIT);
+  // 逃がす前は 11,998 字、逃がすと 12,001 字（コードの外の `<` 1 つは `&lt;` の 4 字になる。#209）。
+  const summary = ["あ", "い", "<" + "う".repeat(RESULT_REPLY_LIMIT - fixed - 5)];
+  assert.equal(codePoints([headline, ...summary].join("\n\n")), RESULT_REPLY_LIMIT - 2);
   assert.equal(codePoints(resultReplyText(headline, summary)), RESULT_REPLY_LIMIT + 1);
   const { slack, returner } = setup(() => commentsOut([{ body: withMark(...summary), url: URL1 }]));
   await returner.poll(makeItem());

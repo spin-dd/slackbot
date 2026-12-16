@@ -83,32 +83,32 @@ export function summaryLines(body: string): string[] {
  * 文字 `https://b`・行き先 `https://a` のリンクになった（テスト用のチャンネルで blocks を読んで確かめた。#168）。`\<https\://a|…>` は CommonMark では
  * `<https://a|…>` の文字になる。Slack が `<…>` をリンクにするのは中身が URL の形のときだけ、という仮説に立つ（`\<\@U…>` はリンクにならなかった）——
  * 仮説と、この形が文字のまま見えることは実機で確かめていない（#177 の BLOCKED）。
- * 最後に、コードの外で逃がした `<` の直後が逃がし（`\!`・`\&` など）なら、その `\<` を `&lt;` にする（#209。`ltBeforeEscape`）。
+ * 最後に、コードの外の逃がした `\<` を `&lt;` にする（#209。`ltOutsideCode`）。行をまたぐコードの中の行は `inCodeBlock` で渡す（`escapeSummaryLines`）。
  * Markdown の記号（`**`・`#` など）はそのまま渡して Slack に整形させる（Q-S-048）。
  */
-export function escapeSummaryLine(line: string): string {
-  return ltBeforeEscape(
-    line
-      .replace(/(\\*)([<&])/g, (_, bs: string, c: string) => `${bs}${bs}\\${c}`)
-      .replace(/\\<([!@#])/g, "\\<\\$1")
-      .replace(/\\<([A-Za-z][A-Za-z0-9+.-]*):/g, "\\<$1\\:"),
-  );
+export function escapeSummaryLine(line: string, inCodeBlock = false): string {
+  const escaped = line
+    .replace(/(\\*)([<&])/g, (_, bs: string, c: string) => `${bs}${bs}\\${c}`)
+    .replace(/\\<([!@#])/g, "\\<\\$1")
+    .replace(/\\<([A-Za-z][A-Za-z0-9+.-]*):/g, "\\<$1\\:");
+  return inCodeBlock ? escaped : ltOutsideCode(escaped);
 }
 
 /**
- * コードの外で、逃がした `\<` の直後が `\` で始まる（`\!`・`\@`・`\#`・`\&`・利用者の `\`）なら、`\<` を `&lt;` にする（#209）。
- * 太字・斜体の中で `\<` の直後にもう 1 つ逃がしが続くと、Slack は `<` を落とした（テスト用のチャンネルで blocks を読んで確かめた）。`&lt;` ならどの文脈でも `<` が見えた。
- * コードの中は `&lt;` がそのまま見えるので `\<` のまま。コードの見分けは CommonMark のコードの書き方（同じ数の `` ` `` の並びで閉じる）に倣う。
- * どちらの形でも直後の `!`・`@`・`#` は逃がしたままなので、見分けを誤っても見え方が変わるだけで、メンション・参照にはならない。
+ * コードの外の逃がした `\<` を `&lt;` にする（#209）。太字・斜体の中で `\<` の直後に逃がし（`\!`・`\&` など）や `_`・`*`・`` ` `` が続くと、
+ * Slack は `<` を落とした。`&lt;` は段落・箇条・太字・斜体・取り消し線・引用・リンクの文字の中で `<` に見えた（テスト用のチャンネルで blocks を読んで確かめた）。
+ * コード（インラインのコード・フェンス・字下げ）の中では `&lt;` が字のまま見えるので `\<` のまま。インラインのコードの見分けは CommonMark の書き方
+ * （同じ数の `` ` `` の並びで閉じる。逃がした `` ` `` は始めない）に倣う。どちらの形でも直後の `!`・`@`・`#` と scheme の `:` は逃がしたままなので、
+ * 見分けを誤っても見え方が変わるだけで、メンション・参照・リンクにはならない。
  */
-function ltBeforeEscape(s: string): string {
+function ltOutsideCode(s: string): string {
   let out = "";
   let i = 0;
   while (i < s.length) {
     const c = s[i];
     if (c === "\\") {
-      // コードの外の逃がし: `\` と次の 1 文字をひとまとまりに読む（逃がした `` ` `` はコードを始めない）。
-      out += s.startsWith("\\<\\", i) ? "&lt;" : s.slice(i, i + 2);
+      // コードの外の逃がし: `\` と次の 1 文字をひとまとまりに読む。
+      out += s[i + 1] === "<" ? "&lt;" : s.slice(i, i + 2);
       i += 2;
       continue;
     }
@@ -153,9 +153,29 @@ export function resultHeadline(commentUrl: string, issue?: { number: number; url
   return issue === undefined ? head : `${head} 課題 #${issue.number} ${mdLink(issue.url)}`;
 }
 
+/**
+ * 要約の行を逃がす。行は空行で分けて 1 つの Markdown にするので、行をまたぐフェンス（```` ``` ````・`~~~`）の中の行と、
+ * 4 つの空白かタブで始まる行（字下げのコード）はコードの中として扱う（`&lt;` にしない。#209）。
+ */
+export function escapeSummaryLines(summary: readonly string[]): string[] {
+  let fence: { char: string; len: number } | undefined;
+  return summary.map((line) => {
+    const m = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence === undefined) {
+      if (m && !(m[1]![0] === "`" && line.slice(m[0].length).includes("`"))) {
+        fence = { char: m[1]![0]!, len: m[1]!.length };
+        return escapeSummaryLine(line, true);
+      }
+      return escapeSummaryLine(line, /^( {4}|\t)/.test(line));
+    }
+    if (m && m[1]![0] === fence.char && m[1]!.length >= fence.len && line.slice(m[0].length).trim() === "") fence = undefined;
+    return escapeSummaryLine(line, true);
+  });
+}
+
 /** Slack に渡す返信の全文。要約の行は空行で分ける。 */
 export function resultReplyText(headline: string, summary: readonly string[]): string {
-  return [headline, ...summary.map(escapeSummaryLine)].join("\n\n");
+  return [headline, ...escapeSummaryLines(summary)].join("\n\n");
 }
 
 /** 文字の数（Unicode のコードポイント）。 */
