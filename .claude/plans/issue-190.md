@@ -66,6 +66,9 @@ main へのマージ = 配布（タグ無しの `npx github:spin-dd/slackbot` �
 - 1 パス目: Verifier 1（`3824c72`）反証 0 件・/code-review 1（`3824c72`）指摘 5 件（直す 1・残課題 4。下の採否の表）
 - 1 パス目の指摘対応: `f0ce132`（CR1-2。陽性対照: 直す前に C5-13 の印ありの 2 件が「受付の URL を出した」で赤、直した後に `npm run verify` が緑——682/682）。差分は 0 行ではない（`src/cloud-deploy.ts`・`test/cloud-deploy.test.ts`）ので 2 パス目を回す。
 - 割り目（手順 6・2 パス目の前）: 割らない（cruise の周）。残っているのは Verifier の当て直し（2 パス目）と /code-review 2 パス目の両方。
+- PR: #203（`387c8b4` で作った。PR 側の CI は Node.js 22・lts/* とも緑・MERGEABLE）
+- 外部レビュー: 該当なし（`.claude/dev-loop.md` に `外部レビュー:` の宣言が無い——`external-reviews.py` の終了コード 3）
+- 手順 7: マージは cruise の親がする（子は PR 側の CI まで）。反映経路: デプロイの手順は無い。main へのマージが配布（タグ無しの npx）。
 - 2 パス目の経路の再導出: 指摘対応は `deployOnce` の失敗の出口の中だけ（止める知らせを受けたときに出力の終わりの workers.dev の URL を伏せる）で、新しい入口・新しい出口・生成物は無い。未証明に足すもの: 本物の wrangler が出す URL の形（実装は受付の URL を workers.dev の形でだけ拾う（`findWorkerUrl`）ので、伏せるのも同じ形だけ。カスタムドメインの経路は伏せない）。
 
 ## 既知の限界・決着済みの論点
