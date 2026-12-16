@@ -107,40 +107,56 @@ export function resultHeadline(commentUrl: string, issue?: { number: number; url
 /**
  * 要約の行を逃がす。行は空行で分けて 1 つの Markdown にするので、行をまたぐフェンス（```` ``` ````・`~~~`）の中の行と、
  * 4 桁以上の字下げで始まる行（字下げのコード。タブは 4 の倍数の桁まで進める）はコードの中として扱う（`&lt;` にしない。#209）。
- * ただし箇条の行の後の字下げの行は、箇条の続きとして扱う（コードにしない）。
+ * 箇条の中では、字下げをその箇条の中身の桁から数える（`- a` の後の `    - b`・`  b` の後の `    **c**` は箇条の続きで、コードでない。テスト用のチャンネルで確かめた）。
  */
 export function escapeSummaryLines(summary: readonly string[]): string[] {
   let fence: { char: string; len: number } | undefined;
-  let inList = false;
+  // 開いている箇条の中身の桁（入れ子ごと。外側から）。字下げはこの桁から数える（CommonMark）。
+  const items: number[] = [];
   return summary.map((line) => {
-    const m = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-    if (fence === undefined) {
-      if (m && !(m[1]![0] === "`" && line.slice(m[0].length).includes("`"))) {
-        fence = { char: m[1]![0]!, len: m[1]!.length };
-        inList = false;
-        return escapeSummaryLine(line, true);
-      }
-      if (indentWidth(line) >= 4) {
-        // 箇条の後の字下げの行は、箇条の続き（入れ子の箇条・続きの段落）で、コードではない（テスト用のチャンネルで確かめた）。
-        return escapeSummaryLine(line, !inList);
-      }
-      inList = /^ {0,3}([-*+]|\d{1,9}[.)])([ \t]|$)/.test(line);
-      return escapeSummaryLine(line);
+    const { width, rest } = leading(line);
+    if (fence !== undefined) {
+      const close = /^(`{3,}|~{3,})[ \t]*$/.exec(rest);
+      if (close && close[1]![0] === fence.char && close[1]!.length >= fence.len) fence = undefined;
+      return escapeSummaryLine(line, true);
     }
-    if (m && m[1]![0] === fence.char && m[1]!.length >= fence.len && line.slice(m[0].length).trim() === "") fence = undefined;
-    return escapeSummaryLine(line, true);
+    // 中身の桁に届かない行は、その箇条の外（行は空行で分けるので、続きの段落にはならない）。
+    while (items.length > 0 && width < items[items.length - 1]!) items.pop();
+    const base = items.length > 0 ? items[items.length - 1]! : 0;
+    if (width - base >= 4) return escapeSummaryLine(line, true); // 字下げのコード
+    const open = /^(`{3,}|~{3,})/.exec(rest);
+    if (open && !(open[1]![0] === "`" && rest.slice(open[1]!.length).includes("`"))) {
+      fence = { char: open[1]![0]!, len: open[1]!.length };
+      return escapeSummaryLine(line, true);
+    }
+    const content = listContentColumn(width, rest);
+    if (content !== undefined) items.push(content);
+    return escapeSummaryLine(line);
   });
 }
 
-/** 行頭の空白の桁数。タブは次の 4 の倍数の桁まで進める（CommonMark。`  \t` も 4 桁で字下げのコードになる）。 */
-function indentWidth(line: string): number {
+/** 行頭の空白の桁数（タブは次の 4 の倍数の桁まで進める。CommonMark。`  \t` も 4 桁）と、空白の後ろ。 */
+function leading(line: string): { width: number; rest: string } {
   let width = 0;
-  for (const c of line) {
-    if (c === " ") width++;
-    else if (c === "\t") width += 4 - (width % 4);
+  let i = 0;
+  for (; i < line.length; i++) {
+    if (line[i] === " ") width++;
+    else if (line[i] === "\t") width += 4 - (width % 4);
     else break;
   }
-  return width;
+  return { width, rest: line.slice(i) };
+}
+
+/** 箇条の印（`-`・`*`・`+`・`1.`・`1)`）で始まる行なら、その中身の桁。印の後の空白が無いか 5 桁以上なら、印の後ろ 1 桁（CommonMark）。 */
+function listContentColumn(width: number, rest: string): number | undefined {
+  const m = /^([-*+]|\d{1,9}[.)])/.exec(rest);
+  if (!m) return undefined;
+  const after = rest.slice(m[1]!.length);
+  if (after !== "" && after[0] !== " " && after[0] !== "\t") return undefined;
+  const markerEnd = width + m[1]!.length;
+  const { width: spaced, rest: text } = leading(" ".repeat(markerEnd) + after);
+  const gap = spaced - markerEnd;
+  return text === "" || gap >= 5 ? markerEnd + 1 : spaced;
 }
 
 /** Slack に渡す返信の全文。要約の行は空行で分ける。 */

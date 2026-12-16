@@ -500,6 +500,14 @@ test("F3-20: 箇条の後の字下げの行は箇条の続きとして逃がし�
   assert.ok(!unescapedAngle(text) && !unescapedRef(text));
 });
 
+test("F3-20: 箇条の続きの段落の後の字下げの行も、箇条の中身の桁から数えて箇条の続きとして逃がす（`&lt;`。#209 の L1）", async () => {
+  const { slack, returner } = setup(() => commentsOut([{ body: withMark("- a", "  b", "    **<_x>** c"), url: URL1 }]));
+  await returner.poll(makeItem());
+  const text = slack.posted[0]!.text;
+  assert.deepEqual(text.split("\n\n").slice(1), ["- a", "  b", "    **&lt;_x>** c"]);
+  assert.ok(!unescapedAngle(text) && !unescapedRef(text));
+});
+
 test("F3-23: 要約の `<!channel>` の前に `\\` があっても、逃がしが打ち消されない（`\\` を倍にしてから逃がす）", async () => {
   const { slack, returner } = setup(() => commentsOut([{ body: withMark("一", "\\<!channel> に知らせる", "C:\\\\<dir> & \\&x"), url: URL1 }]));
   await returner.poll(makeItem());
