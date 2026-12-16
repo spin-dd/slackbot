@@ -139,7 +139,8 @@ export function neutralizeClaude(text: string): string {
  */
 export function requestText(raw: string, botUserId: string): string {
   const mention = new RegExp(`<@${escapeRegExp(botUserId)}>`, "giu");
-  const withoutMention = raw.replace(mention, "");
+  const withoutFooter = raw.replace(/(?:^|\s+)\*使用して送信されました\*[ \t]+<@[UW][A-Z0-9]+>\s*$/u, "");
+  const withoutMention = withoutFooter.replace(mention, "");
   const unescaped = withoutMention.replace(/&(amp|lt|gt);/g, (_, name: string) => (name === "amp" ? "&" : name === "lt" ? "<" : ">"));
   return neutralizeClaude(unescaped);
 }

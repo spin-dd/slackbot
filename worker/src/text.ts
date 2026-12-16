@@ -2,8 +2,8 @@
 // 依頼文・課題の題と本文の作り方は PC の形の F1（docs/v1/spec/request.md）と同じにする。PC の形の src/accept.ts の写しで、
 // 受付は Worker の型で検査する（node の型を持てない）ので src/accept.ts を読み込まない。2 つが同じ値を返すことは test/worker/text.test.ts が見る。
 
-/** 要約の目印。どの依頼でも同じ文字列（共通「結果のコメントの印」・Q-S-039。PC の形の src/work.ts と同じ）。 */
 export const SUMMARY_MARK = "[slackbot-summary]";
+export const SUMMARY_HEADING = "### 結果の要約";
 
 export const TITLE_PREFIX = "Slack からの依頼: ";
 /** 題の長さの上限（コードポイントの数。F1 の「境界の細部」）。 */
@@ -28,7 +28,8 @@ export function neutralizeClaude(text: string): string {
  */
 export function requestText(raw: string, botUserId: string): string {
   const mention = new RegExp(`<@${escapeRegExp(botUserId)}>`, "giu");
-  const withoutMention = raw.replace(mention, "");
+  const withoutFooter = raw.replace(/(?:^|\s+)\*使用して送信されました\*[ \t]+<@[UW][A-Z0-9]+>\s*$/u, "");
+  const withoutMention = withoutFooter.replace(mention, "");
   const unescaped = withoutMention.replace(/&(amp|lt|gt);/g, (_, name: string) => (name === "amp" ? "&" : name === "lt" ? "<" : ">"));
   return neutralizeClaude(unescaped);
 }
@@ -55,19 +56,11 @@ export function issueBody(text: string, threadLink: string): string {
   return `${text}\n\nSlack のスレッド: ${threadLink}\n`;
 }
 
-/**
- * 結果のコメントの印（クラウドの形）。依頼ごとに別の値（チャンネルの ID と依頼の発言の時刻の組）で、画面に見える文字列にする
- * （共通「結果のコメントの印」・Q-S-039）。クラウドの形では印を課題のコメント（作業を頼むコメント）に書くので、PC の形の推測できない値は足さない。
- */
 export function resultMarker(channelId: string, ts: string): string {
   return `[slackbot-request: ${channelId}-${ts}]`;
 }
 
-/**
- * 作業を頼むコメント。`@claude`・課題の番号・その依頼の印・3 行の要約の書き方・続きの依頼のコメントへのリンク・対応する範囲を限る文だけで組み、依頼文を含めない
- * （共通「許す操作」・Q-S-042。PC の形の頼み文と同じ文）。`@claude` はこのコメントの先頭の 1 つだけ。
- */
-export function workComment(issueNumber: number, marker: string, followUpCommentUrl?: string): string {
+export function workComment(issueNumber: number, followUpCommentUrl?: string): string {
   const n = issueNumber;
   // 続きの依頼（G4）なら、対応する範囲をその続きの依頼のコメントに限る（G4-19。PC の形の src/work.ts の頼み文と同じ文）。
   const scope =
@@ -82,8 +75,8 @@ export function workComment(issueNumber: number, marker: string, followUpComment
         ];
   return [
     ...scope,
-    `結果のコメントには、この依頼の印 ${marker} をそのまま書いてください。`,
-    `結果のコメントには、前後の空白を除くと ${SUMMARY_MARK} だけの行を書き、その次の行から結果の要約を 3 行で書いてください。`,
+    "この GitHub Actions 実行の進捗コメントを更新して、結果を Markdown で報告してください。",
+    `最後に見出し「${SUMMARY_HEADING}」と空行を書き、その後に要約を最大 3 項目の箇条書き（1 項目 1 行、行頭は「- 」）で記載してください。`,
     "",
   ].join("\n");
 }

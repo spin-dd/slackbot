@@ -2,6 +2,8 @@
 // 作業の終わりの知らせ（workflow_run の completed）の読み方と、どの依頼の作業かの引き方、結果のコメントの見分け方。
 // 外の世界には触らない（読むだけの関数）。
 
+import { SUMMARY_HEADING } from "./text.js";
+
 /**
  * workflow の雛形（D1・#109）が書く `run-name`。作業の終わりの知らせ（`workflow_run.display_title`）から、
  * どの課題のどの作業を頼むコメントで起動した実行かを引けるようにする（cli.md の D1・cloud.md の設計メモ）。
@@ -104,10 +106,17 @@ export function readIssueComments(body: unknown): IssueCommentLike[] | undefined
   return out;
 }
 
-/**
- * その依頼の結果のコメント: 印を含み、作業のアカウントが書いた、作業を頼むコメントでないコメントのうち、最初に見つけた 1 件
- * （共通「結果のコメントの印」・G2 の「エラー」）。受付が自分で付けたコメントは印を含んでいても結果にしない。
- */
-export function findResultComment(comments: readonly IssueCommentLike[], marker: string, workCommentId: number | undefined): IssueCommentLike | undefined {
-  return comments.find((c) => c.id !== workCommentId && c.login === WORK_ACCOUNT_LOGIN && c.body.includes(marker));
+export function findResultComment(
+  comments: readonly IssueCommentLike[],
+  request: { repo: string; marker: string; workCommentId?: number },
+  runId: number | undefined,
+): IssueCommentLike | undefined {
+  const runLink = runId === undefined ? undefined : `](https://github.com/${request.repo.toLowerCase()}/actions/runs/${runId})`;
+  return comments.find((comment) => {
+    if (comment.id === request.workCommentId || comment.login !== WORK_ACCOUNT_LOGIN) return false;
+    if (comment.body.includes(request.marker)) return true;
+    const lines = comment.body.split(/\r?\n/);
+    return runLink !== undefined && lines[0]?.toLowerCase().includes(runLink) === true
+      && lines.some((line) => line.trim() === SUMMARY_HEADING);
+  });
 }

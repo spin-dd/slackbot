@@ -156,7 +156,7 @@ test("F3-1: 印の付いたコメントが付くと、スレッドにリンク�
   assert.equal(m.threadTs, TS);
   assert.equal(m.format, "markdown");
   assert.equal(m.text, resultReplyText(resultHeadline(URL1), ["一", "二", "三"]));
-  assert.ok(m.text.startsWith(`結果: [${URL1}](${URL1})`));
+  assert.ok(m.text.startsWith(`**作業結果** · [GitHub の結果コメント](${URL1})`));
   assert.deepEqual(finished, [{ ts: TS, state: "結果を返した" }]);
 });
 
@@ -425,17 +425,31 @@ test("F3-21: `<!-- slackbot-summary -->` の行は目印でなく、要約を付
   assert.equal(slack.posted[0]!.text, resultHeadline(URL1));
 });
 
-test("F3-22: 頼み文が書かせる依頼の印と要約の目印に、HTML コメントと見えない文字が含まれない", () => {
-  const invisible = /[​-‏⁠-⁤﻿­͏᠎‪-‮⁦-⁩]/u;
+test("F3-30: Markdown の結果コメントから、内部の識別子を除いた箇条書きを Slack に返信する", async () => {
+  const comment = body(
+    `<!-- ${MARKER} -->`,
+    "### 結果の要約",
+    "",
+    "- **README** を更新",
+    "- [テスト結果](https://github.com/o/r/actions/runs/123)",
+    `- ${MARKER}`,
+    "- <!channel> の表記を確認",
+    "",
+    "### 補足",
+    "- Slack には掲載しない補足",
+  );
+  const { slack, returner } = setup(() => commentsOut([{ body: comment, url: URL1 }]));
+  await returner.poll(makeItem());
+  assert.equal(slack.posted[0]!.format, "markdown");
+  assert.equal(slack.posted[0]!.text, `${resultHeadline(URL1)}\n\n- **README** を更新\n- [テスト結果](https://github.com/o/r/actions/runs/123)\n- \\<\\!channel> の表記を確認`);
+});
+
+test("F3-22: 頼み文は依頼の印を HTML コメント、要約を Markdown の見出しと箇条書きで指定する", () => {
   for (const followUpCommentUrl of [undefined, "https://github.com/o/r/issues/7#issuecomment-5"]) {
     const prompt = workPrompt(makeItem({ followUpCommentUrl }));
-    assert.ok(!prompt.includes("<!--"));
-    assert.ok(prompt.includes(MARKER) && prompt.includes(SUMMARY_MARK));
-    for (const s of [MARKER, SUMMARY_MARK]) {
-      assert.ok(!s.includes("<!--"));
-      assert.ok(!invisible.test(s));
-      assert.match(s, /^[\x21-\x7e ]+$/u, "印と目印は画面に見える ASCII の文字だけ");
-    }
+    assert.ok(prompt.includes(`<!-- ${MARKER} -->`));
+    assert.ok(prompt.includes("### 結果の要約"));
+    assert.ok(!prompt.includes(SUMMARY_MARK));
   }
 });
 
@@ -578,7 +592,7 @@ test("F3-1: 1 行目のリンク（GitHub の URL）には伏せを掛けない�
   const { slack, returner } = setup(() => commentsOut([{ body: withMark("/root/x を見た"), url }]), undefined, { homeDir: "/root" });
   await returner.poll(makeItem());
   const text = slack.posted[0]!.text;
-  assert.ok(text.startsWith(`結果: [${url}](${url})`));
+  assert.ok(text.startsWith(`**作業結果** · [GitHub の結果コメント](${url})`));
   assert.ok(text.includes(`${REDACTED}/x を見た`));
 });
 

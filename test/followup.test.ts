@@ -325,8 +325,8 @@ test("F4-11: 「続きの依頼を書きました」の返信が失敗しても�
     assert.equal(await returner.poll(resultItemFromRequest(request, (r, s) => t.receiver.finish(r, s))), "返した");
     const reply = t.slack.posted.at(-1)!;
     assert.equal(reply.threadTs, PARENT, "結果はスレッドの親に返す");
-    const link = `課題 #${N} [https://github.com/o/a/issues/${N}](https://github.com/o/a/issues/${N})`;
-    assert.equal(reply.text.split("\n")[0], `結果: [${resultUrl}](${resultUrl})${fail ? ` ${link}` : ""}`);
+    const link = `[課題 #${N}](https://github.com/o/a/issues/${N})`;
+    assert.equal(reply.text.split("\n")[0], `**作業結果** · [GitHub の結果コメント](${resultUrl})${fail ? ` · ${link}` : ""}`);
     assert.equal(t.slack.posted.filter((m) => m.text.includes("に続きの依頼を書きました")).length, fail ? 0 : 1);
   }
 });

@@ -378,7 +378,7 @@ test("G4-14: 続きの依頼 2 のコメントを付けた後に Slack への返
   const md = String(result[0]!["markdown_text"]);
   const resultUrl = issueComments(s, n).at(-1)!.html_url;
   assert.ok(md.startsWith(resultHeadlineFor(resultUrl, r)), md);
-  assert.ok(md.includes(`課題 #${n} [${parent.issue!.url}](${parent.issue!.url})`), "課題へのリンクを添える");
+  assert.ok(md.includes(`[課題 #${n}](${parent.issue!.url})`), "課題へのリンクを添える");
   assert.equal(textsOf(s, p1).filter((t) => t.includes("続きの依頼を書きました")).length, 0, "「続きの依頼を書きました」は送り直さない");
 });
 
@@ -446,7 +446,7 @@ test("G4-19: 続きの依頼の作業を頼むコメントは、対応する範�
   assert.ok(body.includes(`課題 #${n} に付いた続きの依頼のコメント ${r.followUpCommentUrl} を対応して`), body);
   assert.ok(body.includes("対応する範囲は、この続きの依頼のコメントだけです。この後に課題に付いた別の依頼のコメントには対応しないでください。"), body);
   assert.ok(!body.includes("本文の依頼だけです"), "課題の本文の範囲の文ではない");
-  assert.ok(body.includes(r.marker), "その依頼の印");
+  assert.doesNotMatch(body, /\[slackbot-(?:request|summary)/);
   assert.notEqual(r.marker, parent.marker);
   assert.ok(!body.includes("続きをして"), "依頼文を含めない");
 });

@@ -647,7 +647,7 @@ export class Receptionist {
       attempt,
     );
     if (working === undefined) return;
-    const commented = await this.commentOnIssue(working, issue.number, workComment(issue.number, working.marker, working.followUpCommentUrl), "作業を頼むコメント");
+    const commented = await this.commentOnIssue(working, issue.number, workComment(issue.number, working.followUpCommentUrl), "作業を頼むコメント");
     if (commented !== false) {
       await this.update(
         key,
@@ -844,7 +844,7 @@ export class Receptionist {
       await this.failWork(key, record, `作業が失敗で終わった: ${what}`, startedAt + AFTER_BUDGET_MS);
       return;
     }
-    await this.returnResult(key, record, what, startedAt);
+    await this.returnResult(key, record, run.runId, what, startedAt);
   }
 
   /** `作業中` の依頼を `失敗した` にし、書き換えた側だけがスレッドと課題に書く。 */
@@ -921,7 +921,7 @@ export class Receptionist {
    * `結果を返した` にしてリンクと 3 行の要約を返し、無ければ失敗にする（G2 の「エラー」・Q-S-020）。読めないまま諦めたら状態を変えない
    * （待つ時間を過ぎた見回りが失敗にする。G3 の「呼ぶ側の分岐」）。
    */
-  private async returnResult(key: string, record: RequestRecord, what: string, startedAt: number): Promise<void> {
+  private async returnResult(key: string, record: RequestRecord, runId: number | undefined, what: string, startedAt: number): Promise<void> {
     const issue = record.issue;
     if (issue === undefined) return;
     const readDeadline = startedAt + READ_BUDGET_MS;
@@ -935,7 +935,7 @@ export class Receptionist {
       }
       await this.deps.clock.sleep(READ_RETRY_INTERVAL_MS);
     }
-    const result = findResultComment(comments, record.marker, record.workCommentId);
+    const result = findResultComment(comments, record, runId);
     if (result === undefined) {
       await this.failWork(key, record, `作業が成功で終わったが、その依頼の結果のコメントが無い: ${what}`, startedAt + AFTER_BUDGET_MS);
       return;

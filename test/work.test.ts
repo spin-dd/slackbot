@@ -123,7 +123,7 @@ test("F2-1: cloud のチャンネルでは作業フォルダ（o/r の clone）�
   assert.equal(prompt, workPrompt(it));
   assert.match(prompt, /o\/r の課題 #7 /);
   assert.ok(prompt.includes(resultMarker("C0A", TS)), prompt);
-  assert.ok(prompt.includes(SUMMARY_MARK));
+  assert.ok(prompt.includes("### 結果の要約"));
   assert.ok(!everything(call).includes("XYZZY"));
   assert.ok(!everything(call).includes(REQUEST_TEXT));
 });
@@ -359,14 +359,6 @@ test("F2-10: local で起こした claude -p の指定に --bare が無く、ハ
   assert.deepEqual(call.args, ["-p"]);
   assert.ok(!call.args.includes("--bare"));
   for (const arg of call.args) assert.doesNotMatch(arg, /bare|setting-sources|strict-mcp|no-session|settings/);
-});
-
-test("頼み文の印と要約の目印に、HTML コメントと見えない文字が含まれない（共通「結果のコメントの印」）", () => {
-  const prompt = workPrompt(item(LOCAL));
-  assert.ok(!prompt.includes("<!--"));
-  assert.doesNotMatch(prompt, /[​-‏⁠﻿]/u);
-  assert.notEqual(resultMarker("C0A", TS), resultMarker("C0A", "1700000100.000101"));
-  assert.notEqual(resultMarker("C0A", TS), resultMarker("C0B", TS));
 });
 
 test("対応中でない依頼（起動の前に終わった）は起動しない", async () => {

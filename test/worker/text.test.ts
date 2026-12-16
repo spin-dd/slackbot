@@ -48,6 +48,16 @@ test("I12: 境目の例——256 文字ちょうどの題は切らず、257 文�
   assert.equal(wk.issueTitle(fill(257)), pc.issueTitle(fill(257)));
 });
 
+test("F1-42: Slack の末尾の送信フッターをタイトルと依頼文から除く", () => {
+  for (const formatter of [pc, wk]) {
+    const text = formatter.requestText("<@UBOT> README を更新 *使用して送信されました* <@U123>", "UBOT");
+    assert.equal(text, " README を更新");
+    assert.equal(formatter.issueTitle(text), "Slack からの依頼: README を更新");
+    assert.equal(formatter.requestText("<@UBOT> *使用して送信されました* <@U123> の表記を確認", "UBOT"), " *使用して送信されました* <@U123> の表記を確認");
+    assert.ok(formatter.isBlank(formatter.requestText("<@UBOT>\n*使用して送信されました* <@U123>", "UBOT")));
+  }
+});
+
 /** 参照の式: 差は |now_ms − ts×1000|（整数のミリ秒）。BigInt で比べる。 */
 function referenceFresh(header: string, nowMs: number): boolean {
   const diff = BigInt(nowMs) - BigInt(header) * 1000n;
@@ -133,11 +143,10 @@ test("G4 の文: 「断った」「続きの依頼を書きました」・続き
   for (const text of ["", " 続き", "a\nb", "@ claude"]) assert.equal(wk.followUpBody(text, "https://x.slack.com/p1"), pc.followUpBody(text, "https://x.slack.com/p1"));
   // 作業を頼むコメント（受付）は PC の形の頼み文から「作業のリポジトリ <repo> の」を除き、先頭に @claude を置いた文（共通「許す操作」）。
   const url = "https://github.com/o/r/issues/12#issuecomment-3";
-  const marker = wk.resultMarker("C1", "1.2");
   const prompt = pcw.workPrompt({ channel: { id: "C1", repo: "o/r" }, ts: "1.2", issue: { number: 12, url: "https://github.com/o/r/issues/12" }, followUpCommentUrl: url } as Parameters<typeof pcw.workPrompt>[0]);
-  const lines = wk.workComment(12, marker, url).split("\n");
+  const lines = wk.workComment(12, url).split("\n");
   const pcLines = prompt.split("\n");
   assert.equal(lines[0], `@claude ${pcLines[0]!.replace("作業のリポジトリ o/r の", "")}`);
   assert.equal(lines[1], pcLines[1]);
-  assert.equal(lines.length, pcLines.length);
+  assert.ok(lines.some((line) => line.includes(wk.SUMMARY_HEADING)));
 });
