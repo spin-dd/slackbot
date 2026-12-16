@@ -16,13 +16,25 @@ PC の形では手元の PC で Slack の依頼を受け付けます。PC を停
 
    Node.js が `v22` 以上で、npm と git のバージョンが表示されれば次に進みます。コマンドが見つからなければ Node.js と npm、または git をインストールします。
 
-2. このガイドがあるリビジョンからビルドしてインストールします。すでにこのリポジトリを clone している場合は、そのディレクトリで `npm ci` から実行します。
+2. リポジトリを clone します。既存の clone を利用する場合は、`git remote get-url origin` で対象リポジトリを確認します。未コミットの変更がある場合は別のディレクトリに clone します。
 
    ```sh
    git clone https://github.com/spin-dd/slackbot.git &&
-     cd slackbot &&
-     npm ci --ignore-scripts &&
-     npm run build
+     cd slackbot
+   ```
+
+   リポジトリのトップ URL から新たに clone した場合は、既定ブランチで進めます。URL にブランチ、タグ、コミットが指定されている場合は、以下の `REF` を対象の `refs/heads/ブランチ名`、`refs/tags/タグ名`、またはコミット SHA に差し替えます。ブランチ名に `/` がある場合も省略しません。トップ URL で既存の clone を利用する場合は `REF` に `HEAD` を指定します。
+
+   ```sh
+   git fetch origin REF &&
+     git switch --detach FETCH_HEAD &&
+     git rev-parse HEAD
+   ```
+
+   `git rev-parse HEAD` に対象のコミット SHA が表示されることを確認し、そのリビジョンからビルドします。
+
+   ```sh
+   npm ci --ignore-scripts && npm run build
    ```
 
    `npm run build` が終了コード 0 で完了したら、同じディレクトリで実行します。
@@ -74,7 +86,7 @@ PC の形では手元の PC で Slack の依頼を受け付けます。PC を停
    node --version
    ```
 
-   Node.js のバージョンが表示された条件を満たさない場合は、Node.js を最新の LTS に更新します。[Wrangler のシステム要件](https://developers.cloudflare.com/workers/wrangler/install-and-update/)
+   たとえば `>=22.19.0` と表示された場合は、Node.js 22.19.0 以上が必要です。条件を満たさない場合は、Node.js を最新の LTS に更新します。[Wrangler のシステム要件](https://developers.cloudflare.com/workers/wrangler/install-and-update/)
 
    ```sh
    npm install --global --engine-strict wrangler &&
