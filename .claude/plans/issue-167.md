@@ -65,6 +65,8 @@ main へのマージ = 配布（タグ無しの npx が main を取る）。デ�
 - 反証と差し戻し: 反証 0 件。手順 4 への差し戻し無し。採否の表で「直す」は 0 件（CR1-2 は計画ファイルの記述だけを直した——成果物ではない）
 - 2 パス目: 該当なし——1 パス目の指摘対応の差分 0 行（起点 `986c7cd`。`git diff 986c7cd -- ':(top)' ':(top,exclude).claude/plans/issue-167.md'` が空、`git status --porcelain` は計画ファイルだけ）
 - 狭いパス: 該当なし
+- PR: #182。PR 側の CI（verify・Node.js 22 と lts/*）は f868001 で緑、mergeable
+- 外部レビュー: 該当なし（`.claude/dev-loop.md` に `外部レビュー:` の宣言が無い。external-reviews.py の 3）
 - 割り目（手順 6）: 2 パス目が無いので無し
 - 交絡を潰した手順: 名前の数え方の陽性対照——base で同じスクリプトが 4 件（G1-36・G1-37・F7-3・G4-25）を拾い、HEAD で 0。/code-review が AST と実行時の名前で別に数えて同じ結論（観測窓: `test/`・`worker/` の .ts と、npm test が走らせた 667 件）。実験はこれだけ
 
