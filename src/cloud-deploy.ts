@@ -167,7 +167,7 @@ async function deployOnce(io: CliIo, deps: CloudDeployDeps, stoppedBy: () => str
   const halted = (): boolean => {
     const signal = stoppedBy();
     if (signal === undefined) return false;
-    err(`止める知らせ（${signal}）を受けたので、wrangler deploy を呼ばずに、受付に何も載せずに止まった。\n`);
+    err(`止める知らせ（${signal}）を受けたので、wrangler deploy を呼ばずに、受付に何も載せずに止まった。続けるなら、もう一度 spin-slackbot cloud deploy を走らせる。\n`);
     return true;
   };
 
@@ -259,6 +259,8 @@ async function deployOnce(io: CliIo, deps: CloudDeployDeps, stoppedBy: () => str
   try {
     dir = await deps.fs.makeTempDir(deps.tmpRoot);
   } catch (error) {
+    // 作っているあいだに止める知らせを受けていたら、呼ぶ前に止まったと知らせる（Q-D-104）。
+    if (halted()) return EXIT_FAILURE;
     err(`一時のフォルダを作れないので、何も載せずに止まった（${errorText(error)}）。\n`);
     return EXIT_FAILURE;
   }
