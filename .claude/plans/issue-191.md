@@ -114,7 +114,9 @@ main へのマージ = 配布（タグ無しの npx が main を取る）。デ�
 
 - 切り分けの層: 見直す戻し先なし（Issue の切り方は 2 ケースで小さく、関門の指摘は計画の記述とテストの判別の強さだけ）
 - 焼き戻す学び: なし（リポジトリに戻すもの無し）。観測した事実: `Edit` の `old_string`／`new_string` を末尾の空白（`test("G3-9: ` の後ろ）で終えると、置き換えた後の行から空白が落ちた——V1-1 の原因。区切りを空白で終えない
-- 外部レビュー: PR を作った後に `external-reviews.py` で見る（下に結果を書く）
+- PR: #202。PR 側の CI（`gh pr checks 202`）: verify (Node.js 22) pass・verify (Node.js lts/*) pass（head `1c7c084`）。mergeable: MERGEABLE
+- 外部レビュー: 該当なし（`external-reviews.py` が 3——`.claude/dev-loop.md` に `外部レビュー:` の宣言が無い）
+- 手順 7: マージは cruise の親がする（子は PR 側の CI を見るところまで）。反映経路なし（デプロイの手順は無い。main へのマージがタグ無しの npx への配布になる——テストのファイルは配る物に入らない）
 
 ### 周の途中の課題の振り分け（`周の途中の課題 = 外に出す`）
 
