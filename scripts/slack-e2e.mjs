@@ -96,7 +96,14 @@ if (!channel) fail("チャンネルの ID（引数か SLACK_TEST_CHANNEL か cha
 
 const resultJs = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "result.js");
 if (!existsSync(resultJs)) fail("dist/result.js が無い——先に npm run build を走らせてください。");
-const { escapeSummaryLine: e } = await import(pathToFileURL(resultJs).href);
+// 読み込めない・古い形のビルド（escapeSummaryLine が無い）も、NG（終了コード 1）と混ざらないように 2 で止める。
+let e;
+try {
+  e = (await import(pathToFileURL(resultJs).href)).escapeSummaryLine;
+} catch (err) {
+  fail(`dist/result.js を読めない（${err?.code ?? err?.name ?? "不明"}）——npm run build を走らせ直してください。`);
+}
+if (typeof e !== "function") fail("dist/result.js に escapeSummaryLine が無い——npm run build を走らせ直してください。");
 
 // Slack の Web API。エラーは Slack の error の文字列だけを出す（トークンは見出しにだけ使い、出力に出さない）。
 class SlackError extends Error {}
@@ -214,7 +221,8 @@ async function main() {
     const replies = await api("conversations.replies", { channel, ts: parent.ts, limit: "100" }, true);
     for (const m of replies.messages) byTs.set(m.ts, m);
   } catch (err) {
-    if (!(err instanceof SlackError)) throw err;
+    // 代えるのは権限が足りないときだけ。ほかの失敗（ratelimited など）は API の失敗として 2 で止める。
+    if (!(err instanceof SlackError) || !/: (missing_scope|not_allowed_token_type)$/.test(err.message)) throw err;
     source = `chat.postMessage の応答（${err.message}。保存された blocks ではない——画面でも見て確かめる）`;
     for (const r of sent) byTs.set(r.ts, r.message);
   }
@@ -223,6 +231,12 @@ async function main() {
   let ng = 0;
   cases.forEach(([id, label, md, expect], i) => {
     const m = byTs.get(sent[i].ts);
+    if (!Array.isArray(m?.blocks) || m.blocks.length === 0) {
+      // 読み直しに無い・blocks が無い場面は、何も見ていないので NG に数える（否定の期待が空振りで OK にならないように）。
+      ng++;
+      console.log(`NG\t${id}\t${label}\n\t送った: ${md}\n\t食い違い: ${m ? "blocks が無い" : "読み直しにこの返信が無い"}`);
+      return;
+    }
     const out = { links: [], misleading: [], mentions: [], text: "", bold: [], code: [] };
     walk(m?.blocks ?? [], out);
     // 送った markdown_text は「番号\n\n本文」。見える文字の先頭の番号の行を外して本文だけを比べる（番号が無ければ全部を本文とみなす）。
