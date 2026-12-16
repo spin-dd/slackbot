@@ -1177,7 +1177,12 @@ test("I7: 止める処理が書きに行っている最中に課題が立った�
   // 止める処理の書き込みを全部失敗させる。
   w.ghComment = "fail";
   w.failPost = (p) => p.text.startsWith("打ち切りました");
-  assert.equal(await bot.stop(1_000), 0);
+  // 依頼 2 の課題が立つまでは時計を進めない（#206）。進めながら待つと、実時間で課題が立つより先に時計が止める処理の待つ期限（10 秒）を過ぎ、
+  // 依頼 2 が「待つ期限より後に課題が立った依頼」（F7-25）になって書きに行かない——この場面（期限の前に課題が立つ）を確かめられない。
+  bot.signal();
+  await bot.waitFor(() => raced && w.postsTo(B, ts(2), "課題 #2 を作りました").length === 1, "止める処理が書きに行っている最中に依頼 2 の課題が立つ");
+  await bot.waitFor(() => bot.code !== undefined, "終わる", 1_000);
+  assert.equal(bot.code, 0);
   assert.ok(raced, "止める処理が書きに行っている最中に課題を立てた");
   assert.equal(w.issues.length, 2, "依頼 2 の課題が立った");
   const threadTries = w.failedPosts.filter((p) => p.channel === B && p.threadTs === ts(2) && p.text.startsWith("打ち切りました")).length;
