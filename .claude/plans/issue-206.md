@@ -65,6 +65,11 @@ main へのマージ = 配布（タグ無しの npx が main を取る）。デ�
 
 - 周の在り処: ブランチ `issue/206-flaky-i7-stop-race`・worktree `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-206`・切った元の参照 `origin/main`（`refs/remotes/origin/HEAD`）・起点 = base `8e3398d8c7386876525feb9618e759558eb4b51a`
 - 割り目（手順 4）: 割らない（cruise の周）——このまま続ける
+- 実装のコミット: `c2e56e0`（`npm run verify` を run-serial.py 越しに 1 本で回して緑——テスト 690/690）
+- 形式検査: `formal-sync.py touched` は「触れたモデルは無い」（3 つとも `対応の無いモデル`——この周はテストの待ち方だけを直し、モデルの行為を実装していない）
+- 実験（著者）: 偽の gh の課題の作成に一時の遅れ（環境変数 `SLACKBOT_EXP_DELAY`。コミットしない）を足して、直す前・直した後を比べた。直す前: 遅れ 0 で 20/20 緑・遅れ 60 ミリ秒で 20/20 落ちる（CI と同じ assert）。直した後: 遅れ 60・200 ミリ秒で 20/20 緑。遅れの無い 200 回: 直す前 200/200 緑（手元の空いた機械では自然には再現しない）・直した後 200/200 緑。`start.test.js`・`start-resend.test.js` 全体に遅れ 60 ミリ秒を足すと V3-1 だけが落ち、200 ミリ秒では F7-24 も落ちた（残課題）
+- 1 パス目の指摘対応の起点（1 パス目の関門に渡した時点の HEAD）: この行を入れたコミット（下の関門の記録に SHA を書く）
+- 1 パス目の関門の報告のファイル: Verifier `/private/tmp/claude-503/s/645922739006/scratchpad/gate-206-verifier-1-20261216T061915Z.md`・/code-review `/private/tmp/claude-503/s/645922739006/scratchpad/gate-206-code-review-1-20261216T061915Z.md`
 
 ## 既知の限界・決着済みの論点
 
