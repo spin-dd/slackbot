@@ -1,6 +1,8 @@
 # slackbot
 Slack の依頼を、チャンネルごとの GitHub リポジトリの課題にして Claude Code に実行させる汎用の bot
 
+リポジトリの URL だけを指定して導入する場合は、最初に [導入ガイド](docs/INSTALL.md) を参照し、その手順に従ってインストールと初期設定を進める。
+
 bot は依頼を課題に変えて Claude Code に渡すだけで、作業の中身を持たない。作業のしかたと許す操作は、作業のリポジトリのハーネス（`CLAUDE.md`・スキル・権限の設定）で決まる。
 
 bot には 2 つの形がある。どちらか、または両方を使う（別々の Slack のアプリにする）。
@@ -73,6 +75,8 @@ Slack と GitHub の画面で出てくる言葉:
 
 ## 入れ方
 
+URL から導入する場合は、まず [導入ガイド](docs/INSTALL.md) の手順を実行する。
+
 前提:
 
 - Node.js 22 以上
@@ -81,7 +85,7 @@ Slack と GitHub の画面で出てくる言葉:
 - PC の形では Claude Code（`claude`）とそのログイン
 - クラウドの形では Cloudflare のアカウントと `wrangler` 4.74.0 以上（`spin-slackbot cloud deploy` が使う）。bot をインストールする前に `npm view wrangler engines.node` で Node.js の要件を確認し、必要なら Node.js を更新する。
 
-GitHub を指定して npm で入れる。版はタグで固定する（`<タグ>` には [リリースのタグ](https://github.com/spin-dd/slackbot/tags)、たとえば `v0.1.1` を書く）:
+公開リリースのバージョンを指定された場合は、npm で該当するタグをインストールする（`<タグ>` には [リリースのタグ](https://github.com/spin-dd/slackbot/tags)、たとえば `v0.1.1` を書く）:
 
 ```bash
 npm install -g github:spin-dd/slackbot#<タグ>
