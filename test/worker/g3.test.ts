@@ -1,4 +1,4 @@
-// G3 結果を返す（クラウドの形）。docs/v1/spec/cloud.md の「G3 結果を返す」のテストケース G3-1〜G3-20。
+// G3 結果を返す（クラウドの形）。docs/v1/spec/cloud.md の「G3 結果を返す」のテストケース G3-1〜G3-21。
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { REDACTED } from "../../worker/src/log.js";
@@ -20,6 +20,7 @@ import { WORK_ACCOUNT_LOGIN, WORK_RUN_NAME, WORK_WORKFLOW_PATH } from "../../wor
 import type { GitHubCall, SlackCall } from "./fakes.js";
 import { scheduledTick } from "./fakes.js";
 import {
+  BOT,
   bodyOf,
   CHANNEL,
   comments,
@@ -536,6 +537,36 @@ test("G3-20: 印と要約の目印を付けたコメントが第三者の 1 件�
   assert.equal((await requestRecord(s)).state, "失敗した");
   assertFailureWritten(s, r, before.p, before.c);
   assert.equal(resultPosts(s).length, 0);
+});
+
+test("G3-21: 依頼 1 が `結果を返した` で終わり続きの依頼 2 が作業中に、作業が依頼 1 の印と要約の目印のコメントを依頼 2 の結果のコメントより後に付けても、依頼 2 の結果にせず、依頼 2 の印の付いた結果のコメントを返し、依頼 2 は `結果を返した` になる", async () => {
+  const s = setup();
+  // 課題 #N の依頼 1 は結果を返して終わっている。
+  const r1 = await working(s);
+  addResult(s, r1, ["依頼 1 の要約"]);
+  await successNotice(s, r1, 9001);
+  assert.equal((await requestRecord(s)).state, "結果を返した");
+  // 同じスレッドで続きの依頼 2 を頼み、作業中にする。
+  const TS2 = "1700000100.000200";
+  await deliver(s, await slackRequest(mentionPayload({ ts: TS2, thread_ts: TS, text: `<@${BOT}> 続きをして` })));
+  const r2 = await requestRecord(s, TS2);
+  assert.equal(r2.state, "作業中");
+  assert.equal(r2.issue!.number, r1.issue!.number, "同じ課題 #N の続きの依頼");
+  assert.notEqual(r2.marker, r1.marker);
+  // 作業が依頼 2 の印の付いた結果のコメントを付け、その後に依頼 1 の印と要約の目印を付けたコメントを付けた。
+  const c2 = addResult(s, r2, ["依頼 2 の要約"]);
+  const late = addResult(s, r1, ["後から付いた依頼 1 の要約"]);
+  const list = s.github.comments.get(r1.issue!.number)!;
+  assert.ok(list.indexOf(late) > list.indexOf(c2), "依頼 1 の印のコメントは依頼 2 の結果のコメントより後");
+  const before = resultPosts(s).length;
+  await successNotice(s, r2, 9002);
+  const sent = resultPosts(s).slice(before);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!["thread_ts"], TS, "依頼 2 のスレッドに返す");
+  assert.equal(sent[0]!["markdown_text"], `結果: ${link(c2.html_url)}\n\n依頼 2 の要約`);
+  assert.ok(!String(sent[0]!["markdown_text"]).includes(late.html_url));
+  assert.equal((await requestRecord(s, TS2)).state, "結果を返した");
+  assert.equal((await requestRecord(s)).state, "結果を返した", "依頼 1 の記録は変えない");
 });
 
 test("G3-9: 読み直しの後に Slack が応えなくても、応答の後の処理は予算（30 秒）を越えて続けない", { timeout: 10_000 }, async () => {
