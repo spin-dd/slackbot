@@ -84,7 +84,7 @@ PC の形では手元の PC で Slack の依頼を受け付けます。PC を停
    spin-slackbot check --offline
    ```
 
-   終了コード 0 と「ローカルの診断項目はすべて通過しました。」を確認します。`[誤り]` が表示された項目は修正して再実行します。
+   終了コード 0 を確認します。0 以外なら、誤りとして表示された項目を修正して再実行します。
 
    v0.1.0 と v0.1.1 は、利用者の了承後にそれぞれ `slackbot check` と `spin-slackbot check` で診断します。オフライン診断を実行した場合も、利用者の了承後に `spin-slackbot check` で認証、Slack への接続、チャンネルへの参加を確認します。オンラインの診断は「全部の項目が通った。」が表示されれば完了です。
 
@@ -106,7 +106,7 @@ PC の形では手元の PC で Slack の依頼を受け付けます。PC を停
 
 3. **人に頼む**。作業用 GitHub リポジトリに限って Issues の読み書きを許可した fine-grained personal access token を発行し、クラウド用 `.env` に `GITHUB_TOKEN` として入力します。GitHub webhook 用の秘密を `GITHUB_WEBHOOK_SECRET` に入力します。メンバー ID・チャンネル ID・作業用 GitHub リポジトリを確認して `channels.yml` に入力します。[トークンと webhook の鍵の設定](../README.md#3-github-の個人のアクセストークンを作るgithub-の画面) · [チャンネル設定の例](../README.md#チャンネルの設定)
 
-4. ヘルプに `check --offline` が記載されている場合は、ローカル設定を診断します。終了コード 0 と「ローカルの診断項目はすべて通過しました。」を確認します。`[誤り]` が表示された項目は修正して再実行します。
+4. ヘルプに `check --offline` が記載されている場合は、ローカル設定を診断します。終了コード 0 を確認します。0 以外なら、誤りとして表示された項目を修正して再実行します。
 
    ```sh
    spin-slackbot check --cloud --offline
