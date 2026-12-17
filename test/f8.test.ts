@@ -1198,3 +1198,52 @@ test("F8-36: F8-9 の後・同じチャンネルの対応中だった依頼が�
   assert.equal(t.started.at(-1)?.report?.kind, "計画の修正");
   assert.equal(t.reportThreads.find("C0B", THREAD_A)?.issue.number, N);
 });
+
+test("F8-34: 承認の claude -p が 0 以外で終わった後、結果のコメントを読む間に bot を止めて承認が打ち切ったになっても、起動できなかったので作業の前に戻す", async () => {
+  let approval: AcceptedRequest | undefined;
+  let viewing = false;
+  const t = await reportThread({
+    respond: (call) => {
+      // 承認の後、F2 が結果のコメントを読む間に止めはじめる（止める処理が受付の状態を `打ち切った` にする）。
+      if (viewing && call.args[1] === "view" && approval !== undefined) t.receiver.finish(approval, "打ち切った");
+      return undefined;
+    },
+  });
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
+  approval = t.started.at(-1) as AcceptedRequest;
+  viewing = true;
+  assert.equal((await launch(t, approval, NOT_LOGGED_IN)).outcome, "終わっていた");
+  assert.equal(approval.state, "打ち切った");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前", "起動できなかったので作業の前に戻す");
+});
+
+test("F8-34: 承認の claude -p が終わる前に時間の上限か止める処理で承認が打ち切ったになったら（起動できていた）、0 以外で終わっても作業の後のまま", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
+  const approval = t.started.at(-1) as AcceptedRequest;
+  const claude = new (class implements ProcessRunner {
+    async run(): Promise<RunResult> {
+      t.receiver.finish(approval, "打ち切った"); // 実行中に打ち切られ、止められて 0 以外で終わる
+      return { code: 143, stdout: "", stderr: "" };
+    }
+  })();
+  const worker = new Worker({ ...t.deps, claude: createClaude(claude) }, t.logger);
+  assert.equal(await worker.start(workItemFromRequest(approval, (r, st) => t.receiver.finish(r, st), (r) => t.receiver.launchFailed(r))), "終わっていた");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の後");
+});
+
+test("F8-34: 承認の対応を頼む口が投げたら（Claude Code を起動できていない）、作業の前に戻す", async () => {
+  const t = await setup();
+  parent(t.slack, THREAD_A, `定期処理の結果 ${LINK_N}`);
+  // 対応を頼む口が投げる受付を作り直す（同じ記録・同じ偽物）。
+  const receiver = new Receiver(t.deps, SETTINGS, START, t.logger, {
+    threads: await ThreadIndex.open(new MemoryFile(), t.logger),
+    reportThreads: t.reportThreads,
+    startWork: () => {
+      throw new Error("頼めない");
+    },
+  });
+  assert.equal(await receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前");
+  assert.ok(t.logs.some((l) => l.includes("対応を頼む口が投げた")));
+});

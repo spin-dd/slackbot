@@ -249,19 +249,22 @@ export class Worker {
 
   /**
    * 依頼を `失敗した` にして、スレッドに 1 回・課題に 1 回書く。依頼が既に終わりの状態なら何も書かない。
-   * launched は Claude Code を起動できたか——起動できなかったなら、`失敗した` にする前に item.launchFailed を呼ぶ。
+   * launched は Claude Code を起動できたか——起動できなかったなら item.launchFailed を呼ぶ。
+   * 呼ぶのは依頼の今の状態を見る前: 起動できなかったと分かった後（claude -p が自分で 0 以外で終わった後、課題のコメントを読む間など）に
+   * bot を止めて依頼が `打ち切った` になっていても、起動できなかったことは変わらない（local で claude -p が終わった時点で依頼が既に終わりの状態なら、
+   * 呼び出し元がここに来る前に「終わっていた」で返す——時間の上限・止めるときに止めた実行は起動できていた）。
    */
   private async fail(item: WorkItem, reason: string, launched: boolean): Promise<WorkOutcome> {
-    if (TERMINAL_STATES.has(item.state())) {
-      this.log(`失敗を書かない（依頼は既に ${item.state()}）: ${reason}`);
-      return "終わっていた";
-    }
     if (!launched && item.launchFailed !== undefined) {
       try {
         item.launchFailed();
       } catch (error) {
         this.log(`起動できなかったことを知らせる口が投げた: channel=${item.channel.id} ts=${item.ts}（${errorText(error)}）`);
       }
+    }
+    if (TERMINAL_STATES.has(item.state())) {
+      this.log(`失敗を書かない（依頼は既に ${item.state()}）: ${reason}`);
+      return "終わっていた";
     }
     item.finish("失敗した");
     this.log(`失敗した: ${reason}`);

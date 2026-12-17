@@ -704,14 +704,11 @@ export class Receiver {
   /**
    * F8: 承認が Claude Code を起動できなかったとき（F2 が `失敗した` にする前。起こせない・claude -p が 0 以外で終わり結果のコメントが無いか読めない）。
    * 起動の直前に進めた作業の後を作業の前に戻す——作業の後は起動できた後だけで、起動できなかった承認の後の「この計画で進めて」は承認として受け付ける（F8 の入出力・F8-34）。
+   * 依頼の今の状態は見ない——起動できなかったと分かった後に bot を止めて `打ち切った` になっていても、起動できなかったことは変わらない（F2 が決める）。
    * 承認でない依頼では何もしない。
    */
   launchFailed(request: AcceptedRequest): void {
     if (request.report?.kind !== "承認" || request.threadTs === undefined) return;
-    if (TERMINAL_STATES.has(request.state)) {
-      this.log(`起動できなかった承認を作業の前に戻さない（依頼は既に ${request.state}）: channel=${request.channel.id} thread=${request.threadTs} ts=${request.ts}`);
-      return;
-    }
     this.reportThreads.launchFailed(request.channel.id, request.threadTs);
     this.log(`承認が Claude Code を起動できなかったので、報告スレッドを作業の前に戻す: channel=${request.channel.id} thread=${request.threadTs} ts=${request.ts}`);
   }
