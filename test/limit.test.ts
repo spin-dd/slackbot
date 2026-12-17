@@ -526,6 +526,7 @@ test("止める指定: local の claude -p には止める指定が渡り、clou
   const [local, cloud] = s.proc.claudeCalls();
   assert.ok(local!.options?.signal instanceof AbortSignal);
   assert.deepEqual(local!.args, ["-p", "--session-id", local!.args[2]]);
+  assert.match(local!.args[2]!, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   assert.equal(cloud!.options?.signal, undefined);
   assert.ok(s.proc.calls.filter((c) => c.command === "gh").every((c) => c.options?.signal === undefined));
 });
