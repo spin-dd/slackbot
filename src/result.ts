@@ -22,6 +22,8 @@ export const RETRY_INTERVAL_MS = 5_000;
 export interface ResultItem extends WorkItem {
   /** 課題を立てたとき（F1）・続きの依頼を受け付けたとき（F4）の返信がスレッドに届いたか。届いていなければ結果の返信に課題へのリンクを添える。無ければ届いたとする。 */
   readonly noticeDelivered?: boolean | undefined;
+  /** 結果のコメントを見つけて `結果を返した` にしたとき（F8: 計画の修正の結果が計画のコメントなら記録する）。 */
+  readonly resultFound?: ((comment: IssueComment) => void) | undefined;
 }
 
 /** F1 が受け付けた依頼を F3 の依頼に写す。 */
@@ -321,6 +323,11 @@ export class ResultReturner {
     if (item.state() !== "結果を返した") {
       this.log(`返さない（依頼は既に ${item.state()}）: ${where}`);
       return "返さない";
+    }
+    try {
+      item.resultFound?.(comment);
+    } catch (error) {
+      this.log(`結果のコメントを見つけた口が投げた: ${where}（${errorText(error)}）`);
     }
     const foundAt = this.deps.clock.now().getTime();
     try {

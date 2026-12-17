@@ -1,5 +1,5 @@
 // テストが渡す偽物の口。本物（src/real.ts）を作らずに、機能のコードを走らせる。
-import type { Clock, Deps, ProcessRunner, RunOptions, RunResult, SlackClient, SlackMessage } from "../src/deps.js";
+import type { Clock, Deps, ProcessRunner, RunOptions, RunResult, SlackClient, SlackMessage, SlackPost } from "../src/deps.js";
 import { createClaude, createGitHub } from "../src/deps.js";
 
 export interface RecordedRun {
@@ -43,6 +43,16 @@ export class FakeSlack implements SlackClient {
   }
   async permalink(channel: string, ts: string): Promise<string> {
     return `https://example.slack.com/archives/${channel}/p${ts.replace(".", "")}`;
+  }
+  /** 親投稿の本文（チャンネルの ID の小文字・発言の時刻 → 本文）。無い発言は空の本文として読む（課題へのリンクの無い親投稿）。 */
+  readonly messages = new Map<string, string>();
+  /** 読むのを失敗させる条件（既定は失敗させない）。 */
+  failRead: (channel: string, ts: string) => boolean = () => false;
+  readonly reads: { channel: string; ts: string }[] = [];
+  async readMessage(channel: string, ts: string): Promise<SlackPost> {
+    this.reads.push({ channel, ts });
+    if (this.failRead(channel, ts)) throw new Error("偽の Slack: 発言を読めなかった");
+    return { text: this.messages.get(`${channel.toLowerCase()}:${ts}`) ?? "" };
   }
 }
 

@@ -1,4 +1,4 @@
-// 本物の Slack の口（C2 slackbot start・#36）: Web API（chat.postMessage・chat.getPermalink・auth.test）と Socket Mode の接続。
+// 本物の Slack の口（C2 slackbot start・#36）: Web API（chat.postMessage・chat.getPermalink・conversations.history・auth.test）と Socket Mode の接続。
 // HTTP は check.ts の HttpClient の口、WebSocket は WebSocketFactory の口で受ける——テストは偽物を渡し、本物は real.ts の createRealHttp と
 // ここの createRealWebSocket が作る（SLACKBOT_NO_REAL=1 のときは作ると投げる）。
 // トークンと Socket Mode の URL（接続の鍵を含む）は、ログにも例外の文にも出さない（原則 P-1）。
@@ -78,6 +78,14 @@ export function createSlackWebClient(http: HttpClient, botToken: string): SlackW
       const data = await call(http, botToken, "chat.getPermalink", { channel, message_ts: ts }, false);
       if (typeof data.permalink !== "string") throw new SlackUnreachableError("permalink が無い応え");
       return data.permalink;
+    },
+    async readMessage(channel, ts) {
+      // スレッドの親投稿 1 件を読む: latest と oldest を同じ時刻にし、inclusive でその発言だけを取る。
+      const data = await call(http, botToken, "conversations.history", { channel, latest: ts, oldest: ts, inclusive: "true", limit: "1" }, false);
+      const messages = Array.isArray(data.messages) ? (data.messages as unknown[]) : [];
+      const found = messages.find((m): m is Record<string, unknown> => typeof m === "object" && m !== null && (m as Record<string, unknown>).ts === ts);
+      if (found === undefined) throw new SlackUnreachableError("その時刻の発言が無い応え");
+      return { text: typeof found.text === "string" ? found.text : "" };
     },
     async authTest() {
       const data = await call(http, botToken, "auth.test", {}, false);

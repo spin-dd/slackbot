@@ -1,10 +1,12 @@
 // slackbot のコマンドの入口。サブコマンド（init・start など）は機能の Issue が足す。
 import { homedir, tmpdir } from "node:os";
+import { basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { realpath } from "node:fs/promises";
 import type { CheckDeps, CheckForm } from "./check.js";
 import type { CloudDeployDeps } from "./cloud-deploy.js";
 import { createConfigStore } from "./config.js";
+import type { ProcessRunner } from "./deps.js";
 import { createTemplates, nodeInitFs, type InitForm, type InitFs } from "./init.js";
 import { createRealClock, createRealExit, createRealHttp, createRealProcessRunner, createRealProcessTable, createRealStopSignals } from "./real.js";
 import { createRealWebSocket } from "./slack-real.js";
@@ -31,6 +33,7 @@ export interface CliEnv {
   service?: CliServiceEnv;
   /** cloud deploy（C5）が使う口（設定のフォルダを読む口はホームのフォルダから作る）。省けば本物。 */
   cloud?: Partial<Omit<CloudDeployDeps, "store">>;
+  update?: { proc: ProcessRunner; prefix: string };
 }
 
 /** service（C3）の install・uninstall・見張り役（run）・常駐の bot（bot）が使う口。省けば本物。 */
@@ -58,6 +61,7 @@ Slack の依頼を、チャンネルごとの GitHub リポジトリの課題に
   check --cloud   クラウドの形の設定（~/.config/slackbot/cloud/）を確かめる
   check --offline [--cloud]  設定の形式と前提コマンドを確認する（外部サービスへの認証・疎通は未確認）
   start           PC の形の bot を動かす（設定を確かめ、Slack につないで依頼を待つ。止めるときは Ctrl-C）
+  update <vX.Y.Z>  指定したリリースに更新する
   service install    ログインしたら bot が起動する常駐の設定を作り、bot を起動する（macOS）
   service uninstall  常駐を止めて、常駐の設定を消す（.env・channels.yml は残す）
   cloud deploy    クラウドの形の設定を確かめ、受付（Cloudflare Workers）に設定と秘密を載せて deploy する（wrangler を使う）
@@ -83,10 +87,47 @@ export function main(argv: readonly string[], io: CliIo, env: CliEnv = {}): numb
   if (first === "init") return init(rest, io, env);
   if (first === "check") return check(rest, io, env);
   if (first === "start") return start(rest, io, env);
+  if (first === "update") return update(rest, io, env);
   if (first === "service") return service(rest, io, env);
   if (first === "cloud") return cloud(rest, io, env);
   io.stderr(`知らないコマンドか指定: ${first}\n\n${USAGE}`);
   return EXIT_USAGE;
+}
+
+async function update(args: readonly string[], io: CliIo, env: CliEnv): Promise<number> {
+  const [tag] = args;
+  if (args.length !== 1 || tag === undefined || !/^v\d+\.\d+\.\d+$/.test(tag)) {
+    io.stderr("使い方: spin-slackbot update <vX.Y.Z>\n");
+    return EXIT_USAGE;
+  }
+  try {
+    const prefix = env.update?.prefix ?? installedNpmPrefix(await realpath(fileURLToPath(import.meta.url)));
+    if (prefix === undefined) {
+      io.stderr("npm でグローバルにインストールした Slackbot から update を実行してください。\n");
+      return EXIT_FAILURE;
+    }
+    const npm = env.update?.proc ?? createRealProcessRunner();
+    const result = await npm.run("npm", ["install", "--global", "--prefix", prefix, `github:spin-dd/slackbot#${tag}`]);
+    if (result.code !== 0) {
+      io.stderr(`Slackbot ${tag} に更新できませんでした。公開タグと npm の設定を確認してください。\n`);
+      return EXIT_FAILURE;
+    }
+  } catch {
+    io.stderr("npm を実行できませんでした。npm のインストールと PATH を確認してください。\n");
+    return EXIT_FAILURE;
+  }
+  io.stdout(`Slackbot ${tag} に更新しました。動作中のボットは再起動すると反映されます。\n`);
+  return 0;
+}
+
+function installedNpmPrefix(script: string): string | undefined {
+  const dist = dirname(script);
+  const pkg = dirname(dist);
+  const modules = dirname(pkg);
+  if (basename(dist) !== "dist" || basename(pkg) !== "slackbot" || basename(modules) !== "node_modules") return undefined;
+  const dir = dirname(modules);
+  if (process.platform === "win32") return dir;
+  return basename(dir) === "lib" ? dirname(dir) : undefined;
 }
 
 function init(args: readonly string[], io: CliIo, env: CliEnv): number {

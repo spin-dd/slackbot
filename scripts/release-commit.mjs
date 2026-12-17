@@ -1,4 +1,4 @@
-// リリースのタグを打つ commit を作る（#40。手順は CLAUDE.md の「リリースの手順」）。
+// リリースのタグを打つ commit を作る（#40。手順は AGENTS.md の「リリースの手順」）。
 //
 //   node scripts/release-commit.mjs
 //
@@ -13,7 +13,7 @@
 // dist/ を含め、これらの項目を外した commit なら、npm は下ごしらえをせずに dist/ を包んで入れる。
 //
 // ブランチも、作業ツリーも、git の index も動かさない（一時の index で木を作り、commit-tree で commit を作る）。
-// タグは打たない——打つのは人（CLAUDE.md の「リリースの手順」）。
+// タグは打たない——打つのは人（AGENTS.md の「リリースの手順」）。
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -81,7 +81,7 @@ try {
   const message = [
     `リリース: ${head.slice(0, 7)} にビルドした dist/ を含める`,
     "",
-    "scripts/release-commit.mjs が作った commit（CLAUDE.md の「リリースの手順」）。",
+    "scripts/release-commit.mjs が作った commit（AGENTS.md の「リリースの手順」）。",
     `package.json の scripts から外した項目: ${removed.length > 0 ? removed.join("・") : "なし"}`,
   ].join("\n");
   const commit = git(["commit-tree", tree, "-p", head], { input: `${message}\n` }).trim();

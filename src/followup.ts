@@ -3,7 +3,7 @@
 // 続きの依頼は、返信をスレッドの親に返し、頼み文の対応する範囲を続きの依頼のコメントに限る（F2 の入出力・F2-9）。
 // src/work.ts の workItemFromAccepted・src/result.ts の resultItemFromAccepted はスレッドの外の依頼だけを写すので、受付の startWork からはこちらを使う。
 import type { AcceptedRequest, RequestState } from "./accept.js";
-import type { ResultItem } from "./result.js";
+import type { IssueComment, ResultItem } from "./result.js";
 import type { WorkItem } from "./work.js";
 
 /** 受付が `対応中` にした依頼（新しい依頼・続きの依頼）を F2 の依頼に写す。 */
@@ -21,6 +21,7 @@ export function workItemFromRequest(
     ts: request.ts,
     threadTs: request.threadTs ?? request.ts,
     followUpCommentUrl: request.followUpCommentUrl,
+    report: request.report,
     state: () => request.state,
     finish: (state) => finish(request, state),
   };
@@ -30,6 +31,8 @@ export function workItemFromRequest(
 export function resultItemFromRequest(
   request: AcceptedRequest,
   finish: (request: AcceptedRequest, state: RequestState) => void,
+  resultFound?: (request: AcceptedRequest, comment: IssueComment) => void,
 ): ResultItem {
-  return { ...workItemFromRequest(request, finish), noticeDelivered: request.createdNoticeDelivered };
+  const item: ResultItem = { ...workItemFromRequest(request, finish), noticeDelivered: request.createdNoticeDelivered };
+  return resultFound === undefined ? item : { ...item, resultFound: (comment) => resultFound(request, comment) };
 }

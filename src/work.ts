@@ -5,6 +5,7 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { TERMINAL_STATES, type AcceptedRequest, type ChannelSetting, type Logger, type RequestState } from "./accept.js";
 import type { Deps, RunResult } from "./deps.js";
+import { PLAN_MARKER } from "./report-threads.js";
 
 /** 要約の目印。どの依頼でも同じ文字列（共通「結果のコメントの印」・Q-S-039）。 */
 export const SUMMARY_MARK = "[slackbot-summary]";
@@ -39,8 +40,19 @@ export interface WorkItem {
   state(): RequestState;
   /** 依頼を終わりの状態に進める（終わりの状態からは戻さない）。 */
   finish(state: RequestState): void;
+  /**
+   * 報告スレッドの作業の前の指示（F8）なら、計画の修正か承認と、その計画へのリンク（計画のコメントか課題）。
+   * 計画の修正は今の計画、承認は承認した計画。followUpCommentUrl はその指示のコメント。
+   */
+  readonly report?: ReportWork | undefined;
   /** local の claude -p を止める指定（F5 の時間の上限。src/limit.ts が渡す）。 */
   readonly signal?: AbortSignal | undefined;
+}
+
+/** 報告スレッドの作業の前の指示（F8）の頼み方。 */
+export interface ReportWork {
+  readonly kind: "計画の修正" | "承認";
+  readonly planUrl: string;
 }
 
 /** F1 が受け付けた依頼（課題を立てて `対応中` にしたもの）を、F2 の依頼に写す。 */
@@ -68,7 +80,9 @@ export function workPrompt(item: WorkItem): string {
   const n = item.issue.number;
   const marker = resultMarker(item.channel.id, item.ts);
   const lines =
-    item.followUpCommentUrl === undefined
+    item.report !== undefined && item.followUpCommentUrl !== undefined
+      ? reportLines(repo, n, item.followUpCommentUrl, item.report)
+      : item.followUpCommentUrl === undefined
       ? [
           `作業のリポジトリ ${repo} の課題 #${n} を対応して、結果を課題にコメントしてください。`,
           `対応する範囲は、課題 #${n} の本文の依頼だけです。この後に課題に付いた別の依頼のコメントには対応しないでください。`,
@@ -78,10 +92,33 @@ export function workPrompt(item: WorkItem): string {
           `対応する範囲は、この続きの依頼のコメントだけです。この後に課題に付いた別の依頼のコメントには対応しないでください。`,
         ];
   lines.push(
+    "作業フォルダの AGENTS.md が存在する場合は参照し、適用される作業ルールを確認してください。",
     `結果のコメントには、この依頼の印 ${marker} をそのまま書いてください。`,
     `結果のコメントには、前後の空白を除くと ${SUMMARY_MARK} だけの行を書き、その次の行から結果の要約を 3 行で書いてください。`,
   );
   return `${lines.join("\n")}\n`;
+}
+
+/**
+ * 報告スレッドの作業の前の指示（F8 の入出力）の頼み文の行。
+ * 計画の修正: 今の計画を読み、指示に沿って直した計画の全文を、計画の目印を付けて課題に 1 件書くことだけを頼み、文書の編集を頼まない。
+ * 指示が曖昧なら、計画を書かずに質問のコメントを書くよう頼む。
+ * 承認: 承認した計画へのリンクを含め、その計画に沿って対応するよう頼む。
+ */
+function reportLines(repo: string, n: number, commentUrl: string, report: ReportWork): string[] {
+  if (report.kind === "計画の修正") {
+    return [
+      `作業のリポジトリ ${repo} の課題 #${n} の今の計画 ${report.planUrl} を読み、課題に付いた計画の修正の依頼のコメント ${commentUrl} に沿って計画を直してください。`,
+      `直した計画の全文を、課題に 1 件のコメントとして書くことだけをしてください。ファイル・文書は編集しないでください。`,
+      `直した計画のコメントには、前後の空白を除くと ${PLAN_MARKER} だけの行を書いてください。`,
+      `依頼が曖昧で計画を直せないときは、計画を書かずに、質問を課題に 1 件のコメントとして書いてください（${PLAN_MARKER} の行は書かないでください）。`,
+      `対応する範囲は、この計画の修正の依頼のコメントだけです。この後に課題に付いた別の依頼のコメントには対応しないでください。`,
+    ];
+  }
+  return [
+    `作業のリポジトリ ${repo} の課題 #${n} を、承認した計画 ${report.planUrl} に沿って対応して、結果を課題にコメントしてください。承認のコメントは ${commentUrl} です。`,
+    `対応する範囲は、この承認した計画だけです。この後に課題に付いた別の依頼のコメントには対応しないでください。`,
+  ];
 }
 
 /** 依頼が `失敗した` で終わったときの文（P-2・Q-S-059）。スレッドには課題へのリンクを足し、課題にはリンクを除いて書く。 */

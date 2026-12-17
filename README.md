@@ -3,7 +3,7 @@ Slack の依頼を、チャンネルごとの GitHub リポジトリの課題に
 
 リポジトリの URL だけを指定して導入する場合は、最初に [導入ガイド](docs/INSTALL.md) を参照し、その手順に従ってインストールと初期設定を進める。
 
-bot は依頼を課題に変えて Claude Code に渡すだけで、作業の中身を持たない。作業のしかたと許す操作は、作業のリポジトリのハーネス（`CLAUDE.md`・スキル・権限の設定）で決まる。
+bot は依頼を課題に変えて Claude Code に渡すだけで、作業の中身を持たない。作業のしかたと許す操作は、作業のリポジトリのハーネス（`AGENTS.md`・スキル・権限の設定）で決まる。
 
 bot には 2 つの形がある。どちらか、または両方を使う（別々の Slack のアプリにする）。
 
@@ -42,10 +42,10 @@ bot には 2 つの形がある。どちらか、または両方を使う（別�
 | --- | --- |
 | 依頼 | 設定したチャンネルで、スレッドの外で bot にメンションした発言（Q-R-013） |
 | 続きの依頼 | 依頼のスレッドで bot にメンションした発言。同じ課題に続きの依頼としてコメントする（Q-R-006） |
-| 課題 | bot が Slack の依頼から立てた GitHub の Issue。人が立てた Issue は含まない（Q-R-011） |
+| 課題 | bot が Slack の依頼から立てた GitHub の Issue（Q-R-011）と、報告スレッドの親投稿がリンクする Issue（Q-R-033）。それ以外の人が立てた Issue は含まない |
 | 結果のコメント | bot が Claude Code に対応を頼むときに指定した印を付けた、課題のコメント。作業の途中の確認事項を含む（Q-R-015・Q-R-020）。クラウドの形では、作業（claude-code-action）が書いたコメントに限り、ほかの人が同じ印を付けたコメントは含まない（Q-S-067） |
 | 作業のリポジトリ | チャンネルに対応する GitHub のリポジトリ |
-| ハーネス | 作業のリポジトリに置き、作業のしかたを決めるもの（CLAUDE.md・スキル・権限の設定）。bot のコードは作業の中身を持たない。PC の形とクラウドの形で同じものを使う（Q-R-025） |
+| ハーネス | 作業のリポジトリに置き、作業のしかたを決めるもの（AGENTS.md・スキル・権限の設定）。bot のコードは作業の中身を持たない。PC の形とクラウドの形で同じものを使う（Q-R-025） |
 | チャンネルの設定 | チャンネルの ID ごとに、作業のリポジトリ（owner/name）・実行の方法・PC の形の作業フォルダを書いた設定ファイル（例: channels.yml）。クラウドの形では実行の方法と作業フォルダを書かない（Q-R-018） |
 | 実行の方法 | PC の形で、Claude Code に課題を対応させる方法。cloud（claude --cloud で Claude Code on the web のセッションを作る）か local（作業フォルダで claude -p を実行する）のどちらか。クラウドの形では書かない（Q-R-018） |
 | 作業フォルダ | PC の形で claude -p か claude --cloud を実行するフォルダ（Q-S-029）。作業のリポジトリを clone したフォルダに限る（Q-R-014） |
@@ -54,6 +54,8 @@ bot には 2 つの形がある。どちらか、または両方を使う（別�
 | PC の形 | bot を利用者の PC で動かす形（Issue #1）。Slack とは Socket Mode でつなぎ、実行の方法（cloud か local）で Claude Code に対応を頼む。PC が止まっている間は依頼を受けない |
 | クラウドの形 | 受付を Cloudflare Workers、作業を作業のリポジトリの GitHub Actions に分けて、PC を起動しておかなくても依頼を受ける形（Issue #2） |
 | 確認事項 | Claude Code が作業の途中で課題にコメントする、利用者の返事（承認など）を待つ事柄。スレッドの返信で答える（Issue #2・Q-R-020） |
+| 定期処理 | bot の外で動き、作業のリポジトリに Issue を立て、その題とリンクを書いた親投稿で Slack に知らせるプログラム（Q-R-029・Q-R-030）。中身はこの仕様で決めない（Issue #220） |
+| 報告スレッド | 親投稿に、チャンネルの作業のリポジトリの課題へのリンクがちょうど 1 つあるスレッド（誰が書いたかは見ない。Q-R-044）。ふつうは定期処理が課題の題とリンクを書く（Q-R-029・Q-R-030）。1 件の課題に 1 本だけで、最初に指示を受けたものとする（Q-R-045）。bot はここでメンションされたときだけ反応し、計画の修正と承認を受ける（Issue #220） |
 
 Slack と GitHub の画面で出てくる言葉:
 
@@ -157,7 +159,9 @@ npx github:spin-dd/slackbot init
 
 1. <https://api.slack.com/apps> を開き、「Create New App」→「From an app manifest」を選ぶ。
 2. 使うワークスペースを選び、「YAML」のタブにリポジトリの [`slack-manifest.yml`](slack-manifest.yml) の中身を貼って「Next」→「Create」を押す。
-   Socket Mode で `app_mention`（bot へのメンション）を受け、bot の権限が `app_mentions:read`・`chat:write`・`channels:read`・`groups:read` だけのアプリができる。
+   Socket Mode で `app_mention`（bot へのメンション）を受け、bot の権限が `app_mentions:read`・`chat:write`・`channels:read`・`groups:read`・`channels:history`・`groups:history` だけのアプリができる。
+   `channels:history`（公開のチャンネル）・`groups:history`（非公開のチャンネル）は、定期処理の報告スレッドで指示を受けるときに親投稿を読むのに使う（実行の方法が `local` のチャンネルだけ）。
+   前の版の manifest でアプリを作ってあれば、manifest を貼り直してアプリを入れ直す（下の 4 の「Install App」）。
 3. アプリのトークンを取る: 左の「Basic Information」→「App-Level Tokens」→「Generate Token and Scopes」で、名前を付け、スコープに `connections:write` を足して「Generate」を押す。
    出た `xapp-` で始まる値を、`~/.config/slackbot/.env` の `SLACK_APP_TOKEN` に書く。
 4. bot のトークンを取る: 左の「Install App」→「Install to <ワークスペース>」→「許可する」を押す。
@@ -268,11 +272,20 @@ channels:
 - チャンネルの ID と作業のリポジトリを 1 対 1 で書く。2 つのチャンネルに同じ作業フォルダは書けない。
 - 作業フォルダは作業のリポジトリを clone したフォルダに限る（remote の `origin` が作業のリポジトリを指す）。実行の方法 `cloud` のチャンネルにも書く。
 
+## インストール済みのボットの更新
+
+公開タグを指定して `spin-slackbot update v0.2.0` を実行する。更新コマンドが無いバージョンからは、`npm install -g github:spin-dd/slackbot#v0.2.0` を実行する。どちらも設定フォルダをそのまま使用する。
+
+- 手動で起動中の場合は、依頼の完了後に Ctrl-C で停止し、`spin-slackbot start` で起動する。
+- macOS の常駐版にその場で反映する場合は、依頼の完了後に `spin-slackbot service uninstall` と `spin-slackbot service install` を順に実行する。
+- 既存の Issue の報告スレッドを使用する場合は、[PC の形の導入](#pc-の形の導入)の手順に沿って同じ Slack アプリに履歴の権限を追加し、再承認する。
+- クラウドの形では、受付を更新する場合に更新後のパッケージで `spin-slackbot cloud deploy` を実行する。
+
 ## ハーネスの書き方の例
 
 作業のしかたと許す操作は、作業のリポジトリに置いたハーネスで決まる。bot は権限を広げる指定を渡さない。
 
-`CLAUDE.md` の例:
+`AGENTS.md` の例:
 
 ```markdown
 # 作業の決まり

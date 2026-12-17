@@ -167,3 +167,21 @@ export interface RunOptions {
   onSpawn?: (pid: number) => void;
   processGroup?: boolean;
 }
+
+// ---- F8 報告スレッドの指示（#220）が足す口の決まり。上の塊を書き換えずに末尾に別の塊で置く。----
+
+/** Slack から読んだ発言 1 件。 */
+export interface SlackPost {
+  /** 発言の本文（Slack の書式のまま。リンクは `<URL>` か `<URL|文>` の形）。 */
+  text: string;
+}
+
+/**
+ * 上の SlackClient に足す項目（同じ名前の interface は 1 つに合わさる）。
+ * readMessage はチャンネルの発言 1 件（チャンネルの ID と発言の時刻）を読む——F8 がスレッドの親投稿を読む
+ * （本物は conversations.history。公開のチャンネルは channels:history、非公開のチャンネルは groups:history の権限が要る）。
+ * 読めなければ（権限が無い・発言が無い・届かない）投げる。
+ */
+export interface SlackClient {
+  readMessage(channel: string, ts: string): Promise<SlackPost>;
+}

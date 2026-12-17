@@ -18,6 +18,7 @@ import { redact, redactingLogger, secretValues } from "./redact.js";
 import { resultItemFromRequest } from "./followup.js";
 import { ResultReturner, type ResultItem } from "./result.js";
 import { SLACK_TOKEN_REJECTED, SocketMode, createSlackWebClient, type WebSocketFactory } from "./slack-real.js";
+import { ReportThreadIndex, reportThreadsPath } from "./report-threads.js";
 import { ThreadIndex, threadsPath } from "./threads.js";
 import { Worker } from "./work.js";
 
@@ -219,21 +220,27 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
     const worker = new Worker(limiter.workerDeps(), logger);
     // F4: 課題を立てたスレッドの記録（再起動の後も、スレッドの続きの依頼を同じ課題に結ぶ）。
     const threads = await ThreadIndex.open(openFile(threadsPath(deps.store.dir)), logger);
+    // F8: 報告スレッドと課題の紐づけの記録（再起動の後も、紐づけと作業の前か後かを保つ）。
+    const reportThreads = await ReportThreadIndex.open(openFile(reportThreadsPath(deps.store.dir)), logger);
     // 受付の gh だけを別のプロセスグループで起こす（#89）。ほかの口（Slack・F2・F3・F5・依頼の記録）は botDeps のまま。
     const acceptDeps: Deps = { ...botDeps, github: createGitHub(ownGroup(proc)) };
     const rx = new Receiver(acceptDeps, { botUserId, allowedUsers: settings.allowedUsers, channels: settings.channels }, deps.clock.now(), logger, {
       threads,
+      reportThreads,
       issueWritten: (request) => journal.working(request),
       startWork: (request) => {
         // F1・F4 の返信の後なので、課題へのリンクは返信が届かなかったときだけ結果の返信に付く。
         // 続きの依頼もスレッドの親に返すよう、F4 の写し（src/followup.ts）を使う。
-        const item = resultItemFromRequest(request, finish);
+        // F8: 計画の修正の結果のコメントが計画のコメントなら、受付が紐づけの記録に足す（今の計画になる）。
+        const item = resultItemFromRequest(request, finish, (r, comment) => receiver?.reportResult(r, comment));
         resultItems.set(itemKey(item.channel.id, item.ts), item);
         void journal.working(request);
         limiter.start(worker, item);
         returner.watch(item).catch((error: unknown) => logger.log(`結果を見張れなかった: channel=${item.channel.id} ts=${item.ts}（${errorText(error)}）`));
       },
       refusal: (channel) => limiter.refusal(channel) ?? leftovers.refusal(channel),
+      // F8: 承認が「計画が変わった」で `断った`（計画を読み直せずに `失敗した`）とき、依頼の記録から外す。
+      finished: (request, state) => finish(request, state),
     });
     receiver = rx;
 
