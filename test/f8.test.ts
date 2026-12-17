@@ -22,7 +22,7 @@ import { PLAN_MARKER, ReportThreadIndex, hasPlanMarker, issueLinks, reportThread
 import { NOT_STOPPED_REPLY } from "../src/limit.js";
 import { ResultReturner } from "../src/result.js";
 import { SUMMARY_MARK, Worker, resultMarker, workPrompt } from "../src/work.js";
-import { createSlackWebClient, mentionFromEnvelope } from "../src/slack-real.js";
+import { createSlackWebClient, mentionFromEnvelope, messageFromEnvelope } from "../src/slack-real.js";
 import type { HttpClient, HttpRequest, HttpResponse } from "../src/check.js";
 import { ThreadIndex } from "../src/threads.js";
 import { FakeClock, FakeProcessRunner, FakeSlack } from "./fakes.js";
@@ -1598,4 +1598,66 @@ test("F8-84: 承認の作業が結果を返した後にメンションせずに�
   assert.ok(prompt.includes("対応する範囲は、この続きの依頼のコメントだけ"), prompt);
   assert.ok(!prompt.includes(c), "今の計画を書き足さない");
   assert.ok(!prompt.includes(previous), "前の結果を書き足さない");
+});
+
+test("F8-85: 作業の前に許可リストの人が Slack のアプリ経由で自分の名義で「OK」と返信すると（発言の知らせに bot_id が付く）、メンバー ID が許可リストにあるので承認として受け付ける", async () => {
+  const t = await reportThread();
+  // Socket Mode は bot_id を受付に渡さない（形を写すだけ）——見分けはメンバー ID だけで決まる。
+  const envelope = {
+    type: "events_api",
+    envelope_id: "e1",
+    payload: { event: { type: "message", channel_type: "channel", channel: "C0B", user: "U1", bot_id: "B0APP", text: "OK", ts: freshTs(), thread_ts: THREAD_A } },
+  };
+  const event = messageFromEnvelope(envelope) as MentionEvent;
+  assert.equal(await t.receiver.handleMention(event), "承認を書いた");
+  assert.equal(t.started.at(-1)?.report?.kind, "承認");
+});
+
+test("F8-86: 紐づけていない雑談のスレッドで、メンションの無い返信「メモ」に何も書かなかった後、その返信を書き換えて bot へのメンションと「OK」を足しても、何もせず何も書かない", async () => {
+  for (const via of ["message_changed", "app_mention"] as const) {
+    const t = await setup();
+    parent(t.slack, THREAD_A, "今日のお昼どうする？");
+    const memo = reply(THREAD_A, "メモ");
+    assert.equal(await t.receiver.handleMention(memo), "通常返信の対象外", via);
+    // 書き換えの知らせは種類が message_changed。書き換えで届く app_mention は元の発言と同じ時刻。
+    const edited: MentionEvent =
+      via === "message_changed" ? { ...memo, text: "<@UBOT> OK", subtype: "message_changed" } : { channel: memo.channel, user: memo.user, text: "<@UBOT> OK", ts: memo.ts, threadTs: THREAD_A };
+    assert.notEqual(await t.receiver.handleMention(edited), "承認を書いた", via);
+    assert.deepEqual(t.slack.posted, [], `${via}: 何も書かない`);
+    assert.equal(t.proc.calls.length, 0, `${via}: GitHub に何もしない`);
+  }
+});
+
+test("F8-87: 紐づけていない、親投稿に課題 #N へのリンクが 1 つのスレッドで Slack が親投稿の読み取りに失敗を返すと（権限の不足でない）、メンションの返信には課題に書かず紐づけず失敗の文を返し、次のメンションで読み直す", async () => {
+  const slack = new FakeSlack();
+  parent(slack, THREAD_A, `定期処理 ${LINK_N}`);
+  const read = slack.readMessage.bind(slack);
+  let failing = true;
+  slack.readMessage = async (channel, ts) => {
+    if (failing) throw new Error("ratelimited");
+    return read(channel, ts);
+  };
+  const t = await setup({ slack });
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここを直して")), "報告スレッドを読めなかった");
+  assert.deepEqual(t.slack.posted, [{ channel: "C0B", threadTs: THREAD_A, text: REPLIES.reportFailed }]);
+  assert.deepEqual(t.proc.writes(), []);
+  assert.equal(t.reportThreads.find("C0B", THREAD_A), undefined);
+  assert.equal(t.receiver.requests().at(-1)?.state, "失敗した");
+  failing = false;
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここを直して")), "計画の修正を書いた");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.issue.number, N);
+});
+
+test("F8-88: 作業の前に許可リストの人が Slack のアプリ経由で自分の名義で「OK」と返信すると（種類が bot_message で、メンバー ID が付く）、承認として受け付ける", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "OK", { subtype: "bot_message" })), "承認を書いた");
+  assert.equal(t.started.at(-1)?.report?.kind, "承認");
+});
+
+test("F8-89: 作業の前に、発言した人のメンバー ID が付いていない発言（種類 bot_message）で「OK」が届いても、bot の発言として何もせず何も書かない", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "OK", { user: undefined, subtype: "bot_message" })), "通常返信の対象外");
+  assert.deepEqual(t.slack.posted, []);
+  assert.deepEqual(t.slack.reads, []);
+  assert.equal(t.proc.calls.length, 0);
 });

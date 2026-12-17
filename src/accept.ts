@@ -51,8 +51,11 @@ export interface MentionEvent {
 /** 受付の中で付ける印: メンションの無い報告スレッドの返信（F8・Issue #225・Q-R-050）。 */
 type IncomingEvent = MentionEvent & { source?: "threadReply" };
 
-/** 発言の知らせのうち、人が書いた新しい発言とする種類（subtype なし・ファイルつき・チャンネルにも送った。F8 の入出力）。 */
-const NEW_MESSAGE_SUBTYPES: ReadonlySet<string | undefined> = new Set([undefined, "file_share", "thread_broadcast"]);
+/**
+ * 発言の知らせのうち、新しい発言とする種類（subtype なし・ファイルつき・チャンネルにも送った・アプリ経由の `bot_message`。F8 の入出力）。
+ * `bot_message` は発言した人のメンバー ID が付いていれば人の発言と同じく許可リストで見る（Q-S-082）。メンバー ID が無ければ bot の発言。
+ */
+const NEW_MESSAGE_SUBTYPES: ReadonlySet<string | undefined> = new Set([undefined, "file_share", "thread_broadcast", "bot_message"]);
 
 export interface Logger {
   log(line: string): void;
