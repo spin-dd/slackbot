@@ -2,8 +2,8 @@
 // 依頼文・課題の題と本文の作り方は PC の形の F1（docs/v1/spec/request.md）と同じにする。PC の形の src/accept.ts の写しで、
 // 受付は Worker の型で検査する（node の型を持てない）ので src/accept.ts を読み込まない。2 つが同じ値を返すことは test/worker/text.test.ts が見る。
 
-/** 要約の目印。どの依頼でも同じ文字列（共通「結果のコメントの印」・Q-S-039。PC の形の src/work.ts と同じ）。 */
-export const SUMMARY_MARK = "[slackbot-summary]";
+/** 要約の目印。どの依頼でも同じ文字列で、Markdown の見出しとして画面に見える（共通「結果のコメントの印」・Q-S-039・Q-R-048。PC の形の src/work.ts と同じ）。 */
+export const SUMMARY_MARK = "### 結果の要約";
 
 export const TITLE_PREFIX = "Slack からの依頼: ";
 /** 題の長さの上限（コードポイントの数。F1 の「境界の細部」）。 */
@@ -79,7 +79,7 @@ export function resultMarker(channelId: string, ts: string): string {
 }
 
 /**
- * 作業を頼むコメント。`@claude`・課題の番号・その依頼の印・3 行の要約の書き方・続きの依頼のコメントへのリンク・対応する範囲を限る文だけで組み、依頼文を含めない
+ * 作業を頼むコメント。`@claude`・課題の番号・その依頼の印・要約の書き方・続きの依頼のコメントへのリンク・対応する範囲を限る文だけで組み、依頼文を含めない
  * （共通「許す操作」・Q-S-042。PC の形の頼み文と同じ文）。`@claude` はこのコメントの先頭の 1 つだけ。
  */
 export function workComment(issueNumber: number, marker: string, followUpCommentUrl?: string): string {
@@ -98,8 +98,9 @@ export function workComment(issueNumber: number, marker: string, followUpComment
   return [
     ...scope,
     "作業フォルダの AGENTS.md が存在する場合は参照し、適用される作業ルールを確認してください。",
-    `結果のコメントには、この依頼の印 ${marker} をそのまま書いてください。`,
-    `結果のコメントには、前後の空白を除くと ${SUMMARY_MARK} だけの行を書き、その次の行から結果の要約を 3 行で書いてください。`,
+    // 結果のコメントの書き方（最後に要約の目印と最大 3 項目の箇条書き、最後の 1 行に印。Q-R-047・Q-R-048）。PC の形の src/work.ts の resultFormatLines と同じ文。
+    `結果のコメントの最後に、前後の空白を除くと ${SUMMARY_MARK} だけの行を書き、その次の行から結果の要約を最大 3 項目の箇条書き（1 項目 1 行、行頭は「- 」）で書いてください。`,
+    `結果のコメントの最後の 1 行には、この依頼の印 ${marker} をそのまま書いてください。`,
     "",
   ].join("\n");
 }

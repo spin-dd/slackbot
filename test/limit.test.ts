@@ -186,7 +186,7 @@ test("F5-26: Slack への返信が失敗しても、課題には「打ち切っ�
 test("F5-11: 対応を頼んでから 59 秒の時刻に結果のコメントが付き、bot が見つけたのが 62 秒でも、打ち切らずに結果を返す", async () => {
   const s = await setup([CLOUD_A]);
   await s.mention(CLOUD_A, 1);
-  const body = `${resultMarker("C0A", ts(1))}\n[slackbot-summary]\nなおした`;
+  const body = `### 結果の要約\n- なおした\n${resultMarker("C0A", ts(1))}`;
   s.proc.ghView = () => commentsJson([{ body, createdAt: at(59) }]);
   await s.clock.advanceTo(START, 60_000);
   await s.clock.sleepPC(1_000); // 1 秒スリープし、見張りの待ち（残り 1 秒）は戻った後に起きる——壁の時計で 62 秒の時点
@@ -525,7 +525,7 @@ test("止める指定: local の claude -p には止める指定が渡り、clou
   await s.mention({ id: "C0C", repo: "o/c", mode: "cloud", workdir: "/w/o-c" }, 2);
   const [local, cloud] = s.proc.claudeCalls();
   assert.ok(local!.options?.signal instanceof AbortSignal);
-  assert.deepEqual(local!.args, ["-p"]);
+  assert.deepEqual(local!.args, ["-p", "--output-format", "json"]);
   assert.equal(cloud!.options?.signal, undefined);
   assert.ok(s.proc.calls.filter((c) => c.command === "gh").every((c) => c.options?.signal === undefined));
 });

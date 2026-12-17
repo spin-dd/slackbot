@@ -18,6 +18,7 @@ import {
   RESULT_REPLY_LIMIT,
   ResultReturner,
   codePoints,
+  escapeSummaryLines,
   resultHeadline,
   resultReplyText,
   summaryLines,
@@ -149,7 +150,16 @@ const unescapedRef = (text: string) =>
 /** `<` に見える字の直後の URL の scheme の `:` が逃がされていないか（#177。`\\<https://a|b>` は Slack で文字 `b`・行き先 `a` のリンクになる）。 */
 const unescapedScheme = (text: string) =>
   [...text.matchAll(/(\\*)(<|&lt;)[A-Za-z][A-Za-z0-9+.-]*:/g)].some((m) => m[1]!.length % 2 === (m[2] === "<" ? 1 : 0));
-const withMark = (...summary: string[]) => body(`結果です ${MARKER}`, SUMMARY_MARK, ...summary);
+/** 頼み文のとおりの結果のコメント: 本文・要約の目印・箇条書きの項目・最後の 1 行に印（Q-R-047・Q-R-048）。 */
+const withMark = (...summary: string[]) => body("結果です", SUMMARY_MARK, ...bullets(...summary), MARKER);
+/** 項目の行（行頭の `- `）。 */
+const bullets = (...items: string[]) => items.map((i) => `- ${i}`);
+/** 返信の要約の項目の行（1 行目と空行の後に 1 行ずつ）。 */
+const replyItems = (text: string) => {
+  const i = text.indexOf("\n\n");
+  return i < 0 ? [] : text.slice(i + 2).split("\n");
+};
+const HEAD1 = `**作業結果** · [GitHub の結果コメント](${URL1})`;
 const network = () => new Error("つながらない");
 
 test("F3-1: 印の付いたコメントが付くと、スレッドにリンクと要約が返り、依頼が `結果を返した` になる", async () => {
@@ -162,8 +172,8 @@ test("F3-1: 印の付いたコメントが付くと、スレッドにリンク�
   assert.equal(m.channel, LOCAL.id);
   assert.equal(m.threadTs, TS);
   assert.equal(m.format, "markdown");
-  assert.equal(m.text, resultReplyText(resultHeadline(URL1), ["一", "二", "三"]));
-  assert.ok(m.text.startsWith(`結果: [${URL1}](${URL1})`));
+  assert.equal(m.text, resultReplyText(resultHeadline(URL1), bullets("一", "二", "三")));
+  assert.equal(m.text, `${HEAD1}\n\n- 一\n- 二\n- 三`);
   assert.deepEqual(finished, [{ ts: TS, state: "結果を返した" }]);
 });
 
@@ -219,11 +229,11 @@ test("F3-6: 依頼 1 を打ち切り続きの依頼 2 が対応中のとき、�
   assert.equal(slack.posted.length, 0);
 });
 
-test("F3-7: 要約の目印の行の後に空でない行が 1 行だけなら、リンクとその 1 行だけを返す", async () => {
-  assert.deepEqual(summaryLines(body("前", SUMMARY_MARK, "", "ただ 1 行", "   ")), ["ただ 1 行"]);
-  const { slack, returner } = setup(() => commentsOut([{ body: withMark("ただ 1 行"), url: URL1 }]));
+test("F3-7: 要約の目印の行の後に箇条書きの行が 1 つだけなら、リンクとその 1 項目だけを返す", async () => {
+  assert.deepEqual(summaryLines(body("前", SUMMARY_MARK, "", "- ただ 1 項目", "   ")), ["- ただ 1 項目"]);
+  const { slack, returner } = setup(() => commentsOut([{ body: withMark("ただ 1 項目"), url: URL1 }]));
   await returner.poll(makeItem());
-  assert.equal(slack.posted[0]!.text, resultReplyText(resultHeadline(URL1), ["ただ 1 行"]));
+  assert.equal(slack.posted[0]!.text, `${HEAD1}\n\n- ただ 1 項目`);
 });
 
 test("F3-8: 結果のコメントの本文が空なら、リンクだけを返す", async () => {
@@ -249,16 +259,24 @@ test("F3-9: Slack への返信が 1 回目に失敗したら、送り直して 1
 });
 
 test("F3-10: 確認事項として印の付いたコメントも、リンクと要約が返り、依頼が `結果を返した` になる", async () => {
-  const question = body(`確認させてください ${MARKER}`, SUMMARY_MARK, "本番のデータを消してよいですか", "はいなら課題に書いてください", "以上");
+  const question = body("確認させてください", SUMMARY_MARK, "- 本番のデータを消してよいですか", "- はいなら課題に書いてください", "- 以上", MARKER);
   const { slack, returner } = setup(() => commentsOut([{ body: question, url: URL1 }]));
   const item = makeItem();
   assert.equal(await returner.poll(item), "返した");
   assert.equal(item.current, "結果を返した");
-  assert.ok(slack.posted[0]!.text.includes("本番のデータを消してよいですか"));
+  assert.equal(slack.posted[0]!.text, `${HEAD1}\n\n- 本番のデータを消してよいですか\n- はいなら課題に書いてください\n- 以上`);
 });
 
-test("F3-11: 目印の後が空行と見出しの行なら、空行を飛ばし、見出しを含めた空でない先頭 3 行を返す", () => {
-  assert.deepEqual(summaryLines(body(SUMMARY_MARK, "", "## まとめ", "一", "二", "三")), ["## まとめ", "一", "二"]);
+test("F3-11: 目印の後が空行と「- A」「- B」で、その後に見出しの行と「- C」があれば、空行を飛ばし、見出しの行で要約を終えて「A」「B」を返す", async () => {
+  const b = body(`結果です ${MARKER}`, SUMMARY_MARK, "", "- A", "- B", "## 見出し", "- C");
+  assert.deepEqual(summaryLines(b), ["- A", "- B"]);
+  // 文の行（箇条書きでも空白だけでもない行）でも終える。
+  assert.deepEqual(summaryLines(body(SUMMARY_MARK, "- A", "続きの文", "- B")), ["- A"]);
+  // 目印の直後が箇条書きでない行なら、要約は無い。
+  assert.deepEqual(summaryLines(body(SUMMARY_MARK, "## まとめ", "- A")), []);
+  const { slack, returner } = setup(() => commentsOut([{ body: b, url: URL1 }]));
+  await returner.poll(makeItem());
+  assert.equal(slack.posted[0]!.text, `${HEAD1}\n\n- A\n- B`);
 });
 
 test("F3-12: bot が知っている SLACK_BOT_TOKEN の値は伏せ、/etc/hosts はそのまま返す", async () => {
@@ -348,20 +366,29 @@ test("F3-29: GitHub がコメントの読み取りに 30 秒応えなかった�
   assert.ok(clock.now().getTime() - START.getTime() >= 30_000);
 });
 
-test("F3-15: 先頭に別の見出しと区切りの線があっても、目印の後の 3 行が要約になる", () => {
-  const b = body("### Claude finished @someone's task", "", "---", "", "作業しました", SUMMARY_MARK, "一", "二", "三");
-  assert.deepEqual(summaryLines(b), ["一", "二", "三"]);
+test("F3-15: 先頭に別の見出しと区切りの線があっても、目印の後の 3 項目が要約になる", async () => {
+  const b = body("### Claude finished @someone's task", "", "---", "", "作業しました", SUMMARY_MARK, "- 一", "- 二", "- 三", MARKER);
+  assert.deepEqual(summaryLines(b), ["- 一", "- 二", "- 三"]);
+  const { slack, returner } = setup(() => commentsOut([{ body: b, url: URL1 }]));
+  await returner.poll(makeItem());
+  assert.equal(slack.posted[0]!.text, `${HEAD1}\n\n- 一\n- 二\n- 三`);
 });
 
 test("F3-16: 要約の目印が無ければ、要約を付けずにリンクだけを返す", async () => {
-  assert.deepEqual(summaryLines(body(`結果 ${MARKER}`, "一", "二", "三")), []);
-  const { slack, returner } = setup(() => commentsOut([{ body: body(`結果 ${MARKER}`, "一", "二", "三"), url: URL1 }]));
+  assert.deepEqual(summaryLines(body(`結果 ${MARKER}`, "- 一", "- 二", "- 三")), []);
+  // 古い目印 `[slackbot-summary]` も目印でない。
+  assert.deepEqual(summaryLines(body(`結果 ${MARKER}`, "[slackbot-summary]", "- 一")), []);
+  const { slack, returner } = setup(() => commentsOut([{ body: body(`結果 ${MARKER}`, "- 一", "- 二", "- 三"), url: URL1 }]));
   await returner.poll(makeItem());
   assert.equal(slack.posted[0]!.text, resultHeadline(URL1));
 });
 
-test("F3-17: 目印の行が 2 つあれば、1 つ目の後の「A」と 2 つ目の後の「B」「C」を返す（2 つ目の目印は数えない）", () => {
-  assert.deepEqual(summaryLines(body(SUMMARY_MARK, "A", SUMMARY_MARK, "B", "C", "D")), ["A", "B", "C"]);
+test("F3-17: 目印の行が 2 つあり、1 つ目の後に「- A」、2 つ目の後に「- B」「- C」があれば、「A」「B」「C」を返す（2 つ目の目印は数えない）", async () => {
+  const b = body(`結果 ${MARKER}`, SUMMARY_MARK, "- A", SUMMARY_MARK, "- B", "- C", "- D");
+  assert.deepEqual(summaryLines(b), ["- A", "- B", "- C"]);
+  const { slack, returner } = setup(() => commentsOut([{ body: b, url: URL1 }]));
+  await returner.poll(makeItem());
+  assert.equal(slack.posted[0]!.text, `${HEAD1}\n\n- A\n- B\n- C`);
 });
 
 test("F3-18: 最後の行が要約の目印の行なら、要約を付けずにリンクだけを返す", async () => {
@@ -371,9 +398,18 @@ test("F3-18: 最後の行が要約の目印の行なら、要約を付けずに�
   assert.equal(slack.posted[0]!.text, resultHeadline(URL1));
 });
 
-test("F3-19: 前後に空白のある `  [slackbot-summary]  ` の行も目印として扱う", () => {
-  assert.deepEqual(summaryLines(body("結果", `  ${SUMMARY_MARK}  `, "一", "二", "三")), ["一", "二", "三"]);
-  assert.deepEqual(summaryLines(body("結果", `\t${SUMMARY_MARK}\r`, "一")), ["一"]);
+test("F3-19: 前後に空白のある `  ### 結果の要約  ` の行も目印として扱い、3 項目を返す", async () => {
+  assert.equal(SUMMARY_MARK, "### 結果の要約");
+  const b = body(`結果 ${MARKER}`, `  ${SUMMARY_MARK}  `, "- 一", "- 二", "- 三");
+  assert.deepEqual(summaryLines(b), ["- 一", "- 二", "- 三"]);
+  assert.deepEqual(summaryLines(body("結果", `\t${SUMMARY_MARK}\r`, "  - 一  ")), ["- 一"]);
+  // 見出しの段が違う行・後ろに文字のある行は目印でない。
+  for (const other of ["## 結果の要約", "#### 結果の要約", "### 結果の要約です", "###結果の要約"]) {
+    assert.deepEqual(summaryLines(body(other, "- 一")), [], other);
+  }
+  const { slack, returner } = setup(() => commentsOut([{ body: b, url: URL1 }]));
+  await returner.poll(makeItem());
+  assert.equal(slack.posted[0]!.text, `${HEAD1}\n\n- 一\n- 二\n- 三`);
 });
 
 test("F3-20: 要約の `a < b && **太字**` は、Markdown として渡し、`<`・`&` を書いたとおりに見せる形で、`**` は Slack の整形に任せる", async () => {
@@ -381,8 +417,7 @@ test("F3-20: 要約の `a < b && **太字**` は、Markdown として渡し、`<
   await returner.poll(makeItem());
   const m = slack.posted[0]!;
   assert.equal(m.format, "markdown");
-  const line = m.text.split("\n\n")[1];
-  assert.equal(line, "a &lt; b \\&\\& **太字**");
+  assert.deepEqual(replyItems(m.text), ["- a &lt; b \\&\\& **太字**"]);
   // 本物の Slack がどう見せるかは、ここでは確かめられない（計画の「この周で証明できないもの」の BLOCKED）。
 });
 
@@ -401,10 +436,10 @@ test("F3-30: 要約の Slack のリンクの書き方 `<https://…|文字>`・`
   );
   await returner.poll(makeItem());
   const text = slack.posted[0]!.text;
-  assert.deepEqual(text.split("\n\n").slice(1), [
-    "&lt;https\\://example.com|https://github.com/o/r/pull/1> を見て",
-    "&lt;mailto\\:a@example.com|https://github.com/o/r> と &lt;http\\://example.com> と &lt;Slack+1.x-y\\:z>",
-    "`\\<https\\://example.com|x>` と **&lt;tel\\:123|y>**",
+  assert.deepEqual(replyItems(text), [
+    "- &lt;https\\://example.com|https://github.com/o/r/pull/1> を見て",
+    "- &lt;mailto\\:a@example.com|https://github.com/o/r> と &lt;http\\://example.com> と &lt;Slack+1.x-y\\:z>",
+    "- `\\<https\\://example.com|x>` と **&lt;tel\\:123|y>**",
   ]);
   assert.ok(!unescapedAngle(text) && !unescapedRef(text) && !unescapedScheme(text));
   // 本物の Slack がこの形を文字のまま見せるかは、ここでは確かめられない（計画の I5。BLOCKED）。
@@ -416,41 +451,93 @@ test("F3-20: scheme の形でない `<`（`a < b:c`・`<1:2>`・`<dir>`・`< htt
   );
   await returner.poll(makeItem());
   const text = slack.posted[0]!.text;
-  assert.deepEqual(text.split("\n\n").slice(1), [
-    "a &lt; b:c と &lt;1:2> と &lt;dir>",
-    "&lt; https://x と &lt;_a:b>",
-    "\\\\&lt;https\\://x|y>",
+  assert.deepEqual(replyItems(text), [
+    "- a &lt; b:c と &lt;1:2> と &lt;dir>",
+    "- &lt; https://x と &lt;_a:b>",
+    "- \\\\&lt;https\\://x|y>",
   ]);
   assert.ok(!unescapedAngle(text) && !unescapedScheme(text));
 });
 
-test("F3-21: `<!-- slackbot-summary -->` の行は目印でなく、要約を付けずにリンクだけを返す", async () => {
-  const b = body(`結果 ${MARKER}`, "<!-- slackbot-summary -->", "一", "二", "三");
+test("F3-21: `<!-- 結果の要約 -->` の行は目印でなく（`### 結果の要約` の行が無い）、要約を付けずにリンクだけを返す", async () => {
+  const b = body(`結果 ${MARKER}`, "<!-- 結果の要約 -->", "- 一", "- 二", "- 三");
   assert.deepEqual(summaryLines(b), []);
   const { slack, returner } = setup(() => commentsOut([{ body: b, url: URL1 }]));
   await returner.poll(makeItem());
   assert.equal(slack.posted[0]!.text, resultHeadline(URL1));
 });
 
+/** 頼み文の 4 つの形（新しい依頼・続きの依頼・報告スレッドの計画の修正・承認）。 */
+const FOLLOW = "https://github.com/o/r/issues/7#issuecomment-5";
+const PLAN = "https://github.com/o/r/issues/7#issuecomment-4";
+const promptItems = () => [
+  makeItem(),
+  makeItem({ followUpCommentUrl: FOLLOW }),
+  makeItem({ followUpCommentUrl: FOLLOW, report: { kind: "計画の修正", planUrl: PLAN } }),
+  makeItem({ followUpCommentUrl: FOLLOW, report: { kind: "承認", planUrl: PLAN } }),
+];
+
 test("F3-22: 頼み文が書かせる依頼の印と要約の目印に、HTML コメントと見えない文字が含まれない", () => {
-  const invisible = /[​-‏⁠-⁤﻿­͏᠎‪-‮⁦-⁩]/u;
-  for (const followUpCommentUrl of [undefined, "https://github.com/o/r/issues/7#issuecomment-5"]) {
-    const prompt = workPrompt(makeItem({ followUpCommentUrl }));
+  const invisible = /[\u200B-\u200F\u2060-\u2064\uFEFF\u00AD\u034F\u180E\u202A-\u202E\u2066-\u2069]/u;
+  for (const item of promptItems()) {
+    const prompt = workPrompt(item);
     assert.ok(!prompt.includes("<!--"));
+    assert.ok(!invisible.test(prompt), "頼み文に見えない文字が無い");
     assert.ok(prompt.includes(MARKER) && prompt.includes(SUMMARY_MARK));
     for (const s of [MARKER, SUMMARY_MARK]) {
       assert.ok(!s.includes("<!--"));
       assert.ok(!invisible.test(s));
-      assert.match(s, /^[\x21-\x7e ]+$/u, "印と目印は画面に見える ASCII の文字だけ");
     }
+    assert.match(MARKER, /^[\x21-\x7e ]+$/u, "印は画面に見える ASCII の文字だけ");
+    assert.equal(SUMMARY_MARK, "### 結果の要約", "目印は Markdown の見出しとして画面に見える");
   }
+});
+
+test("F3-33: 頼み文は、依頼の印を結果のコメントの最後の 1 行に書くことと、最後に `### 結果の要約` の行と最大 3 項目の箇条書きを書くことを頼む", () => {
+  for (const item of promptItems()) {
+    const lines = workPrompt(item).trimEnd().split("\n");
+    assert.ok(
+      lines.includes("結果のコメントの最後に、前後の空白を除くと ### 結果の要約 だけの行を書き、その次の行から結果の要約を最大 3 項目の箇条書き（1 項目 1 行、行頭は「- 」）で書いてください。"),
+      JSON.stringify(lines),
+    );
+    assert.equal(lines.at(-1), `結果のコメントの最後の 1 行には、この依頼の印 ${MARKER} をそのまま書いてください。`);
+    // 依頼文を含めず、要約を「3 行で」と頼む古い文を残さない。
+    assert.ok(!lines.some((l) => l.includes("3 行で")));
+  }
+});
+
+test("F3-34: その依頼の印を最後の行でなく途中の行に含むコメントも、結果のコメントとしてスレッドに返す", async () => {
+  const b = body("結果です", `途中の行に印 ${MARKER} がある`, "本文の続き", SUMMARY_MARK, "- 一", "最後の行は印でない");
+  const { slack, returner } = setup(() => commentsOut([{ body: b, url: URL1 }]));
+  const item = makeItem();
+  assert.equal(await returner.poll(item), "返した");
+  assert.equal(item.current, "結果を返した");
+  assert.equal(slack.posted[0]!.text, `${HEAD1}\n\n- 一`);
+});
+
+test("F3-31: 結果のコメントの最後が `### 結果の要約` の行と「- A」「- B」なら、1 行目に太字の「作業結果」と「GitHub の結果コメント」の文字のリンク、空行の後に「A」「B」の箇条書きを返す", async () => {
+  const b = body(`作業しました ${MARKER}`, "", SUMMARY_MARK, "- A", "- B");
+  const { slack, returner } = setup(() => commentsOut([{ body: b, url: URL1 }]));
+  await returner.poll(makeItem());
+  const m = slack.posted[0]!;
+  assert.equal(m.format, "markdown");
+  assert.equal(m.text, `**作業結果** · [GitHub の結果コメント](${URL1})\n\n- A\n- B`);
+  assert.equal(resultHeadline(URL1), `**作業結果** · [GitHub の結果コメント](${URL1})`);
+});
+
+test("F3-32: 課題を立てたときの返信が届いていなければ、1 行目に「作業結果 · GitHub の結果コメント · 課題 #N」（それぞれリンク）、空行の後に 1 項目を返す", async () => {
+  const { slack, returner } = setup(() => commentsOut([{ body: withMark("一"), url: URL1 }]));
+  await returner.poll(makeItem({ noticeDelivered: false }));
+  assert.equal(slack.posted[0]!.text, `**作業結果** · [GitHub の結果コメント](${URL1}) · [課題 #7](${ISSUE.url})\n\n- 一`);
+  // 要約が無ければ 1 行目だけ（課題へのリンクを添えた形でも）。
+  assert.equal(resultReplyText(resultHeadline(URL1, ISSUE), []), `**作業結果** · [GitHub の結果コメント](${URL1}) · [課題 #7](${ISSUE.url})`);
 });
 
 test("F3-23: 要約が 3 行で 2 行目が `<!channel> に知らせる` なら、3 行に分け、`<!channel>` を Slack の知らせの書き方にしない", async () => {
   const { slack, returner } = setup(() => commentsOut([{ body: withMark("一", "<!channel> に知らせる", "三"), url: URL1 }]));
   await returner.poll(makeItem());
   const text = slack.posted[0]!.text;
-  assert.deepEqual(text.split("\n\n").slice(1), ["一", "&lt;\\!channel> に知らせる", "三"]);
+  assert.deepEqual(replyItems(text), ["- 一", "- &lt;\\!channel> に知らせる", "- 三"]);
   assert.ok(!unescapedAngle(text), "逃がしていない `<` が無い");
   assert.ok(!unescapedRef(text), "`\\<` の直後に逃がしていない `!`・`@`・`#` が無い");
 });
@@ -461,58 +548,57 @@ test("F3-23: 要約の `<!here>`・`<!everyone>`・`<!channel|channel>`・`<@U�
   );
   await returner.poll(makeItem());
   const text = slack.posted[0]!.text;
-  assert.deepEqual(text.split("\n\n").slice(1), [
-    "&lt;\\!here> と &lt;\\!everyone>",
-    "&lt;\\!channel|channel> と &lt;\\!subteam^S0123> と &lt;\\!date^1392734382^{date}|x>",
-    "&lt;\\@U0123ABCD> と &lt;\\#C0123ABCD> と `\\<\\@U1>`",
+  assert.deepEqual(replyItems(text), [
+    "- &lt;\\!here> と &lt;\\!everyone>",
+    "- &lt;\\!channel|channel> と &lt;\\!subteam^S0123> と &lt;\\!date^1392734382^{date}|x>",
+    "- &lt;\\@U0123ABCD> と &lt;\\#C0123ABCD> と `\\<\\@U1>`",
   ]);
   assert.ok(!unescapedAngle(text) && !unescapedRef(text));
 });
 
 test("F3-20: 要約の `<` の直後が `!`・`@`・`#`・`&`・`\\` なら、太字・斜体・箇条の中でも `<` が見えるよう、コードの外では `&lt;` で書き、直後は逃がしたままにする（#209）", async () => {
   const { slack, returner } = setup(() =>
-    commentsOut([{ body: withMark("- **<!channel>** に知らせる", "*<@U1>* と **<&x** と **<\\*x**", "`<!x>` と **<#C1>** と ``a ` <!y>`` と \\`<!z>\\` と `<!w>"), url: URL1 }]),
+    commentsOut([{ body: withMark("**<!channel>** に知らせる", "*<@U1>* と **<&x** と **<\\*x**", "`<!x>` と **<#C1>** と ``a ` <!y>`` と \\`<!z>\\` と `<!w>"), url: URL1 }]),
   );
   await returner.poll(makeItem());
   const text = slack.posted[0]!.text;
-  assert.deepEqual(text.split("\n\n").slice(1), [
+  assert.deepEqual(replyItems(text), [
     "- **&lt;\\!channel>** に知らせる",
-    "*&lt;\\@U1>* と **&lt;\\&x** と **&lt;\\*x**",
+    "- *&lt;\\@U1>* と **&lt;\\&x** と **&lt;\\*x**",
     // コードの中は `\\<` のまま（`&lt;` がそのまま見えるので）。逃がした `` ` `` と閉じない `` ` `` はコードを始めない。
-    "`\\<\\!x>` と **&lt;\\#C1>** と ``a ` \\<\\!y>`` と \\`&lt;\\!z>\\` と `&lt;\\!w>",
+    "- `\\<\\!x>` と **&lt;\\#C1>** と ``a ` \\<\\!y>`` と \\`&lt;\\!z>\\` と `&lt;\\!w>",
   ]);
   assert.ok(!unescapedAngle(text) && !unescapedRef(text));
 });
 
-test("F3-20: 要約の行がフェンスか字下げのコードの中なら、`<` を `&lt;` にせず `\\<` で逃がす（コードの中では `&lt;` が字のまま見える。#209）", async () => {
-  const { slack, returner } = setup(() => commentsOut([{ body: withMark("```", "Vec<&str> と <!x>", "```"), url: URL1 }]));
+test("F3-20: 逃がし方の口（escapeSummaryLines）は、行がフェンスか字下げのコードの中なら、`<` を `&lt;` にせず `\\<` で逃がす（コードの中では `&lt;` が字のまま見える。#209）", () => {
+  // 要約の項目はどれも行頭の `- ` で始まる箇条なので、返信の経路ではフェンスの行は要約に入らない（目印の後の箇条書きでない行で要約を終える）。
+  const text = escapeSummaryLines(["```", "Vec<&str> と <!x>", "```"]).join("\n");
+  assert.deepEqual(text.split("\n"), ["```", "Vec\\<\\&str> と \\<\\!x>", "```"]);
+  assert.ok(!unescapedAngle(text) && !unescapedRef(text));
+  assert.deepEqual(summaryLines(body(SUMMARY_MARK, "- 一", "```", "- 二")), ["- 一"]);
+});
+
+test("F3-20: 字下げした箇条書きの行は前後の空白を除いた項目にして、太字の中でも `<` が見える形（`&lt;`）にする（#209）", async () => {
+  const b = body(`結果 ${MARKER}`, SUMMARY_MARK, "- 親", "    - **<!x>** 子", "\t- **<_y>**");
+  const { slack, returner } = setup(() => commentsOut([{ body: b, url: URL1 }]));
   await returner.poll(makeItem());
   const text = slack.posted[0]!.text;
-  assert.deepEqual(text.split("\n\n").slice(1), ["```", "Vec\\<\\&str> と \\<\\!x>", "```"]);
+  assert.deepEqual(replyItems(text), ["- 親", "- **&lt;\\!x>** 子", "- **&lt;_y>**"]);
   assert.ok(!unescapedAngle(text) && !unescapedRef(text));
 });
 
-test("F3-20: 箇条の後の字下げの行は箇条の続きとして逃がし（`&lt;`）、太字の中でも `<` が見える形にする（#209）", async () => {
-  const { slack, returner } = setup(() => commentsOut([{ body: withMark("- 親", "    - **<!x>** 子", "    **<_y>**"), url: URL1 }]));
-  await returner.poll(makeItem());
-  const text = slack.posted[0]!.text;
-  assert.deepEqual(text.split("\n\n").slice(1), ["- 親", "    - **&lt;\\!x>** 子", "    **&lt;_y>**"]);
-  assert.ok(!unescapedAngle(text) && !unescapedRef(text));
-});
-
-test("F3-20: 箇条の続きの段落の後の字下げの行も、箇条の中身の桁から数えて箇条の続きとして逃がす（`&lt;`。#209 の L1）", async () => {
-  const { slack, returner } = setup(() => commentsOut([{ body: withMark("- a", "  b", "    **<_x>** c"), url: URL1 }]));
-  await returner.poll(makeItem());
-  const text = slack.posted[0]!.text;
-  assert.deepEqual(text.split("\n\n").slice(1), ["- a", "  b", "    **&lt;_x>** c"]);
+test("F3-20: 逃がし方の口（escapeSummaryLines）は、箇条の続きの段落の後の字下げの行も、箇条の中身の桁から数えて箇条の続きとして逃がす（`&lt;`。#209 の L1）", () => {
+  const text = escapeSummaryLines(["- a", "  b", "    **<_x>** c"]).join("\n");
+  assert.deepEqual(text.split("\n"), ["- a", "  b", "    **&lt;_x>** c"]);
   assert.ok(!unescapedAngle(text) && !unescapedRef(text));
 });
 
 test("F3-23: 要約の `<!channel>` の前に `\\` があっても、逃がしが打ち消されない（`\\` を倍にしてから逃がす）", async () => {
   const { slack, returner } = setup(() => commentsOut([{ body: withMark("一", "\\<!channel> に知らせる", "C:\\\\<dir> & \\&x"), url: URL1 }]));
   await returner.poll(makeItem());
-  const lines = slack.posted[0]!.text.split("\n\n").slice(1);
-  assert.deepEqual(lines, ["一", "\\\\&lt;\\!channel> に知らせる", "C:\\\\\\\\&lt;dir> \\& \\\\\\&x"]);
+  const lines = replyItems(slack.posted[0]!.text);
+  assert.deepEqual(lines, ["- 一", "- \\\\&lt;\\!channel> に知らせる", "- C:\\\\\\\\&lt;dir> \\& \\\\\\&x"]);
   assert.ok(!unescapedAngle(slack.posted[0]!.text) && !unescapedRef(slack.posted[0]!.text));
 });
 
@@ -546,19 +632,19 @@ test("混雑（429）で断られたときは（F3 のエラー・Q-S-053）、�
     (attempt) => (attempt === 1 ? new SlackApiError("ratelimited", 429) : undefined),
   );
   await returner.poll(makeItem());
-  assert.equal(slack.posted[0]!.text, resultReplyText(resultHeadline(URL1), ["一"]));
+  assert.equal(slack.posted[0]!.text, resultReplyText(resultHeadline(URL1), bullets("一")));
 });
 
 test("F3-26: 返信の全文がちょうど 12,000 字なら要約つきで送り、12,001 字ならリンクだけを返す", async () => {
   const headline = resultHeadline(URL1);
-  const fixed = codePoints(resultReplyText(headline, ["", "", ""]));
+  const fixed = codePoints(resultReplyText(headline, bullets("", "", "")));
   for (const [total, withSummary] of [
     [RESULT_REPLY_LIMIT, true],
     [RESULT_REPLY_LIMIT + 1, false],
   ] as const) {
     const third = "う".repeat(total - fixed - 2);
     const summary = ["あ", "い", third];
-    const full = resultReplyText(headline, summary);
+    const full = resultReplyText(headline, bullets(...summary));
     assert.equal(codePoints(full), total);
     const { slack, returner } = setup(() => commentsOut([{ body: withMark(...summary), url: URL1 }]));
     await returner.poll(makeItem());
@@ -569,9 +655,9 @@ test("F3-26: 返信の全文がちょうど 12,000 字なら要約つきで送�
 
 test("F3-26: 長さはコードポイントで数える（UTF-16 で 2 つに数える文字でも 1 字）", async () => {
   const headline = resultHeadline(URL1);
-  const fixed = codePoints(resultReplyText(headline, ["", "", ""]));
+  const fixed = codePoints(resultReplyText(headline, bullets("", "", "")));
   const summary = ["あ", "い", "😀".repeat(RESULT_REPLY_LIMIT - fixed - 2)];
-  const full = resultReplyText(headline, summary);
+  const full = resultReplyText(headline, bullets(...summary));
   assert.equal(codePoints(full), RESULT_REPLY_LIMIT);
   assert.ok(full.length > RESULT_REPLY_LIMIT);
   const { slack, returner } = setup(() => commentsOut([{ body: withMark(...summary), url: URL1 }]));
@@ -581,11 +667,11 @@ test("F3-26: 長さはコードポイントで数える（UTF-16 で 2 つに数
 
 test("F3-26: 長さは Slack に渡す全文（`<`・`&` を逃がした後）で数え、逃がして 12,001 字になればリンクだけを返す", async () => {
   const headline = resultHeadline(URL1);
-  const fixed = codePoints(resultReplyText(headline, ["", "", ""]));
+  const fixed = codePoints(resultReplyText(headline, bullets("", "", "")));
   // 逃がす前は 11,998 字、逃がすと 12,001 字（コードの外の `<` 1 つは `&lt;` の 4 字になる。#209）。
   const summary = ["あ", "い", "<" + "う".repeat(RESULT_REPLY_LIMIT - fixed - 5)];
-  assert.equal(codePoints([headline, ...summary].join("\n\n")), RESULT_REPLY_LIMIT - 2);
-  assert.equal(codePoints(resultReplyText(headline, summary)), RESULT_REPLY_LIMIT + 1);
+  assert.equal(codePoints(`${headline}\n\n${bullets(...summary).join("\n")}`), RESULT_REPLY_LIMIT - 2);
+  assert.equal(codePoints(resultReplyText(headline, bullets(...summary))), RESULT_REPLY_LIMIT + 1);
   const { slack, returner } = setup(() => commentsOut([{ body: withMark(...summary), url: URL1 }]));
   await returner.poll(makeItem());
   assert.equal(slack.posted[0]!.text, headline);
@@ -593,12 +679,12 @@ test("F3-26: 長さは Slack に渡す全文（`<`・`&` を逃がした後）�
 
 test("F3-26: 長さはコードポイントで数える（結合文字は書記素では 1 字でもコードポイントでは 2 字）", async () => {
   const headline = resultHeadline(URL1);
-  const fixed = codePoints(resultReplyText(headline, ["", "", ""]));
+  const fixed = codePoints(resultReplyText(headline, bullets("", "", "")));
   // 「é」（e と結合用のアクセント）は 2 コードポイント。全文がコードポイントでちょうど 12,001 字になるようにする。
   const n = RESULT_REPLY_LIMIT + 1 - fixed - 2;
   const third = n % 2 === 0 ? "e\u0301".repeat(n / 2) : "x" + "e\u0301".repeat((n - 1) / 2);
   const summary = ["あ", "い", third];
-  assert.equal(codePoints(resultReplyText(headline, summary)), RESULT_REPLY_LIMIT + 1);
+  assert.equal(codePoints(resultReplyText(headline, bullets(...summary))), RESULT_REPLY_LIMIT + 1);
   const { slack, returner } = setup(() => commentsOut([{ body: withMark(...summary), url: URL1 }]));
   await returner.poll(makeItem());
   assert.equal(slack.posted[0]!.text, headline);
@@ -606,13 +692,13 @@ test("F3-26: 長さはコードポイントで数える（結合文字は書記�
 
 test("F3-26: 長さは伏せた後の文字で数える（伏せる前は上限を超え、伏せた後はちょうど 12,000 字なら要約つきで送る）", async () => {
   const headline = resultHeadline(URL1);
-  const fixed = codePoints(resultReplyText(headline, ["", "", ""]));
+  const fixed = codePoints(resultReplyText(headline, bullets("", "", "")));
   const path = "/opt/work/repo/a/b/c/d/e/f/g/h/i/j"; // 伏せると「（伏せました）/a/b/…」になり、短くなる
   const redacted = `${REDACTED}/a/b/c/d/e/f/g/h/i/j`;
   const third = path + "う".repeat(RESULT_REPLY_LIMIT - fixed - 2 - codePoints(redacted));
   const summary = ["あ", "い", third];
-  assert.ok(codePoints(resultReplyText(headline, summary)) > RESULT_REPLY_LIMIT);
-  const sent = resultReplyText(headline, ["あ", "い", third.replace("/opt/work/repo", REDACTED)]);
+  assert.ok(codePoints(resultReplyText(headline, bullets(...summary))) > RESULT_REPLY_LIMIT);
+  const sent = resultReplyText(headline, bullets("あ", "い", third.replace("/opt/work/repo", REDACTED)));
   assert.equal(codePoints(sent), RESULT_REPLY_LIMIT);
   const { slack, returner } = setup(() => commentsOut([{ body: withMark(...summary), url: URL1 }]));
   await returner.poll(makeItem());
@@ -624,7 +710,7 @@ test("F3-1: 1 行目のリンク（GitHub の URL）には伏せを掛けない�
   const { slack, returner } = setup(() => commentsOut([{ body: withMark("/root/x を見た"), url }]), undefined, { homeDir: "/root" });
   await returner.poll(makeItem());
   const text = slack.posted[0]!.text;
-  assert.ok(text.startsWith(`結果: [${url}](${url})`));
+  assert.ok(text.startsWith(`**作業結果** · [GitHub の結果コメント](${url})\n\n`));
   assert.ok(text.includes(`${REDACTED}/x を見た`));
 });
 
@@ -643,7 +729,7 @@ test("結果のコメントの印（Q-D-060）: 課題の本文のリンクか�
   assert.equal(item.current, "結果を返した");
   assert.deepEqual(
     slack.posted.map((m) => m.text),
-    [resultReplyText(resultHeadline(URL2), ["一", "二", "三"])],
+    [resultReplyText(resultHeadline(URL2), bullets("一", "二", "三"))],
   );
   assert.deepEqual(finished, [{ ts: TS, state: "結果を返した" }]);
 });
@@ -652,7 +738,46 @@ test("結果のコメントの印（Q-D-060）: F3 は頼み文に書いた印�
   const prompt = workPrompt(makeItem());
   const marker = /\[slackbot-request: [^\]]+\]/.exec(prompt)?.[0] ?? "";
   assert.match(marker, /-[0-9a-f]{32}\]$/);
-  const { slack, returner } = setup(() => commentsOut([{ body: body(`直しました ${marker}`, SUMMARY_MARK, "a"), url: URL1 }]));
+  const { slack, returner } = setup(() => commentsOut([{ body: body("直しました", SUMMARY_MARK, "- a", marker), url: URL1 }]));
   assert.equal(await returner.poll(makeItem()), "返した");
   assert.equal(slack.posted.length, 1);
+});
+
+// 性質のテスト（計画の「プロパティテスト」の表の P-S）。fast-check は依存に無いので、手書きの乱数の生成器で本文を作る。
+const SUMMARY_BODY_PIECES = [
+  SUMMARY_MARK, `  ${SUMMARY_MARK}\t`, `## 結果の要約`, `#### 結果の要約`, `${SUMMARY_MARK}x`, "<!-- 結果の要約 -->", "[slackbot-summary]",
+  "- ", "-", "* ", "+ ", "1. ", "  - ", "\t- ", "- a", "a", "結果", "😀", "\n", "\r\n", "\n\n", " ", "\t", "\u3000", "\u00A0", "\u200B", "\uFEFF", "\r",
+  "## 見出し", "```", MARKER,
+];
+
+/** 参照の実装（仕様の文のまま）: 最初の目印の行の後を上から読み、空白だけの行と目印の行は飛ばし、`- ` で始まらない行で終え、3 つで止める。 */
+function referenceSummary(text: string): string[] {
+  const trim = (l: string) => l.replace(/^\p{White_Space}+/u, "").replace(/\p{White_Space}+$/u, "");
+  let seenMark = false;
+  let done = false;
+  const out: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const t = trim(line);
+    if (!seenMark) {
+      seenMark = t === "### 結果の要約";
+      continue;
+    }
+    if (done || out.length === 3) break;
+    if (t === "" || t === "### 結果の要約") continue;
+    if (t.slice(0, 2) === "- ") out.push(t);
+    else done = true;
+  }
+  return out;
+}
+
+test("F3-17: P-S: 任意の本文の要約は、仕様の文のままの参照の実装と同じ（乱数の 2000 例。B3）", () => {
+  for (let i = 0; i < 2000; i++) {
+    const n = Math.floor(Math.random() * (i % 10 === 0 ? 120 : 25));
+    let text = "";
+    for (let k = 0; k < n; k++) text += SUMMARY_BODY_PIECES[Math.floor(Math.random() * SUMMARY_BODY_PIECES.length)];
+    const got = summaryLines(text);
+    assert.deepEqual(got, referenceSummary(text), JSON.stringify(text));
+    assert.ok(got.length <= 3);
+    for (const item of got) assert.ok(item.startsWith("- ") && !/^\p{White_Space}|\p{White_Space}$/u.test(item), JSON.stringify(item));
+  }
 });

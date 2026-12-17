@@ -67,15 +67,16 @@ async function successNotice(s: Setup, r: RequestRecord, runId = 9001) {
 
 /** 作業（claude-code-action）が頼んだとおりに書いた結果のコメント（action が HTML コメントを消した後の本文）。 */
 function resultBody(r: RequestRecord, summary: readonly string[]): string {
-  return [`**Claude finished the task**`, "", "README の誤字を直しました。", "", r.marker, "", "[slackbot-summary]", ...summary, ""].join("\n");
+  return [`**Claude finished the task**`, "", "README の誤字を直しました。", "", "### 結果の要約", ...summary.map((l) => `- ${l}`), "", r.marker].join("\n");
 }
 
 function addResult(s: Setup, r: RequestRecord, summary: readonly string[] = ["README の誤字を直した", "テストを足した", "PR を作った"]): FakeComment {
   return s.github.addComment(r.issue!.number, resultBody(r, summary), WORK_ACCOUNT_LOGIN);
 }
 
-function link(url: string): string {
-  return `[${url}](${url})`;
+/** 返信の 1 行目（Q-R-048）。 */
+function head(url: string): string {
+  return `**作業結果** · [GitHub の結果コメント](${url})`;
 }
 
 /** 結果の返信（Markdown として渡した文）。 */
@@ -113,7 +114,7 @@ test("G3-1: 作業が書いたその依頼の印の付いたコメントがあ�
   assert.equal(newPosts.length, 1);
   assert.equal(newPosts[0]!["channel"], CHANNEL);
   assert.equal(newPosts[0]!["thread_ts"], r.threadTs);
-  assert.equal(newPosts[0]!["markdown_text"], `結果: ${link(result.html_url)}\n\nREADME の誤字を直した\n\nテストを足した\n\nPR を作った`);
+  assert.equal(newPosts[0]!["markdown_text"], `${head(result.html_url)}\n\n- README の誤字を直した\n- テストを足した\n- PR を作った`);
   assert.equal(newPosts[0]!["text"], undefined, "markdown_text は text と一緒に使えない");
   assert.equal(comments(s).length, before.c, "課題には書かない");
 });
@@ -128,7 +129,7 @@ test("F3-23: 受付の経路でも、要約が 3 行で 2 行目が `<!channel> 
   assert.equal(sent.length, 1);
   assert.equal(
     sent[0]!["markdown_text"],
-    `結果: ${link(result.html_url)}\n\n一\n\n&lt;\\!channel> に知らせる\n\n&lt;\\@U0123ABCD> と &lt;\\#C0123ABCD>`,
+    `${head(result.html_url)}\n\n- 一\n- &lt;\\!channel> に知らせる\n- &lt;\\@U0123ABCD> と &lt;\\#C0123ABCD>`,
   );
 });
 
@@ -142,7 +143,7 @@ test("F3-30: 受付の経路でも、要約の `<https://…|文字>` は `markd
   assert.equal(sent.length, 1);
   assert.equal(
     sent[0]!["markdown_text"],
-    `結果: ${link(result.html_url)}\n\n&lt;https\\://example.com|https://github.com/o/r/pull/1> を見て\n\n&lt;mailto\\:a@example.com|x>\n\na &lt; b:c`,
+    `${head(result.html_url)}\n\n- &lt;https\\://example.com|https://github.com/o/r/pull/1> を見て\n- &lt;mailto\\:a@example.com|x>\n- a &lt; b:c`,
   );
 });
 
@@ -151,13 +152,13 @@ test("G3-2: 途中経過の後に同じコメントに結果が書き足され�
   const r = await working(s);
   // claude-code-action は 1 つのコメントに途中経過を書き、後から結果を書き足す。
   const c = s.github.addComment(r.issue!.number, `作業中です…\n${r.marker}\n- [ ] 読む\n`, WORK_ACCOUNT_LOGIN);
-  c.body = `作業が終わりました\n${r.marker}\n- [x] 読む\n\n[slackbot-summary]\n書き足した 1 行目\n書き足した 2 行目\n書き足した 3 行目\n`;
+  c.body = `作業が終わりました\n- [x] 読む\n\n### 結果の要約\n- 書き足した 1 行目\n- 書き足した 2 行目\n- 書き足した 3 行目\n${r.marker}\n`;
   const before = posts(s).length;
   await successNotice(s, r);
   await successNotice(s, r);
   const sent = resultPosts(s, before);
   assert.equal(sent.length, 1, "1 回だけ");
-  assert.equal(sent[0]!["markdown_text"], `結果: ${link(c.html_url)}\n\n書き足した 1 行目\n\n書き足した 2 行目\n\n書き足した 3 行目`);
+  assert.equal(sent[0]!["markdown_text"], `${head(c.html_url)}\n\n- 書き足した 1 行目\n- 書き足した 2 行目\n- 書き足した 3 行目`);
 });
 
 test("G3-3: 署名の誤った知らせには本文の無い 401 を返し、スレッドに何も返らない", async () => {
@@ -207,7 +208,7 @@ test("G3-5: 作業が確認事項として書いた、その依頼の印の付�
   assert.equal((await requestRecord(s)).state, "結果を返した");
   assert.equal(
     resultPosts(s).at(-1)!["markdown_text"],
-    `結果: ${link(q.html_url)}\n\n確認させてください: どのファイルの誤字ですか？\n\nREADME と docs/ のどちらでしょう\n\n決まるまで変更していません`,
+    `${head(q.html_url)}\n\n- 確認させてください: どのファイルの誤字ですか？\n- README と docs/ のどちらでしょう\n- 決まるまで変更していません`,
   );
 });
 
@@ -232,7 +233,7 @@ test("G3-6: 打ち切った依頼は、印の付いたコメントが付いて�
 test("G3-7: 印を含むのが受付の作業を頼むコメントだけなら、それを結果にせず、失敗したことと次にすることを書く", async () => {
   const s = setup();
   const r = await working(s);
-  assert.ok(s.github.comments.get(r.issue!.number)!.some((c) => c.id === r.workCommentId && c.body.includes(r.marker) && c.body.includes("[slackbot-summary]")));
+  assert.ok(s.github.comments.get(r.issue!.number)!.some((c) => c.id === r.workCommentId && c.body.includes(r.marker) && c.body.includes("### 結果の要約")));
   const before = { p: posts(s).length, c: comments(s).length };
   await successNotice(s, r);
   assert.equal((await requestRecord(s)).state, "失敗した");
@@ -265,7 +266,7 @@ test("G3-8: 課題のコメントを読むのに 15 秒かかっても、知ら�
   await done;
   assert.equal(s.deps.clock.now().getTime() - t0, 15_000);
   assert.equal(gets(s).length, 1, "15 秒の読み出しは打ち切らない");
-  assert.ok(String(resultPosts(s, before)[0]!["markdown_text"]).startsWith(`結果: ${link(result.html_url)}`));
+  assert.ok(String(resultPosts(s, before)[0]!["markdown_text"]).startsWith(`${head(result.html_url)}`));
   assert.equal((await requestRecord(s)).state, "結果を返した");
 });
 
@@ -315,28 +316,29 @@ test("G3-9: 届かないまま送り直しの予算を過ぎたら諦めてロ�
   assert.equal((await requestRecord(s)).state, "結果を返した");
 });
 
-test("G3-10: claude-code-action が頼んだとおりに書いた結果のコメント（HTML コメントは消える）を印で見つけ、目印の後の 3 行を要約として返す", async () => {
+test("G3-10: claude-code-action が頼んだとおりに書いた結果のコメント（HTML コメントは消える）を印で見つけ、目印の後の最大 3 項目の箇条書きを要約として返す", async () => {
   const s = setup();
   const r = await working(s);
-  // 作業を頼むコメントが頼んだ形: 印をそのまま書き、前後の空白を除くと目印だけの行の次から 3 行。HTML コメントは action が消すので無い。
+  // 作業を頼むコメントが頼んだ形: 最後に前後の空白を除くと目印だけの行と箇条書き、最後の 1 行に印。HTML コメントは action が消すので無い。
   const body = [
     "**Claude finished @owner-user's task in 1m 2s** —— [View job](https://github.com/owner/work/actions/runs/1)",
     "",
     "---",
-    `この依頼の印: ${r.marker}`,
-    "",
-    "  [slackbot-summary]  ",
-    "",
     "## 直したこと",
-    "README の誤字を 3 か所直した",
+    "",
+    "  ### 結果の要約  ",
+    "",
+    "- README の誤字を 3 か所直した",
     "   ",
-    "テストを 1 本足した",
-    "4 行目は返さない",
+    "  - テストを 1 本足した  ",
+    "- PR を作った",
+    "- 4 項目目は返さない",
+    r.marker,
   ].join("\n");
   const c = s.github.addComment(r.issue!.number, body, WORK_ACCOUNT_LOGIN);
   assert.ok(!c.body.includes("<!--"));
   await successNotice(s, r);
-  assert.equal(resultPosts(s).at(-1)!["markdown_text"], `結果: ${link(c.html_url)}\n\n## 直したこと\n\nREADME の誤字を 3 か所直した\n\nテストを 1 本足した`);
+  assert.equal(resultPosts(s).at(-1)!["markdown_text"], `${head(c.html_url)}\n\n- README の誤字を 3 か所直した\n- テストを 1 本足した\n- PR を作った`);
 });
 
 test("G3-11: 要約の受付の秘密の値は「（伏せました）」に置き換わり、`/home/runner/work/r` はそのまま返る", async () => {
@@ -349,7 +351,7 @@ test("G3-11: 要約の受付の秘密の値は「（伏せました）」に置�
   const text = String(resultPosts(s).at(-1)!["markdown_text"]);
   assert.equal(
     text,
-    `結果: ${link(c.html_url)}\n\nトークン ${REDACTED} を使った\n\n作業フォルダは /home/runner/work/r だった\n\nほかの秘密 ${REDACTED} ${REDACTED} ${REDACTED}`,
+    `${head(c.html_url)}\n\n- トークン ${REDACTED} を使った\n- 作業フォルダは /home/runner/work/r だった\n- ほかの秘密 ${REDACTED} ${REDACTED} ${REDACTED}`,
   );
   for (const v of secrets) {
     assert.ok(!text.includes(v));
@@ -390,19 +392,19 @@ test("G3-13: 要約の 1 行が 13000 字なら、要約つきの返信を送ら
   await successNotice(s, r);
   const sent = resultPosts(s);
   assert.equal(sent.length, 1, "要約つきの返信は 1 度も送らない");
-  assert.equal(sent[0]!["markdown_text"], `結果: ${link(c.html_url)}`);
+  assert.equal(sent[0]!["markdown_text"], `${head(c.html_url)}`);
   assert.equal((await requestRecord(s)).state, "結果を返した");
   assert.ok(s.logger.lines.some((l) => l.includes("上限（12000 字）を超える")));
 });
 
-test("G3-15: 返信の全文（「結果: 」・リンク・改行・要約）がちょうど 12,000 字なら要約つきで送り、12,001 字ならリンクだけを返す", async () => {
+test("G3-15: 返信の全文（1 行目・空行の区切り・項目の行）がちょうど 12,000 字なら要約つきで送り、12,001 字ならリンクだけを返す", async () => {
   for (const total of [RESULT_REPLY_LIMIT, RESULT_REPLY_LIMIT + 1]) {
     const s = setup();
     const r = await working(s);
     const c = addResult(s, r, ["仮"]);
-    const head = `結果: ${link(c.html_url)}`;
-    // 全文 = 1 行目 + 空行の区切り（改行 2 つ）+ 要約の 1 行。要約にサロゲートペアを混ぜ、コードポイントで数えることも見る。
-    const n = total - codePoints(head) - 2;
+    const first = head(c.html_url);
+    // 全文 = 1 行目 + 空行の区切り（改行 2 つ）+ 項目の行（「- 」と項目）。要約にサロゲートペアを混ぜ、コードポイントで数えることも見る。
+    const n = total - codePoints(first) - 4;
     const line = "𠮷" + "a".repeat(n - 1);
     c.body = resultBody(r, [line]);
     await successNotice(s, r);
@@ -410,10 +412,10 @@ test("G3-15: 返信の全文（「結果: 」・リンク・改行・要約）�
     assert.equal(sent.length, 1);
     const text = String(sent[0]!["markdown_text"]);
     if (total === RESULT_REPLY_LIMIT) {
-      assert.equal(text, `${head}\n\n${line}`);
+      assert.equal(text, `${first}\n\n- ${line}`);
       assert.equal(codePoints(text), 12_000);
     } else {
-      assert.equal(text, head, "12,001 字ならリンクだけ");
+      assert.equal(text, first, "12,001 字ならリンクだけ");
     }
     assert.equal((await requestRecord(s)).state, "結果を返した");
   }
@@ -439,7 +441,7 @@ test("G3-14: Slack が要約つきの返信を通信の失敗・混雑でない�
     const sent = resultPosts(s);
     assert.equal(sent.length, 2, refusal.body.error);
     assert.ok(String(sent[0]!["markdown_text"]).includes("README の誤字を直した"), "1 回目は要約つき");
-    assert.equal(sent[1]!["markdown_text"], `結果: ${link(c.html_url)}`, "リンクだけを送り直す");
+    assert.equal(sent[1]!["markdown_text"], `${head(c.html_url)}`, "リンクだけを送り直す");
     assert.equal((await requestRecord(s)).state, "結果を返した");
   }
 });
@@ -459,7 +461,7 @@ test("G3-16: 作業が書いた印の付いたコメントが 2 件あり、時�
   await successNotice(s, r);
   const sent = resultPosts(s);
   assert.equal(sent.length, 1);
-  assert.equal(sent[0]!["markdown_text"], `結果: ${link(later.html_url)}\n\n遅いほう`);
+  assert.equal(sent[0]!["markdown_text"], `${head(later.html_url)}\n\n- 遅いほう`);
 });
 
 test("G3-17: GitHub が課題のコメントの読み取りに応えないまま待つ時間を過ぎたら、読み直した後、見回りで `失敗した` にして失敗と次にすることを返す", { timeout: 10_000 }, async () => {
@@ -511,7 +513,7 @@ test("G3-18: GitHub が課題のコメントの読み取りに 1 回目だけ応
     assert.equal(AFTER_BUDGET_MS, 30_000, "受付の処理の続けられる長さ（cloud.md の設計メモの 30 秒）");
     assert.ok(s.deps.clock.now().getTime() - t0 <= 30_000, "受付の処理の続けられる長さの中");
     assert.equal((await requestRecord(s)).state, "結果を返した");
-    assert.ok(String(resultPosts(s).at(-1)!["markdown_text"]).startsWith(`結果: ${link(c.html_url)}`));
+    assert.ok(String(resultPosts(s).at(-1)!["markdown_text"]).startsWith(`${head(c.html_url)}`));
   }
 });
 
@@ -524,7 +526,7 @@ test("G3-19: 第三者が作業の結果のコメントより先に印と要約�
   assert.equal((await requestRecord(s)).state, "結果を返した");
   const sent = resultPosts(s);
   assert.equal(sent.length, 1);
-  assert.ok(String(sent[0]!["markdown_text"]).startsWith(`結果: ${link(c.html_url)}`));
+  assert.ok(String(sent[0]!["markdown_text"]).startsWith(`${head(c.html_url)}`));
   assert.ok(!String(sent[0]!["markdown_text"]).includes("差し込まれた要約"));
 });
 
@@ -563,7 +565,7 @@ test("G3-21: 依頼 1 が `結果を返した` で終わり続きの依頼 2 が
   const sent = resultPosts(s).slice(before);
   assert.equal(sent.length, 1);
   assert.equal(sent[0]!["thread_ts"], TS, "依頼 2 のスレッドに返す");
-  assert.equal(sent[0]!["markdown_text"], `結果: ${link(c2.html_url)}\n\n依頼 2 の要約`);
+  assert.equal(sent[0]!["markdown_text"], `${head(c2.html_url)}\n\n- 依頼 2 の要約`);
   assert.ok(!String(sent[0]!["markdown_text"]).includes(late.html_url));
   assert.equal((await requestRecord(s, TS2)).state, "結果を返した");
   assert.equal((await requestRecord(s)).state, "結果を返した", "依頼 1 の記録は変えない");
@@ -615,4 +617,13 @@ test("G3-7: 読み直しの後に結果のコメントが無く、失敗の文�
   assert.equal((await requestRecord(s)).state, "失敗した");
   assert.equal(posts(s).length, before + 1, "スレッドに失敗の文を送った");
   assert.ok(s.deps.clock.now().getTime() - t0 <= 30_000, `${s.deps.clock.now().getTime() - t0} ミリ秒`);
+});
+
+test("F3-34: 受付の経路でも、その依頼の印を最後の行でなく途中の行に含む作業のコメントを結果のコメントとして返す", async () => {
+  const s = setup();
+  const r = await working(s);
+  const c = s.github.addComment(r.issue!.number, ["結果です", `途中の行に ${r.marker} がある`, "### 結果の要約", "- 一", "最後の行は印でない"].join("\n"), WORK_ACCOUNT_LOGIN);
+  await successNotice(s, r);
+  assert.equal((await requestRecord(s)).state, "結果を返した");
+  assert.equal(resultPosts(s).at(-1)!["markdown_text"], `${head(c.html_url)}\n\n- 一`);
 });
