@@ -84,6 +84,8 @@ BLOCKED: なし。
 - 2 パス目の指摘対応の終点: d1ecd6fe31ce4f13a5b667758ae79f5edbc1ca01（R1・CR2-1。`npm test` 768 件緑）
 - 狭いパス: Verifier（sonnet・`git diff c750346 d1ecd6f`・報告のファイル `/private/tmp/claude-503/s/834205925385/scratchpad/gate-235-narrow-1-20261217T075551Z.md`）反証 1 件（X1。下の「狭いパスの採否の表」）。R1・CR2-1 の直しへの反証は 0 件（worker だけの変異 W1・W3・W5 は新しい境目のテストで赤、W4 は I12 の乱数で赤。CR2-1 は変異 P5 で新しいテストだけが赤）。
 - 狭いパスの後: `npm run verify` 緑（d1ecd6f。テスト 768 件・smoke:pack・smoke:git 緑）。
+- PR #244（head bc85d4f）。PR 側の CI: verify（Node.js 22・lts）どちらも pass、mergeable。外部レビュー: 該当なし（`.claude/dev-loop.md` に `外部レビュー:` の宣言が無い——`external-reviews.py` が 3）。
+- マージ: 親（cruise）がする。
 
 ```dev-loop-gates
 周の base: 7fbe5b729bca3842ebee6d0e99069dd9694fc68e
