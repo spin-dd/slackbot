@@ -12,6 +12,8 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 const read = (path: string): string => readFileSync(join(root, path), "utf8");
 
 const BOT_SCOPES = ["app_mentions:read", "channels:read", "chat:write", "groups:read"];
+// PC の形は報告スレッドの親投稿を読むので、会話の履歴を読む権限を足す（F8 入出力）。
+const PC_BOT_SCOPES = [...BOT_SCOPES, "channels:history", "groups:history"].sort();
 const PC_MANIFEST = "slack-manifest.yml";
 const CLOUD_MANIFEST = join("cloud", "slack-manifest.yml");
 const WORKFLOW_TEMPLATE = join("cloud", "workflow", "slackbot.yml");
@@ -70,7 +72,7 @@ function urlKeys(value: unknown, path = ""): string[] {
   ]);
 }
 
-function assertMentionAndScopes(m: ReturnType<typeof manifest>): void {
+function assertMentionAndScopes(m: ReturnType<typeof manifest>, scopes: string[]): void {
   // manifest の鍵の並びをまるごと比べ、ほかの受け口（functions・outgoing_domains・function_runtime など）を足しても通らないようにする。
   assert.deepEqual(Object.keys(m.raw).sort(), ["_metadata", "display_information", "features", "oauth_config", "settings"]);
   assert.deepEqual(Object.keys(obj(m.raw["oauth_config"], "oauth_config")), ["scopes"], "oauth_config は bot の権限だけ");
@@ -80,7 +82,7 @@ function assertMentionAndScopes(m: ReturnType<typeof manifest>): void {
   assert.deepEqual(m.settings["interactivity"], { is_enabled: false }, "ボタンなどの操作を受けない");
   assert.deepEqual(Object.keys(m.features), ["bot_user"], "bot のほかの機能（slash コマンドなど）を持たない");
   assert.ok(Array.isArray(m.scopes["bot"]));
-  assert.deepEqual([...(m.scopes["bot"] as string[])].sort(), BOT_SCOPES, "bot の権限は 4 つだけ");
+  assert.deepEqual([...(m.scopes["bot"] as string[])].sort(), scopes, "bot の権限は決めたものだけ");
   assert.equal(m.scopes["user"], undefined, "user の権限を持たない");
 }
 
@@ -95,11 +97,11 @@ test("D1-1: .env.example（PC の形とクラウドの形）は欄の名前が�
   }
 });
 
-test("D1-2: PC の形の manifest は Socket Mode で app_mention を受け、bot の権限は 4 つだけである", () => {
+test("D1-2: PC の形の manifest は Socket Mode で app_mention を受け、bot の権限は 4 つと会話の履歴を読む 2 つだけである", () => {
   const m = manifest(PC_MANIFEST);
   assert.equal(m.settings["socket_mode_enabled"], true, "Socket Mode でつなぐ");
   assert.deepEqual(urlKeys(m.raw), [], "送信先の URL を持たない（どこにも URL の鍵が無い）");
-  assertMentionAndScopes(m);
+  assertMentionAndScopes(m, PC_BOT_SCOPES);
 });
 
 test("D1-11: クラウドの形の manifest は送信先の URL で app_mention を受け、bot の権限は 4 つだけである", () => {
@@ -107,7 +109,7 @@ test("D1-11: クラウドの形の manifest は送信先の URL で app_mention 
   assert.equal(m.settings["socket_mode_enabled"], false, "Socket Mode を使わない");
   assert.match(String(m.events["request_url"]), /^https:\/\/\S+$/, "送信先の URL（https）");
   assert.deepEqual(urlKeys(m.raw), ["settings.event_subscriptions.request_url"], "URL は Events API の送信先だけ");
-  assertMentionAndScopes(m);
+  assertMentionAndScopes(m, BOT_SCOPES);
   // PC の形とは別のアプリ（別の名前の bot）にする（Q-R-019）。
   const pc = manifest(PC_MANIFEST);
   assert.notEqual(m.name, pc.name);

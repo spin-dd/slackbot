@@ -1,8 +1,9 @@
 # PC の形の Slack のアプリの manifest（README の「PC の形の導入」）。
 # Slack の「Create New App」→「From an app manifest」に、このファイルの中身を貼ってアプリを作る。
 # Socket Mode でつなぐので、公開の URL（送信先の URL）は要らない。受けるのは bot へのメンション（app_mention）だけ。
-# bot の権限は 4 つだけ: app_mention を受ける app_mentions:read・スレッドに返す chat:write・
-# チャンネルへの参加を確かめる channels:read（公開のチャンネル）と groups:read（非公開のチャンネル）。
+# bot の権限は 6 つだけ: app_mention を受ける app_mentions:read・スレッドに返す chat:write・
+# チャンネルへの参加を確かめる channels:read（公開のチャンネル）と groups:read（非公開のチャンネル）・
+# 報告スレッドの親投稿を読む channels:history（公開のチャンネル）と groups:history（非公開のチャンネル）。
 _metadata:
   major_version: 1
 display_information:
@@ -19,6 +20,8 @@ oauth_config:
       - chat:write
       - channels:read
       - groups:read
+      - channels:history
+      - groups:history
 settings:
   event_subscriptions:
     bot_events:
