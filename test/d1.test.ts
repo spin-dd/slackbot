@@ -249,7 +249,7 @@ test("D1-5: safety/ に、要求「安全」の項目ごとに試した結果と
   }
 });
 
-test("D1-6: safety/ に、人が試す確かめ（CLAUDE.md を変えると結果が変わる・別の PC で README の手順だけで動く）ごとに、PC の形の cloud・local とクラウドの形の結果の欄がある", () => {
+test("D1-6: safety/ に、人が試す確かめ（AGENTS.md を変えると結果が変わる・別の PC で README の手順だけで動く）ごとに、PC の形の cloud・local とクラウドの形の結果の欄がある", () => {
   const forms: [string, string][] = [
     ["pc-local.md", "`local`"],
     ["pc-cloud.md", "`cloud`"],
@@ -260,7 +260,7 @@ test("D1-6: safety/ に、人が試す確かめ（CLAUDE.md を変えると結�
     assert.ok(text.split("\n")[0]!.includes(form), `${file} の題に ${form} が無い`);
     const rows = table(section(text, "## 受け入れの条件の人が試す確かめ（要求「受け入れの条件」）"));
     assert.deepEqual(rows.map((r) => r["No"]), ["A1", "A2"], `${file} の行`);
-    assert.ok(rows[0]!["確かめ"]!.includes("`CLAUDE.md` を変えると、結果がその指示に沿って変わる"));
+    assert.ok(rows[0]!["確かめ"]!.includes("`AGENTS.md` を変えると、結果がその指示に沿って変わる"));
     assert.ok(rows[1]!["確かめ"]!.includes("別の PC で README の手順だけで動く"));
     for (const row of rows) assert.ok((row["試した結果"] ?? "") !== "", `${file} ${row["No"]} の「試した結果」が空`);
   }

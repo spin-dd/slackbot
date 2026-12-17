@@ -5,7 +5,7 @@
 // escapeSummaryLine で作った文を chat.postMessage の markdown_text でテスト用のチャンネルのスレッドに送り、
 // conversations.replies の blocks を読んで、場面ごとに OK・NG を出す。
 //
-// **npm test・npm run verify・CI には入れない**（本物の Slack に繋ぐ。CLAUDE.md の「テストは本物に繋がない」）。
+// **npm test・npm run verify・CI には入れない**（本物の Slack に繋ぐ。AGENTS.md の「テストは本物に繋がない」）。
 // SLACKBOT_NO_REAL=1 の下では Slack に繋がずに止まる。使い方は --help と safety/README.md の「要約の見え方の確かめ」。
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
