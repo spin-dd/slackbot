@@ -202,7 +202,7 @@ test("F8-15: 親投稿を人が書いても、課題 #N へのリンクが 1 つ
   parent(t.slack, THREAD_A, `この課題を進めたい <https://github.com/o/b/issues/${N}|こちら>`);
   assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> 計画を直して")), "計画の修正を書いた");
   assert.deepEqual(t.slack.reads, [{ channel: "C0B", ts: THREAD_A }]);
-  assert.deepEqual(t.proc.calls[0]?.args.slice(0, 7), ["issue", "view", String(N), "--repo", "o/b", "--json", "number"], "紐づける前に課題を読む");
+  assert.deepEqual(t.proc.calls[0]?.args.slice(0, 7), ["issue", "view", String(N), "--repo", "o/b", "--json", "body,comments"], "紐づける前に課題（今の計画）を読む");
   assert.deepEqual(t.reportThreads.find("C0B", THREAD_A)?.issue, { number: N, url: `https://github.com/o/b/issues/${N}` });
   await t.reportThreads.saved();
   assert.ok(t.reportFile.text?.includes(THREAD_A), "紐づけをファイルに残す");
@@ -254,7 +254,7 @@ test("F8-22: 実行の方法が cloud のチャンネルで、親投稿に課題
   assert.equal(t.reportThreads.find("C0A", THREAD_A), undefined);
 });
 
-test("報告スレッドの記録: 紐づけは bot を起動し直しても保ち、紐づいたスレッドでは親投稿を読み直さない（設定のフォルダの report-threads.json）", async () => {
+test("F8-20: 報告スレッドの記録: 紐づけは bot を起動し直しても保ち、紐づいたスレッドでは親投稿を読み直さない（設定のフォルダの report-threads.json）", async () => {
   assert.equal(reportThreadsPath("/home/u/.config/slackbot"), "/home/u/.config/slackbot/report-threads.json");
   const reportFile = new MemoryFile();
   const first = await setup({ reportFile });
@@ -272,7 +272,7 @@ test("報告スレッドの記録: 紐づけは bot を起動し直しても保�
   assert.equal(await again.receiver.handleMention(inThread(THREAD_B, "<@UBOT> 計画を直して")), "別のスレッドで扱っている");
 });
 
-test("報告スレッドの親投稿を読めなければ、紐づけずに失敗したことをスレッドにだけ返す（F8 の「エラー」）", async () => {
+test("F8-18: 報告スレッドの親投稿を読めなければ、紐づけずに失敗したことをスレッドにだけ返す（F8 の「エラー」）", async () => {
   const slack = new FakeSlack();
   slack.failRead = () => true;
   const t = await setup({ slack });
@@ -282,7 +282,7 @@ test("報告スレッドの親投稿を読めなければ、紐づけずに失�
   assert.equal(t.reportThreads.find("C0B", THREAD_A), undefined);
 });
 
-test("報告スレッドの紐づけ: 紐づけた課題のリポジトリがチャンネルの今の設定と違えば「課題の無いスレッド」を返す（F8 の「再起動」）", async () => {
+test("F8-20: 報告スレッドの紐づけ: bot を起動し直した後、紐づけた課題のリポジトリがチャンネルの今の設定と違えば「課題の無いスレッド」を返す（F8 の「再起動」）", async () => {
   const reportFile = new MemoryFile();
   reportFile.text = JSON.stringify([
     { channel: "C0B", ts: THREAD_A, repo: "o/old", issue: { number: N, url: `https://github.com/o/old/issues/${N}` }, phase: "作業の前" },
@@ -292,7 +292,7 @@ test("報告スレッドの紐づけ: 紐づけた課題のリポジトリがチ
   assert.equal(t.proc.calls.length, 0);
 });
 
-test("計画の目印は [slackbot-plan] である（D-D-001）", () => {
+test("F8-3: 計画の目印は [slackbot-plan] である（D-D-001）", () => {
   assert.equal(PLAN_MARKER, "[slackbot-plan]");
 });
 
@@ -475,6 +475,78 @@ test("F8-9: 同じチャンネルの依頼が対応中のとき報告スレッ�
   assert.equal(t.receiver.requests().at(-1)?.state, "断った");
 });
 
+test("F8-9: 同じチャンネルの依頼が対応中のとき、紐づいていない報告スレッドの最初の指示を断ったら、スレッドを課題に紐づけない", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention({ channel: "C0B", user: "U1", text: "<@UBOT> 別の依頼", ts: freshTs() }), "課題を立てた");
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここを計画に追加して")), "断った");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A), undefined, "断った指示では紐づけない（紐づけは受け付けたときに記録する）");
+  assert.equal(t.reportThreads.findByIssue("o/b", N), undefined);
+  assert.equal(commentCalls(t).length, 0, "課題に書かない");
+});
+
+test("F8-9: 紐づいていない報告スレッドの最初の指示が先に届けば、親投稿を読む間に届いた同じチャンネルの新しい依頼を断る", async () => {
+  const slack = new FakeSlack();
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const read = slack.readMessage.bind(slack);
+  slack.readMessage = async (channel: string, ts: string) => {
+    await gate;
+    return read(channel, ts);
+  };
+  const t = await reportThread({ slack });
+  const first = t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここを計画に追加して"));
+  assert.equal(t.receiver.busy("C0B"), true, "親投稿を読む前に同じチャンネルを塞ぐ");
+  assert.equal(await t.receiver.handleMention({ channel: "C0B", user: "U1", text: "<@UBOT> 別の依頼", ts: freshTs() }), "断った");
+  release();
+  assert.equal(await first, "計画の修正を書いた", "先に届いた報告スレッドの指示を受け付ける");
+  assert.equal(t.proc.calls.filter((c) => c.args[1] === "create").length, 0, "後から届いた依頼の課題は立てない");
+});
+
+test("F8-14: 報告スレッドでないと分かった指示は、親投稿を読む間だけ塞いだ同じチャンネルを空ける", async () => {
+  const t = await setup();
+  parent(t.slack, THREAD_A, "今日の定期処理は終わりました");
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> 計画を直して")), "課題の無いスレッド");
+  assert.equal(t.receiver.busy("C0B"), false);
+  assert.equal(t.receiver.requests().length, 0, "依頼として数えない");
+  assert.equal(await t.receiver.handleMention({ channel: "C0B", user: "U1", text: "<@UBOT> 別の依頼", ts: freshTs() }), "課題を立てた");
+});
+
+test("F8-18: 報告スレッドの最初の指示で課題の本文とコメント（今の計画）を読めなければ、紐づけずに失敗したことを返す", async () => {
+  const planGone = (call: Call): RunResult | undefined =>
+    call.args[1] === "view" && call.args.includes("body,comments") ? { code: 1, stdout: "", stderr: "HTTP 502" } : undefined;
+  const t = await reportThread({ respond: planGone });
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> 計画を直して")), "報告スレッドを読めなかった");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A), undefined, "紐づけない");
+  assert.equal(t.receiver.requests().at(-1)?.state, "失敗した");
+  assert.equal(t.receiver.busy("C0B"), false);
+  assert.deepEqual(t.proc.writes(), [], "課題には書かない");
+});
+
+test("F1-28: 依頼 1 の本文に課題へのリンクがあっても、課題が立つ前の依頼 1 のスレッドのメンションは報告スレッドにせず「課題の無いスレッド」を返し、親投稿を読まない", async () => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const t = await setup();
+  const createGate = t.proc.run.bind(t.proc);
+  t.proc.run = async (command: string, args: readonly string[], options?: RunOptions) => {
+    if (args[1] === "create") await gate;
+    return createGate(command, args, options);
+  };
+  const parentTs = freshTs();
+  const text = `<@UBOT> ${LINK_N} を直して`;
+  parent(t.slack, parentTs, text);
+  const p1 = t.receiver.handleMention({ channel: "C0B", user: "U1", text, ts: parentTs });
+  assert.equal(await t.receiver.handleMention(inThread(parentTs, "<@UBOT> 続き")), "課題の無いスレッド");
+  assert.deepEqual(t.slack.reads, [], "依頼の記録のあるスレッドの親投稿は読まない");
+  assert.equal(t.reportThreads.findByIssue("o/b", N), undefined, "bot が立てるスレッドを報告スレッドとして紐づけない");
+  release();
+  assert.equal(await p1, "課題を立てた");
+  assert.equal(commentCalls(t).length, 0);
+});
+
 test("F8-19: 作業の前に承認の発言が 2 回届いても、課題の承認のコメントは 1 件で、作業は 1 回だけ頼む", async () => {
   const t = await reportThread();
   const event = inThread(THREAD_A, "<@UBOT> この計画で進めて");
@@ -516,7 +588,7 @@ test("F8-21: 計画の修正の依頼で Claude Code が計画の目印の無い
   assert.equal(t.started.at(-1)?.report?.planUrl, ISSUE_URL, "今の計画は課題の本文のまま");
 });
 
-test("報告スレッドの記録: 作業の後に進んだことと承認した計画は、bot を起動し直しても保つ", async () => {
+test("F8-8: 報告スレッドの記録: 作業の後に進んだことと承認した計画は、bot を起動し直しても保つ", async () => {
   const reportFile = new MemoryFile();
   const first = await reportThread({ reportFile });
   assert.equal(await first.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
@@ -527,7 +599,7 @@ test("報告スレッドの記録: 作業の後に進んだことと承認した
   assert.deepEqual(bound?.approved, { url: ISSUE_URL, body: "計画の本文" });
 });
 
-test("計画の目印の行: 前後の空白を除くと [slackbot-plan] だけの行があるときだけ計画のコメントとする（D-D-001）", () => {
+test("F8-21: 計画の目印の行: 前後の空白を除くと [slackbot-plan] だけの行があるときだけ計画のコメントとする（D-D-001）", () => {
   assert.equal(hasPlanMarker(`計画\n \t${PLAN_MARKER}\u3000\n本文`), true);
   assert.equal(hasPlanMarker(`計画 ${PLAN_MARKER} 本文`), false);
   assert.equal(hasPlanMarker("計画"), false);

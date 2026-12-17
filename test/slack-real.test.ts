@@ -68,7 +68,7 @@ test("chat.postMessage: ok:false は SlackApiError（断った）、429 は混�
   assert.ok(!e3.message.includes(TOKEN), e3.message);
 });
 
-test("conversations.history: スレッドの親投稿 1 件をその時刻で読み、その時刻の発言が無ければ投げる（F8）", async () => {
+test("F8-15: conversations.history: スレッドの親投稿 1 件をその時刻で読み、その時刻の発言が無ければ投げる（F8）", async () => {
   const http = new FakeHttp(() => json({ ok: true, messages: [{ ts: "1.000100", text: "<https://github.com/o/b/issues/5>" }] }));
   const slack = createSlackWebClient(http, TOKEN);
   assert.deepEqual(await slack.readMessage("C1", "1.000100"), { text: "<https://github.com/o/b/issues/5>" });
