@@ -57,7 +57,7 @@ cruise の確かめた線: 仕様の穴 = 推奨で決めて起票／実機確�
 - 2 パス目: 該当なし——1 パス目の指摘対応の成果物の差分が 0 行（起点 `cd61798`。`git diff cd61798 -- ':(top)' ':(top,exclude).claude/plans/issue-240.md'` が空・`git status --porcelain` は計画ファイルだけ）。直すの行は 0 件（指摘 2 件目は計画ファイルの記述で、関門は計画ファイルを検査しないので成果物でない。計画を直した）。
 - 狭いパス: 該当なし（2 パス目が無い）。
 - 割り目（手順 6）: 2 パス目が無いので無い。
-- 外部レビュー: PR を作った後に `external-reviews.py` で見る。
+- 外部レビュー: 該当なし（`.claude/dev-loop.md` に `外部レビュー:` の宣言が無い。PR #241 で external-reviews.py が 3）。PR #241 の CI は 2 本とも pass（a2e673c）。
 - 形式検査: `formal-sync.py touched` は「触れたモデルは無い」。対応の無いモデル（cloud-flow・decision-table・pc-flow・pc-report）が出たが、この周は README の 1 行だけでモデルの行為を実装していない。
 - 交絡を潰した手順: 実験は陽性対照の 1 本だけ。直す前と後で同じコマンド（tsc → d1.test.js）を同じ worktree で走らせ、変えたのは README の 1 行だけ。
 
