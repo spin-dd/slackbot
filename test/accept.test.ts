@@ -531,3 +531,75 @@ test("F1-34: P2: `@claude` の綴り（大文字小文字・前後の文字）�
     }
   }
 });
+
+const FOOTER = "*使用して送信されました*";
+
+test("F1-42: 末尾に Slack の送信の表示がある依頼は、課題の題が「Slack からの依頼: README を直して」で、本文の依頼文に送信の表示が残らない", async () => {
+  const t = setup();
+  assert.equal(await t.receiver.handleMention(mention(`<@UBOT> README を直して ${FOOTER} <@U0APP>`)), "課題を立てた");
+  const call = t.proc.calls[0]!;
+  assert.equal(titleOf(call), "Slack からの依頼: README を直して");
+  assert.ok(bodyOf(call).startsWith(" README を直して\n\nSlack のスレッド: "), bodyOf(call));
+  assert.ok(!bodyOf(call).includes("使用して送信されました"), bodyOf(call));
+  assert.ok(!bodyOf(call).includes("<@U0APP>"), bodyOf(call));
+});
+
+// P-F の部品: 表示の文字を含まない本文の部品（幅の無い文字を含む）と、White_Space の文字（主な種類）と、表示のメンションの形。
+const FOOTER_FREE_PIECES = [
+  "a", "0", " ", "\t", "\n", "\r\n", "\u3000", "\u00A0", "\u200B", "\uFEFF", "\u0085", "\v", "\f", "\u2003", "\u2028",
+  "@claude", "<@UBOT>", "<@ubot>", "<@UOTHER>", "<@U0APP>", "&amp;", "&lt;", "&gt;", "<https://x.example|x>",
+  "README を直して", "*太字*", "*使用して送信されました", "使用して送信されました*", "*Sent using*", "𠮷", "😀",
+];
+const WHITE_SPACES = [" ", "\t", "\n", "\r", "\r\n", "\u3000", "\u00A0", "\v", "\f", "\u0085", "\u2003", "\u2028", "\u2029", "\u205F", "\u1680"];
+const FOOTER_MENTIONS = ["<@U0APP>", "<@UBOT>", "<@ubot>", "<@W0APP|アプリ>", "<@U0APP|名前 の 表示>"];
+
+function pick<T>(xs: readonly T[]): T {
+  return xs[Math.floor(Math.random() * xs.length)]!;
+}
+function randomFrom(pieces: readonly string[], max: number): string {
+  let s = "";
+  for (let n = Math.floor(Math.random() * max); n > 0; n--) s += pick(pieces);
+  return s;
+}
+function trimEndWhiteSpace(s: string): string {
+  return s.replace(/\p{White_Space}+$/u, "");
+}
+
+test("F1-42: P-F: 表示の文字を含まない任意の本文に、空白・送信の表示・空白・メンション 1 つ・空白を続けると、依頼文は末尾の空白を除いた本文の依頼文と同じ（乱数の 2000 例。A2）", () => {
+  for (let i = 0; i < 2000; i++) {
+    // 部品をつなぐと表示の文字になることがある（`*Sent using*` ＋ `使用して送信されました*`）ので、その x は引き直す。
+    let x = randomFrom(FOOTER_FREE_PIECES, i % 10 === 0 ? 200 : 20);
+    while (x.includes(FOOTER)) x = randomFrom(FOOTER_FREE_PIECES, 20);
+    const w1 = randomFrom(WHITE_SPACES, 4);
+    const w2 = pick(WHITE_SPACES) + randomFrom(WHITE_SPACES, 3);
+    const w3 = randomFrom(WHITE_SPACES, 3);
+    const raw = `${x}${w1}${FOOTER}${w2}${pick(FOOTER_MENTIONS)}${w3}`;
+    const got = requestText(raw, "UBOT");
+    assert.equal(got, requestText(trimEndWhiteSpace(x), "UBOT"), JSON.stringify(raw));
+    assert.equal(issueTitle(got), issueTitle(requestText(trimEndWhiteSpace(x), "UBOT")), JSON.stringify(raw));
+  }
+});
+
+test("F1-43: 送信の表示の文字が末尾でない依頼は、依頼文と題からその文字を除かない", async () => {
+  const t = setup();
+  assert.equal(await t.receiver.handleMention(mention(`<@UBOT> ${FOOTER} <@U0APP> の表示を消して`)), "課題を立てた");
+  const call = t.proc.calls[0]!;
+  assert.equal(titleOf(call), `Slack からの依頼: ${FOOTER} <@U0APP> の表示を消して`);
+  assert.ok(bodyOf(call).startsWith(` ${FOOTER} <@U0APP> の表示を消して\n\n`), bodyOf(call));
+});
+
+test("F1-43: P-K: 送信の表示とメンションの後ろに空白でない文字（幅の無い文字・2 つ目のメンションを含む）が続くと、依頼文は表示の文字を残す（乱数の 2000 例。A3）", () => {
+  const tails = ["a", "\u200B", "\uFEFF", "<@U0APP>", "<@UBOT>", "。", "&amp;", "@claude", "*", "😀"];
+  for (let i = 0; i < 2000; i++) {
+    const x = randomFrom(FOOTER_FREE_PIECES, 20);
+    let y = randomFrom([...WHITE_SPACES, ...tails], 6);
+    const at = Math.floor(Math.random() * (y.length + 1));
+    y = y.slice(0, at) + pick(tails) + y.slice(at);
+    const raw = `${x} ${FOOTER} <@U0APP>${y}`;
+    assert.ok(requestText(raw, "UBOT").includes(FOOTER), JSON.stringify(raw));
+  }
+  // ほかの言語の表示と、表示の後ろにメンションが無い形は除かない。
+  for (const raw of ["README を直して *Sent using* <@U0APP>", `README を直して ${FOOTER}`, `README を直して ${FOOTER}<@U0APP>`, `README を直して ${FOOTER} <@>`]) {
+    assert.equal(requestText(raw, "UBOT"), raw, raw);
+  }
+});

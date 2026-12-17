@@ -14,6 +14,8 @@ const PIECES = [
   "@claude", "@Claude", "@CLAUDE", "@cLaUdE", "@claudebot", "(@claude)", "@ claude", "@", "claude",
   "<@U.B*T>", "<@UxBT>", "<@UBBBT>", "<@U.BT>", "&amp;", "&lt;", "&gt;", "&quot;", "&amp;lt;", "<@UBOT>", "<@ubot>", "<@UOTHER>", "<https://x.example|x>",
   "依頼", "あ", "😀", "𠮷", "README を直して", "*太字*", "`code`", "\\", "$1", ".*",
+  // 末尾の Slack の送信の表示（F1 の入出力・Q-R-046）とその部品。
+  "*使用して送信されました*", "*使用して送信されました* <@U0APP>", " *使用して送信されました*\n<@W0APP|名前>  ", "使用して送信されました", "*Sent using*", "<@U0APP>", "\u2028", "\v",
 ];
 
 function randomText(maxPieces: number): string {
