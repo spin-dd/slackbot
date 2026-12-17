@@ -23,7 +23,10 @@ export interface CliEnv {
   home?: string;
   initFs?: InitFs;
   /** check が使う口（設定のフォルダを読む口はホームのフォルダから作る）。省けば本物。 */
-  check?: Partial<Omit<CheckDeps, "store">>;
+  check?: Partial<Omit<CheckDeps, "store">> & {
+    /** オフライン診断が確かめる Node.js の版。省けば spin-slackbot を動かしている Node.js の版（cli.md C4 オフライン診断）。 */
+    nodeVersion?: string;
+  };
   /** start が使う口（設定のフォルダを読む口とホームのフォルダは home から作る）。省けば本物。 */
   start?: Partial<Omit<StartDeps, "store" | "home">>;
   /** service（C3）が使う口。省けば本物。 */
@@ -200,15 +203,16 @@ function check(args: readonly string[], io: CliIo, env: CliEnv): number | Promis
     io.stderr(`設定を確かめる準備ができない: ${error instanceof Error ? error.message : String(error)}\n`);
     return EXIT_FAILURE;
   }
-  return runCheckCommand(form, deps, io, offline);
+  return runCheckCommand(form, deps, io, offline ? (env.check?.nodeVersion ?? process.versions.node) : undefined);
 }
 
-async function runCheckCommand(form: CheckForm, deps: CheckDeps, io: CliIo, offline: boolean): Promise<number> {
+/** nodeVersion を渡せばオフライン診断（その Node.js の版を確かめる）、省けば外のサービスに問い合わせる確かめ。 */
+async function runCheckCommand(form: CheckForm, deps: CheckDeps, io: CliIo, nodeVersion: string | undefined): Promise<number> {
   try {
     // check.ts（と YAML を読む部品）は check のときだけ読み込む。init などは部品が無くても動く。
     const { formatResult, runCheck } = await import("./check.js");
-    const result = await runCheck(form, deps, offline ? { offline: { nodeVersion: process.versions.node } } : {});
-    io.stdout(formatResult(result, form, offline));
+    const result = await runCheck(form, deps, nodeVersion !== undefined ? { offline: { nodeVersion } } : {});
+    io.stdout(formatResult(result, form, nodeVersion !== undefined));
     return result.ok ? 0 : EXIT_FAILURE;
   } catch (error) {
     io.stderr(`設定を確かめている途中で止まった: ${error instanceof Error ? error.message : String(error)}\n`);
