@@ -476,13 +476,12 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | C4-27 | PC の形・spin-slackbot を Node.js 22.0.0 で動かす・ほかは正しい | `spin-slackbot check --offline` | Node.js の項目は通り、0 で終わる | C4 オフライン診断・C4 境界の細部 |
 | C4-28 | PC の形・spin-slackbot を Node.js 21 で動かす・ほかは正しい | `spin-slackbot check --offline` | Node.js の項目を誤りとして名指し、0 以外で終わる | C4 オフライン診断・C4 境界の細部 |
 | C4-29 | クラウドの形・`wrangler --version` が 4.74.0・ほかは正しい | `spin-slackbot check --cloud --offline` | Wrangler の項目は通り、0 で終わる | C4 オフライン診断・C5 境界の細部 |
-| C4-30 | クラウドの形・`gh` と `claude` が無い・ほかは正しい | `spin-slackbot check --cloud --offline` | `gh`・`claude` を名指さず、0 で終わる | C4 オフライン診断 |
+| C4-30 | クラウドの形・`gh` と `claude` が無い・`.env` に `SLACK_APP_TOKEN` が無い・ほかは正しい | `spin-slackbot check --cloud --offline` | `gh`・`claude`・アプリのトークンを名指さず、0 で終わる | C4 オフライン診断 |
 | C4-31 | PC の形・Wrangler が無い・ほかは正しい | `spin-slackbot check --offline` | Wrangler を名指さず、0 で終わる | C4 オフライン診断 |
 | C4-32 | PC の形・`gh` と `claude` にログインしていない・ネットワークが切れている・bot が設定したチャンネルに加わっていない・ほかは正しい | `spin-slackbot check --offline` | Slack への接続・チャンネルへの参加・GitHub のログイン・Claude Code のログインの項目を名指さず、0 で終わる | C4 オフライン診断 |
 | C4-33 | `~/.config/slackbot/` に設定のファイルが無い | `spin-slackbot check --offline` | `spin-slackbot init` を走らせるよう知らせ、0 以外で終わる | C4 オフライン診断・C4 境界値 |
 | C4-34 | spin-slackbot を `npm install -g` で入れただけで、ほかのパッケージを入れていない・設定が正しい | `spin-slackbot check --offline` | パッケージを入れるよう求めず、0 で終わる | C4 オフライン診断 |
 | C4-35 | spin-slackbot を入れた | `spin-slackbot --help` | 使い方に `check` と `--offline`・`--cloud` が出て、0 で終わる | 共通「終了コードと引数」 |
-| C4-36 | クラウドの形・`.env` に `SLACK_APP_TOKEN` が無い・ほかは正しい | `spin-slackbot check --cloud --offline` | アプリのトークンを名指さず、0 で終わる | C4 オフライン診断 |
 | C4-37 | PC の形・git が無い・`claude --version` が 0 以外で終わる・ほかは正しい | `spin-slackbot check --offline` | git と `claude` を無いとして誤りに名指し、作業フォルダは確かめず名指さず、ほかの項目は通ったと出し、0 以外で終わる | C4 オフライン診断・C4 呼ぶ側の分岐 |
 | C4-38 | クラウドの形・`GITHUB_TOKEN` が `github_pat_`（接頭辞だけ）・`SLACK_BOT_TOKEN` が `XOXB-abc`・ほかは正しい | `spin-slackbot check --cloud --offline` | GitHub のトークンと bot のトークンの 2 つを誤りとして名指し、トークンの値を出さず、0 以外で終わる | C4 オフライン診断・原則 P-1 |
 
