@@ -700,7 +700,7 @@ test("F7-22: 続きの依頼を課題に書いている途中に Ctrl-C で止�
   assert.equal(abortedComments(w, "octo/one", 1).length, before.comments + 1);
 });
 
-test("F7-22: （報告スレッド）紐づいていない報告スレッドの最初の指示で親投稿を読む間に Ctrl-C で止めると、読み終えて紐づけ、計画の修正のコメントが付くのを待ってから止まり、スレッドと課題に「打ち切った」が 1 回ずつ（#229・Q-D-108）", async (t) => {
+test("Q-D-108（確認中。F7-22 と同じ形）: 紐づいていない報告スレッドの最初の指示で親投稿を読む間に Ctrl-C で止めると、読み終えて紐づけ、計画の修正のコメントが付くのを待ってから止まり、スレッドと課題に「打ち切った」が 1 回ずつ（#229）", async (t) => {
   const { w, bot } = await startRunning(t);
   // 定期処理が書いた親投稿（課題 #5 へのリンクが 1 つ）のスレッド。今の計画は課題の本文。
   w.parentTexts.set(`${A}:${ts(1)}`, "毎朝の点検 https://github.com/octo/one/issues/5");
