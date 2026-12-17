@@ -107,6 +107,13 @@ export class ThreadIndex {
     return found === undefined ? undefined : { ...found, issue: { ...found.issue } };
   }
 
+  /** その課題（作業のリポジトリ・番号）を立てたスレッド。無ければ undefined（F8 が別のスレッドで扱っているかを見る）。 */
+  findByIssue(repo: string, n: number): ThreadIssue | undefined {
+    const want = repo.toLowerCase();
+    const found = this.list.find((e) => e.repo.toLowerCase() === want && e.issue.number === n);
+    return found === undefined ? undefined : { ...found, issue: { ...found.issue } };
+  }
+
   /**
    * 課題を立てたスレッドを足して保存する。同じスレッドが既にあれば足さない。書けなければログに残す（投げない）。
    * 読めなかった起動では、メモリにだけ足してファイルには書かない。

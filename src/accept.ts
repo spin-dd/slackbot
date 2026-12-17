@@ -2,8 +2,10 @@
 // Slack の app_mention を 1 件ずつ受け取り、決定表 1〜4・6・12 行目で振り分け、課題を立ててスレッドに返す。
 // 課題を立てた依頼は F2 の口（対応を頼む）に渡す。
 // 課題のあるスレッドへのメンションは F4（docs/v1/spec/request.md の「F4 続きの依頼を受け付ける」）として、同じ課題に続きの依頼のコメントを付けて F2 の口に渡す。
+// 依頼の記録の無いスレッドへのメンションは、親投稿を読み、報告スレッドなら F8（docs/v1/spec/request.md の「F8 報告スレッドの指示を受け付ける」）として課題に紐づける。
 // Slack との接続（Socket Mode）は C2 の周が入れ、ここの handleMention を呼ぶ。
 import type { Deps } from "./deps.js";
+import { ReportThreadIndex, issueLinks, issueUrl, type ReportThread } from "./report-threads.js";
 import type { ThreadIndex } from "./threads.js";
 
 /** 依頼の状態（共通「依頼の状態」）。 */
@@ -71,7 +73,12 @@ export interface AcceptHooks {
    * F4: 課題を立てたスレッドの記録（src/threads.ts）。課題を立てたら足し、bot を再起動した後もスレッドから課題を引く。
    * 無ければ、同じ起動で課題を立てたスレッドだけを引く。
    */
-  threads?: Pick<ThreadIndex, "find" | "remember">;
+  threads?: Pick<ThreadIndex, "find" | "remember" | "findByIssue">;
+  /**
+   * F8: 報告スレッドと課題の紐づけの記録（src/report-threads.ts）。bot を再起動した後も紐づけを保つ。
+   * 無ければ、紐づけをメモリにだけ持つ（起動し直すと消える）。
+   */
+  reportThreads?: Pick<ReportThreadIndex, "find" | "findByIssue" | "bind">;
   /**
    * F2: 課題に書いた依頼（続きの依頼を含む）の対応を頼む。呼ぶ前に依頼は `対応中` になっている。
    * F2・F3 に渡すときは src/followup.ts の workItemFromRequest・resultItemFromRequest で写す（続きの依頼はスレッドの親に返す）。
@@ -94,6 +101,10 @@ export type MentionOutcome =
   | "チャンネルが設定に無い"
   | "許可リストに無い"
   | "課題の無いスレッド"
+  | "報告スレッドを受けないチャンネル"
+  | "別のスレッドで扱っている"
+  | "報告スレッドを読めなかった"
+  | "報告スレッドの指示"
   | "続きの依頼を書いた"
   | "続きの依頼を書けなかった"
   | "依頼文が空"
@@ -114,6 +125,14 @@ export const REPLIES = {
   /** 続きの依頼を課題に書けなかったとき（P-2・Q-S-059）。パス・トークンを含めない。課題へのリンクを添える。 */
   followUpFailed: (n: number, issueUrl: string) =>
     `続きの依頼を課題 #${n} に書けませんでした。\`spin-slackbot check\` で設定を確かめ、課題を確かめてから、もう一度依頼してください <${issueUrl}>`,
+  /** F8: 課題がもう別のスレッドに紐づいている（決定表 23 行目）。リンクを取れなければリンクを付けない。 */
+  elsewhere: (n: number, threadLink: string | undefined) =>
+    threadLink === undefined ? `課題 #${n} は別のスレッドで扱っています` : `課題 #${n} は別のスレッドで扱っています <${threadLink}>`,
+  /** F8: 実行の方法が cloud のチャンネルの報告スレッド（Q-S-073・Q-R-028）。 */
+  noReportChannel: "このチャンネルでは報告スレッドの指示を受けません。実行の方法が local のチャンネルで使えます",
+  /** F8: 親投稿・課題を読めなかったとき（P-2・Q-S-059）。パス・トークンを含めない。 */
+  reportFailed:
+    "報告スレッドの指示を受け付けられませんでした。`spin-slackbot check` で設定を確かめ、親投稿の課題を確かめてから、もう一度メンションしてください",
 } as const;
 
 export const TITLE_PREFIX = "Slack からの依頼: ";
@@ -201,6 +220,8 @@ export class Receiver {
   /** 届いた発言の印（チャンネルの ID の小文字・発言の時刻）→ 受け付けた依頼（依頼でない発言は null）。 */
   private readonly seen = new Map<string, MutableRequest | null>();
   private readonly all: MutableRequest[] = [];
+  /** F8: 報告スレッドと課題の紐づけ。 */
+  private readonly reportThreads: Pick<ReportThreadIndex, "find" | "findByIssue" | "bind">;
 
   constructor(
     private readonly deps: Deps,
@@ -211,6 +232,7 @@ export class Receiver {
   ) {
     // ミリ秒より細かい桁は 0 とする。
     this.startedMicros = BigInt(startedAt.getTime()) * 1000n;
+    this.reportThreads = hooks.reportThreads ?? ReportThreadIndex.inMemory(logger);
   }
 
   /** 受け付けた依頼の全部（届いた順）。 */
@@ -285,9 +307,7 @@ export class Receiver {
       if (parent !== undefined) {
         return this.acceptFollowUp(event, event.channel, event.user, key, channel, event.threadTs, parent);
       }
-      this.log(`課題の無いスレッド: channel=${event.channel} thread=${event.threadTs} ts=${event.ts}`);
-      await this.reply(event.channel, event.threadTs, REPLIES.noIssueThread);
-      return "課題の無いスレッド";
+      return this.acceptReportThread(event, event.channel, event.user, key, channel, event.threadTs);
     }
 
     const text = requestText(raw, this.settings.botUserId);
@@ -390,6 +410,163 @@ export class Receiver {
     } catch (error) {
       this.log(`スレッドの記録に書けなかった: channel=${request.channel.id} ts=${request.ts}（${errorText(error)}）`);
     }
+  }
+
+  /**
+   * F8: 依頼の記録の無いスレッドの中のメンション。報告スレッドなら課題に紐づけ、指示を acceptReportInstruction に渡す。
+   * - 紐づいたスレッドは、紐づけた課題のリポジトリが今の設定と同じときだけ報告スレッドとし、親投稿を読み直さない（違えば課題の無いスレッド。F8 の「再起動」）。
+   * - 紐づいていないスレッドは、親投稿を読み、チャンネルの作業のリポジトリの課題へのリンクがちょうど 1 つのときだけ報告スレッドとする（Q-R-044）。
+   * - 実行の方法が cloud のチャンネルでは紐づけず、課題に書かずに「報告スレッドを受けないチャンネル」を返す（Q-S-073・Q-R-028）。
+   * - 課題がもう別のスレッド（ほかの報告スレッドか、bot が立てた課題のスレッド）にあれば、何もせず「別のスレッドで扱っている」を返す（決定表 23 行目）。
+   * - 指示文が空なら課題に書かずに「依頼文が空」を返し、紐づけない。
+   * - 紐づける前に課題を読み、親投稿・課題を読めなければ紐づけずに `失敗した` にして、スレッドにだけ返す（F8 の「エラー」）。
+   * 紐づけ（同じ課題を先に紐づけたスレッドに決まる）は await を挟まずに決める。
+   */
+  private async acceptReportThread(
+    event: MentionEvent,
+    slackChannel: string,
+    user: string,
+    key: string,
+    channel: ChannelSetting,
+    threadTs: string,
+  ): Promise<MentionOutcome> {
+    const where = `channel=${slackChannel} thread=${threadTs} ts=${event.ts}`;
+    const noIssue = async (why: string): Promise<MentionOutcome> => {
+      this.log(`課題の無いスレッド（${why}）: ${where}`);
+      await this.reply(slackChannel, threadTs, REPLIES.noIssueThread);
+      return "課題の無いスレッド";
+    };
+    const fail = async (why: string): Promise<MentionOutcome> => {
+      const text = requestText(event.text ?? "", this.settings.botUserId);
+      const request: MutableRequest = {
+        channel,
+        ts: event.ts,
+        user,
+        text,
+        state: "失敗した",
+        issue: undefined,
+        createdNoticeDelivered: false,
+        // 紐づける前の失敗なので、同じ発言が届き直したら受け付け直す（次の指示で読み直す。F8 の「エラー」）。
+        createFailed: true,
+        threadTs,
+      };
+      this.all.push(request);
+      this.seen.set(key, request);
+      this.log(`報告スレッドの指示を受け付けられなかった（${why}）: ${where}`);
+      await this.reply(slackChannel, threadTs, REPLIES.reportFailed);
+      return "報告スレッドを読めなかった";
+    };
+
+    let binding = this.reportThreads.find(channel.id, threadTs);
+    let target: { repo: string; issue: { number: number; url: string } };
+    if (binding !== undefined) {
+      if (binding.repo.toLowerCase() !== channel.repo.toLowerCase()) {
+        return noIssue(`紐づけた課題の作業のリポジトリ ${binding.repo} が今の設定 ${channel.repo} と違う`);
+      }
+      target = { repo: binding.repo, issue: binding.issue };
+    } else {
+      let parentText: string;
+      try {
+        parentText = (await this.deps.slack.readMessage(channel.id, threadTs)).text;
+      } catch (error) {
+        return fail(`親投稿を読めない。${errorText(error)}`);
+      }
+      const links = issueLinks(parentText, channel.repo);
+      if (links.length !== 1) return noIssue(`親投稿の ${channel.repo} の課題へのリンクが ${links.length} 個`);
+      const n = links[0] as number;
+      target = { repo: channel.repo, issue: { number: n, url: issueUrl(channel.repo, n) } };
+    }
+
+    if (channel.mode !== "local") {
+      this.log(`報告スレッドを受けないチャンネル（実行の方法が ${channel.mode}）: ${where} issue=#${target.issue.number}`);
+      await this.reply(slackChannel, threadTs, REPLIES.noReportChannel);
+      return "報告スレッドを受けないチャンネル";
+    }
+
+    if (binding === undefined) {
+      const other = this.otherThread(channel, threadTs, target.repo, target.issue.number);
+      if (other !== undefined) return this.replyElsewhere(slackChannel, threadTs, where, target.issue.number, other);
+    }
+
+    const text = requestText(event.text ?? "", this.settings.botUserId);
+    if (isBlank(text)) {
+      this.log(`依頼文が空（報告スレッド）: ${where}`);
+      await this.reply(slackChannel, threadTs, REPLIES.empty);
+      return "依頼文が空";
+    }
+
+    if (binding === undefined) {
+      const read = await this.readIssue(target.repo, target.issue.number);
+      if (read !== undefined) return fail(`課題 ${target.repo}#${target.issue.number} を読めない。${read}`);
+      // 課題を読む間に、ほかのスレッドが同じ課題に紐づいたかもしれない。紐づけの判定と記録は await を挟まない。
+      const bound = this.reportThreads.bind({ channel: channel.id, ts: threadTs, repo: target.repo, issue: target.issue });
+      if (!bound.bound) return this.replyElsewhere(slackChannel, threadTs, where, target.issue.number, { channel: bound.other.channel, ts: bound.other.ts });
+      binding = this.reportThreads.find(channel.id, threadTs);
+      if (binding === undefined) return fail("紐づけを記録できない");
+      this.log(`報告スレッドを課題に紐づけた: ${where} repo=${target.repo} issue=#${target.issue.number}`);
+    }
+    return this.acceptReportInstruction(event, slackChannel, user, key, channel, binding, text);
+  }
+
+  /**
+   * F8: 紐づいた報告スレッドの指示（指示文は空でない）。作業の前は計画の修正か承認、作業の後は続きの依頼（決定表 18〜22 行目）。
+   * TODO(#220 の B): 計画の修正・承認・作業の後の振り分け（F8-2〜9・F8-19〜21）をここに入れる。
+   * 今は仮の処理で、ログに残すだけで課題にもスレッドにも書かない（依頼を登録しないので、同じチャンネルの動いている依頼にも数えない）。
+   */
+  private async acceptReportInstruction(
+    event: MentionEvent,
+    slackChannel: string,
+    user: string,
+    _key: string,
+    _channel: ChannelSetting,
+    binding: ReportThread,
+    _text: string,
+  ): Promise<MentionOutcome> {
+    this.log(
+      `報告スレッドの指示（計画の修正・承認はまだ扱わない）: channel=${slackChannel} thread=${binding.ts} ts=${event.ts} user=${user} repo=${binding.repo} issue=#${binding.issue.number} phase=${binding.phase}`,
+    );
+    return "報告スレッドの指示";
+  }
+
+  /**
+   * その課題を扱っている、このスレッドでないスレッド（ほかの報告スレッドか、bot が立てた課題のスレッド。Q-R-045）。await を挟まずに決める。
+   */
+  private otherThread(channel: ChannelSetting, threadTs: string, repo: string, n: number): { channel: string; ts: string } | undefined {
+    const self = `${channel.id.toLowerCase()}:${threadTs}`;
+    const isOther = (c: string, ts: string) => `${c.toLowerCase()}:${ts}` !== self;
+    const report = this.reportThreads.findByIssue(repo, n);
+    if (report !== undefined && isOther(report.channel, report.ts)) return { channel: report.channel, ts: report.ts };
+    const want = repo.toLowerCase();
+    const own = this.all.find((r) => r.threadTs === undefined && r.issue?.number === n && r.channel.repo.toLowerCase() === want);
+    if (own !== undefined && isOther(own.channel.id, own.ts)) return { channel: own.channel.id, ts: own.ts };
+    const recorded = this.hooks.threads?.findByIssue(repo, n);
+    if (recorded !== undefined && isOther(recorded.channel, recorded.ts)) return { channel: recorded.channel, ts: recorded.ts };
+    return undefined;
+  }
+
+  /** 何もせず「別のスレッドで扱っている」を返す（決定表 23 行目）。そのスレッドへのリンクを取れなければ、リンクを付けずに返す。 */
+  private async replyElsewhere(slackChannel: string, threadTs: string, where: string, n: number, other: { channel: string; ts: string }): Promise<MentionOutcome> {
+    let link: string | undefined;
+    try {
+      link = await this.deps.slack.permalink(other.channel, other.ts);
+    } catch (error) {
+      this.log(`別のスレッドへのリンクを取れない: channel=${other.channel} ts=${other.ts}（${errorText(error)}）`);
+    }
+    this.log(`別のスレッドで扱っている: ${where} issue=#${n} other=${other.channel}:${other.ts}`);
+    await this.reply(slackChannel, threadTs, REPLIES.elsewhere(n, link));
+    return "別のスレッドで扱っている";
+  }
+
+  /** 課題を読む（gh issue view）。読めれば undefined、読めなければ理由。 */
+  private async readIssue(repo: string, n: number): Promise<string | undefined> {
+    let result;
+    try {
+      result = await this.deps.github.gh(["issue", "view", String(n), "--repo", repo, "--json", "number"]);
+    } catch (error) {
+      return `gh を走らせられない（${errorText(error)}）`;
+    }
+    if (result.code !== 0) return `gh が ${result.code} で終わった（${oneLine(result.stderr)}）`;
+    return undefined;
   }
 
   /**

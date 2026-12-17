@@ -161,6 +161,8 @@ export class World {
   hello = true;
   /** 返信を失敗させる条件（失敗した返信は failedPosts に入る）。 */
   failPost: (post: Post) => boolean = () => false;
+  /** スレッドの親投稿の本文（チャンネルの ID・発言の時刻 → 本文。F8）。無い発言は空の本文として返す（課題へのリンクの無い親投稿）。 */
+  readonly parentTexts = new Map<string, string>();
   readonly posts: Post[] = [];
   readonly failedPosts: Post[] = [];
   readonly httpCalls: { bot: Bot; req: HttpRequest }[] = [];
@@ -261,6 +263,10 @@ export class World {
       case "apps.connections.open":
         this.nextSocket += 1;
         return json(200, { ok: true, url: `wss://wss-fake.slack.com/link/?ticket=t${this.nextSocket}` });
+      case "conversations.history": {
+        const ts = form.get("latest") ?? "";
+        return json(200, { ok: true, messages: [{ ts, text: this.parentTexts.get(`${form.get("channel")}:${ts}`) ?? "" }] });
+      }
       case "chat.getPermalink":
         return json(200, { ok: true, permalink: `https://example.slack.com/archives/${form.get("channel")}/p${(form.get("message_ts") ?? "").replace(".", "")}` });
       case "chat.postMessage": {
