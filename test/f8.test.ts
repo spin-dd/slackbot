@@ -1290,3 +1290,67 @@ test("F8-34: 作業の後の続きの依頼の claude -p が 0 以外で終わ�
   assert.equal((await launch(t, followUp, NOT_LOGGED_IN)).outcome, "失敗した");
   assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の後");
 });
+
+/** 承認を本物の F2 で起動し、claude -p はログインしていないで終わり、結果のコメントを読む gh issue view を門で止める。門を開けると F2 が終わる。 */
+async function launchGated(t: Setup, approval: AcceptedRequest) {
+  let viewing!: () => void;
+  const viewStarted = new Promise<void>((resolve) => (viewing = resolve));
+  let open!: () => void;
+  const gate = new Promise<void>((resolve) => (open = resolve));
+  const gated: ProcessRunner = {
+    run: async (command, args, options) => {
+      if (args[1] === "view") {
+        viewing();
+        await gate;
+      }
+      return t.proc.run(command, args, options);
+    },
+  };
+  const claude: ProcessRunner = { run: async () => NOT_LOGGED_IN };
+  const worker = new Worker({ ...t.deps, github: createGitHub(gated), claude: createClaude(claude) }, t.logger);
+  const running = worker.start(workItemFromRequest(approval, (r, st) => t.receiver.finish(r, st), (r) => t.receiver.launchFailed(r)));
+  await viewStarted;
+  return {
+    finish: async () => {
+      open();
+      return running;
+    },
+  };
+}
+
+test("F8-34: 同じスレッドで先に計画の修正を終えた後の承認が起動できなかったら、作業の前に戻す（先の指示は承認の後の指示に数えない）", async () => {
+  const t = await reportThread();
+  await revisePlan(t);
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
+  assert.equal((await launch(t, t.started.at(-1) as AcceptedRequest, NOT_LOGGED_IN)).outcome, "失敗した");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前");
+});
+
+test("F8-34: 承認が打ち切られた後に、別のスレッドの依頼と同じスレッドの断った指示があっても、承認が起動できなかったら作業の前に戻す", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
+  const approval = t.started.at(-1) as AcceptedRequest;
+  const gated = await launchGated(t, approval);
+  t.receiver.finish(approval, "打ち切った");
+  // 同じチャンネルの別のスレッドの依頼（新しい依頼）を受け付け、対応中のまま。
+  assert.equal(await t.receiver.handleMention({ channel: "C0B", user: "U1", text: "<@UBOT> 別の依頼", ts: freshTs() }), "課題を立てた");
+  // 同じスレッドの指示は、その依頼が動いているので断る。
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここも直して")), "断った");
+  assert.equal(await gated.finish(), "終わっていた");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前");
+});
+
+test("F8-34: 承認が打ち切られた後に、同じスレッドの指示が課題に書く前に失敗していても、承認が起動できなかったら作業の前に戻す", async () => {
+  let failComment = false;
+  const t = await reportThread({
+    respond: (call) => (failComment && call.args[1] === "comment" ? { code: 1, stdout: "", stderr: "HTTP 502" } : undefined),
+  });
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
+  const approval = t.started.at(-1) as AcceptedRequest;
+  const gated = await launchGated(t, approval);
+  t.receiver.finish(approval, "打ち切った");
+  failComment = true;
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここも直して")), "続きの依頼を書けなかった");
+  assert.equal(await gated.finish(), "終わっていた");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前");
+});
