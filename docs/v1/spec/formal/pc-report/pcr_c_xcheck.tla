@@ -1,4 +1,4 @@
 ---- MODULE pcr_c_xcheck ----
-(* 陽性対照（OneThreadPerIssue）: 課題が別のスレッドに紐づいているかを見ない。同じ課題に 2 本のスレッドが紐づくはず。 *)
+(* 陽性対照（OneThreadPerIssue）: 同じ課題が別のスレッドに紐づいているかを確かめない。 *)
 EXTENDS pc_report
 ====
