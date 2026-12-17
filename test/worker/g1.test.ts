@@ -927,6 +927,18 @@ test("G1-28: 最初の 1 行が「@Claude README を直して」の依頼では�
   assert.equal(all.match(/@claude/gi)?.length, 1);
 });
 
+test("G1-41: 末尾に Slack の送信の表示がある依頼は、課題の題が「Slack からの依頼: README を直して」で、本文の依頼文に送信の表示が残らない（PC の形の F1-42 と同じ）", async () => {
+  const s = setup();
+  await deliver(s, await slackRequest(mentionPayload({ text: `<@${BOT}> README を直して *使用して送信されました* <@U0APP>` })));
+  const creates = issueCreates(s);
+  assert.equal(creates.length, 1);
+  const create = bodyOf(creates[0]!);
+  assert.equal(create["title"], "Slack からの依頼: README を直して");
+  assert.match(create["body"]!, /^ README を直して\n\nSlack のスレッド: https:\/\/example\.slack\.com\/archives\//);
+  assert.ok(!create["body"]!.includes("使用して送信されました"), create["body"]);
+  assert.ok(!create["body"]!.includes("<@U0APP>"), create["body"]);
+});
+
 test("G1-29: 設定のチャンネルの ID と許可リストを小文字で書いても、大文字の ID の依頼で課題が 1 件立ち、「課題 #N を作りました」が返る", async () => {
   const s = setup({ settings: JSON.stringify({ allowed_users: ["u012abcdef"], channels: [{ id: "c012abcdef", repo: REPO }] }) });
   await deliver(s, await slackRequest(mentionPayload({ channel: "C012ABCDEF", user: "U012ABCDEF" })));

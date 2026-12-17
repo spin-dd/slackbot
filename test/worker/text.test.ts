@@ -14,6 +14,8 @@ const PIECES = [
   "@claude", "@Claude", "@CLAUDE", "@cLaUdE", "@claudebot", "(@claude)", "@ claude", "@", "claude",
   "<@U.B*T>", "<@UxBT>", "<@UBBBT>", "<@U.BT>", "&amp;", "&lt;", "&gt;", "&quot;", "&amp;lt;", "<@UBOT>", "<@ubot>", "<@UOTHER>", "<https://x.example|x>",
   "依頼", "あ", "😀", "𠮷", "README を直して", "*太字*", "`code`", "\\", "$1", ".*",
+  // 末尾の Slack の送信の表示（F1 の入出力・Q-R-046）とその部品。
+  "*使用して送信されました*", "*使用して送信されました* <@U0APP>", " *使用して送信されました*\n<@W0APP|名前>  ", "使用して送信されました", "*Sent using*", "<@U0APP>", "\u2028", "\v",
 ];
 
 function randomText(maxPieces: number): string {
@@ -46,6 +48,23 @@ test("I12: 境目の例——256 文字ちょうどの題は切らず、257 文�
   assert.equal(wk.issueTitle(fill(256)), `${wk.TITLE_PREFIX}${fill(256)}`);
   assert.equal(Array.from(wk.issueTitle(fill(257))).length, 256);
   assert.equal(wk.issueTitle(fill(257)), pc.issueTitle(fill(257)));
+});
+
+test("I12: 境目の例——末尾の Slack の送信の表示の境目（間の空白・幅の無い文字・後ろの文字・メンションの数・bot 自身）で、受付の依頼文は PC の形と同じ（F1-42・F1-43 と同じ形）", () => {
+  const F = "*使用して送信されました*";
+  const heads = ["README を直して", "<@UBOT> README を直して", "", "<@UBOT>", "a\u00A0"];
+  const tails = [
+    ` ${F} <@U0APP>`, `${F} <@U0APP>`, ` ${F}\n<@W0APP|名前>  `, ` ${F} <@UBOT>`, ` ${F}\u3000<@U0APP>\u0085`,
+    ` ${F}\u200B<@U0APP>`, ` ${F}\uFEFF<@U0APP>`, ` ${F} \uFEFF<@U0APP>`, ` ${F}\u200B <@U0APP>`, ` ${F} <@U0APP>\uFEFF`, ` ${F} <@U0APP>\u200B`,
+    ` ${F}<@U0APP>`, ` ${F} <@>`, ` ${F} <@U0APP> <@UBOT>`, ` ${F} <@U0APP> の表示を消して`, " *Sent using* <@U0APP>", ` ${F}`,
+  ];
+  for (const h of heads) {
+    for (const t of tails) {
+      const raw = `${h}${t}`;
+      assert.equal(wk.requestText(raw, "UBOT"), pc.requestText(raw, "UBOT"), JSON.stringify(raw));
+      assert.equal(wk.stripSendFooter(raw), pc.stripSendFooter(raw), JSON.stringify(raw));
+    }
+  }
 });
 
 /** 参照の式: 差は |now_ms − ts×1000|（整数のミリ秒）。BigInt で比べる。 */

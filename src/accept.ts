@@ -165,6 +165,9 @@ export const TITLE_LIMIT = 256;
 const WHITE_SPACE_ONLY = /^\p{White_Space}*$/u;
 const LEADING_WS = /^\p{White_Space}+/u;
 const TRAILING_WS = /\p{White_Space}+$/u;
+const WHITE_SPACE_CHAR = /^\p{White_Space}$/u;
+/** 本文の末尾の Slack の送信の表示: `*使用して送信されました*`・空白・メンション 1 つ `<@…>`・空白だけ（F1 の入出力・Q-R-046）。 */
+const SEND_FOOTER = /\*使用して送信されました\*\p{White_Space}+<@[^<>]+>\p{White_Space}*$/u;
 
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -176,12 +179,24 @@ export function neutralizeClaude(text: string): string {
 }
 
 /**
- * 本文から依頼文を作る: bot へのメンション `<@bot の ID>` を全部除き（前後の空白は残す）、
+ * 本文の末尾に Slack の送信の表示があれば、その前の空白ごと除く（F1 の入出力・Q-R-046）。
+ * 除くのは末尾の表示だけで、途中の同じ文字・ほかの言語の表示は除かない。空白は White_Space だけ（幅の無い U+200B・U+FEFF を含まない）。
+ */
+export function stripSendFooter(raw: string): string {
+  const found = SEND_FOOTER.exec(raw);
+  if (found === null) return raw;
+  let end = found.index;
+  while (end > 0 && WHITE_SPACE_CHAR.test(raw[end - 1]!)) end -= 1;
+  return raw.slice(0, end);
+}
+
+/**
+ * 本文から依頼文を作る: 末尾の Slack の送信の表示を前の空白ごと除き、bot へのメンション `<@bot の ID>` を全部除き（前後の空白は残す）、
  * Slack が置き換えた `&amp;`・`&lt;`・`&gt;` だけを戻し、@claude を変える。
  */
 export function requestText(raw: string, botUserId: string): string {
   const mention = new RegExp(`<@${escapeRegExp(botUserId)}>`, "giu");
-  const withoutMention = raw.replace(mention, "");
+  const withoutMention = stripSendFooter(raw).replace(mention, "");
   const unescaped = withoutMention.replace(/&(amp|lt|gt);/g, (_, name: string) => (name === "amp" ? "&" : name === "lt" ? "<" : ">"));
   return neutralizeClaude(unescaped);
 }
