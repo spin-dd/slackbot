@@ -700,24 +700,27 @@ test("F7-22: 続きの依頼を課題に書いている途中に Ctrl-C で止�
   assert.equal(abortedComments(w, "octo/one", 1).length, before.comments + 1);
 });
 
-test("Q-D-108（確認中。F7-22 と同じ形）: 紐づいていない報告スレッドの最初の指示で親投稿を読む間に Ctrl-C で止めると、読み終えて紐づけ、計画の修正のコメントが付くのを待ってから止まり、スレッドと課題に「打ち切った」が 1 回ずつ（#229）", async (t) => {
+// Q-D-108（確認中）: 仕様は読む途中の指示を名指していない。推奨 A は、続きの依頼を課題に書いている途中で止めたとき（F7-22）と同じ形。
+// 回答が仕様に入って番号が振られたら、名前をその番号に付け替える。
+test("Q-D-108: 紐づいていない報告スレッドの最初の指示で親投稿を読む間に Ctrl-C で止め、3 秒後に読み終えると、計画の修正のコメントが付くまで待ってから止まり、スレッドと課題に「打ち切った」が 1 回ずつ（#229）", async (t) => {
   const { w, bot } = await startRunning(t);
   // 定期処理が書いた親投稿（課題 #5 へのリンクが 1 つ）のスレッド。今の計画は課題の本文。
   w.parentTexts.set(`${A}:${ts(1)}`, "毎朝の点検 https://github.com/octo/one/issues/5");
   w.ghView = () => ok(JSON.stringify({ body: "計画: 依存を上げる", comments: [] }));
-  let read!: () => void;
+  // 親投稿の読みは、止まりはじめてから 3 秒後に応える（門は止める直前に作るので、その間に時計を進めない）。
   let gated = false;
   w.slackReadGate = () => {
     if (gated) return undefined;
     gated = true;
-    return new Promise<void>((resolve) => (read = resolve));
+    return bot.clock.sleep(3_000);
   };
   w.mention({ channel: A, ts: ts(2), thread_ts: ts(1), text: "<@UBOT> ここを計画に追加して" });
   await bot.waitFor(() => gated, "親投稿を読みはじめる");
   bot.terminalSignal("SIGINT");
-  await bot.waitFor(() => /SIGINT を受けたので止める/.test(bot.output()), "止まりはじめる");
-  assert.equal(bot.code, undefined, "読む間の指示を待つ");
-  read();
+  await elapse(bot, 2_999);
+  assert.equal(bot.code, undefined, "読み終えて課題に書くまで待つ");
+  assert.equal(w.comments.length, 0);
+  await elapse(bot, 1);
   await bot.waitFor(() => bot.code !== undefined, "止まる");
   assert.equal(bot.code, 0);
   const planComments = w.comments.filter((c) => c.repo === "octo/one" && c.number === "5" && c.body.includes("ここを計画に追加して"));
