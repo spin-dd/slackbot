@@ -2,7 +2,7 @@
 // 課題に書いた依頼を、チャンネルの実行の方法（cloud なら claude --cloud、local なら claude -p）で、作業フォルダから Claude Code に頼む。
 // 起動できなければ・local で結果のコメントを付けずに終わったと分かれば、依頼を `失敗した` にしてスレッドと課題に書く。
 // 結果のコメントを読んでスレッドに返すのは F3、時間の上限と残った実行は F5、F2 を F1 につなぐのは C2 の周。
-import { createHmac, randomBytes } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { TERMINAL_STATES, type AcceptedRequest, type ChannelSetting, type Logger, type RequestState } from "./accept.js";
 import type { Deps, RunResult } from "./deps.js";
 import { PLAN_MARKER } from "./report-threads.js";
@@ -143,33 +143,18 @@ export function workFailedText(issueNumber: number): string {
   return `Claude Code に課題 #${issueNumber} の対応を頼めませんでした。\`spin-slackbot check\` で設定を確かめ、課題を確かめてから、もう一度依頼してください`;
 }
 
-/** claude -p の -p の後ろに足す指定: 結果を JSON で出させ、セッションの ID を読む（F2 の入出力・Q-R-049）。権限は広げない。 */
-export const PRINT_ARGS: readonly string[] = ["--output-format", "json"];
-
-/** ログに 1 行で書けるセッションの ID の形（ほかの形は得られなかったものとする）。 */
-const SESSION_ID = /^[A-Za-z0-9_-]{1,100}$/;
-
-/** claude -p --output-format json の出力からセッションの ID（`session_id`）を読む。読めなければ undefined。 */
-export function printSessionId(stdout: string): string | undefined {
-  const candidates = [stdout, ...stdout.split(/\r?\n/).reverse()];
-  for (const text of candidates) {
-    const trimmed = text.trim();
-    if (!trimmed.startsWith("{")) continue;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch {
-      continue;
-    }
-    const id = typeof parsed === "object" && parsed !== null ? (parsed as { session_id?: unknown }).session_id : undefined;
-    if (typeof id === "string" && SESSION_ID.test(id)) return id;
-  }
-  return undefined;
+/**
+ * claude -p の -p の後ろに足す指定: bot が起動の前に決めたセッションの ID を渡す（F2 の入出力・Q-R-049）。権限は広げない。
+ * ID を起動の前に決めるので、時間の上限・止める処理で途中で止めた実行や、bot が途中で終わった実行でも、ログに ID が残る。
+ */
+export function printArgs(sessionId: string): string[] {
+  return ["--session-id", sessionId];
 }
 
 /** claude --cloud の出力から、作ったクラウドのセッションの ID（最初の `session_…`）を読む。読めなければ undefined。 */
 export function cloudSessionId(stdout: string): string | undefined {
-  const found = /(?<![A-Za-z0-9_])session_[A-Za-z0-9]{1,92}(?![A-Za-z0-9_])/.exec(stdout);
+  // 数字を 1 つ以上含むものだけを ID とする（`session_id`・`session_url` のような名前の語を ID と読まない）。
+  const found = /(?<![A-Za-z0-9_])session_(?=[A-Za-z]*[0-9])[A-Za-z0-9]{1,92}(?![A-Za-z0-9_])/.exec(stdout);
   return found === null ? undefined : found[0];
 }
 
@@ -215,6 +200,10 @@ export class Worker {
     }
 
     const prompt = workPrompt(item);
+    // セッションの ID は bot のログにだけ 1 行残し、課題とスレッドには書かない（F2 の入出力・Q-R-049）。
+    const who = `channel=${item.channel.id} ts=${item.ts} issue=#${item.issue.number}`;
+    const sessionId = randomUUID();
+    if (item.channel.mode === "local") this.log(`セッションの ID: ${who} session=${sessionId}`);
     let result: RunResult;
     try {
       result =
@@ -223,16 +212,18 @@ export class Worker {
           : await this.deps.claude.print(
               prompt,
               item.signal === undefined
-                ? { cwd: item.channel.workdir, args: PRINT_ARGS }
-                : { cwd: item.channel.workdir, args: PRINT_ARGS, signal: item.signal },
+                ? { cwd: item.channel.workdir, args: printArgs(sessionId) }
+                : { cwd: item.channel.workdir, args: printArgs(sessionId), signal: item.signal },
             );
     } catch (error) {
+      if (item.channel.mode === "cloud") this.log(`セッションの ID を得られなかった: ${who}`);
       return this.fail(item, `Claude Code を起動できない（${errorText(error)}）: ${where}`, false);
     }
-    // セッションの ID は bot のログにだけ 1 行残し、課題とスレッドには書かない（F2 の入出力・Q-R-049）。
-    const session = item.channel.mode === "cloud" ? cloudSessionId(result.stdout) : printSessionId(result.stdout);
-    const who = `channel=${item.channel.id} ts=${item.ts} issue=#${item.issue.number}`;
-    this.log(session === undefined ? `セッションの ID を得られなかった: ${who}` : `セッションの ID: ${who} session=${session}`);
+    if (item.channel.mode === "cloud") {
+      // cloud はセッションを作る側が ID を決めるので、出力から引く。引けなければ得られなかったと残す。
+      const session = cloudSessionId(result.stdout);
+      this.log(session === undefined ? `セッションの ID を得られなかった: ${who}` : `セッションの ID: ${who} session=${session}`);
+    }
 
     if (item.channel.mode === "cloud") {
       if (result.code !== 0) {
