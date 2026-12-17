@@ -4,7 +4,7 @@
 // 課題のあるスレッドへのメンションは F4（docs/v1/spec/request.md の「F4 続きの依頼を受け付ける」）として、同じ課題に続きの依頼のコメントを付けて F2 の口に渡す。
 // 依頼の記録の無いスレッドへのメンションは、親投稿を読み、報告スレッドなら F8（docs/v1/spec/request.md の「F8 報告スレッドの指示を受け付ける」）として課題に紐づける。
 // Slack との接続（Socket Mode）は C2 の周が入れ、ここの handleMention を呼ぶ。
-import type { Deps } from "./deps.js";
+import { SlackApiError, type Deps } from "./deps.js";
 import { ReportThreadIndex, hasPlanMarker, issueLinks, issueUrl, type Plan, type ReportThread } from "./report-threads.js";
 import type { ThreadIndex } from "./threads.js";
 import type { ReportWork } from "./work.js";
@@ -165,6 +165,9 @@ export const TITLE_LIMIT = 256;
 const WHITE_SPACE_ONLY = /^\p{White_Space}*$/u;
 const LEADING_WS = /^\p{White_Space}+/u;
 const TRAILING_WS = /\p{White_Space}+$/u;
+const WHITE_SPACE_CHAR = /^\p{White_Space}$/u;
+/** 本文の末尾の Slack の送信の表示: `*使用して送信されました*`・空白・メンション 1 つ `<@…>`・空白だけ（F1 の入出力・Q-R-046）。 */
+const SEND_FOOTER = /\*使用して送信されました\*\p{White_Space}+<@[^<>]+>\p{White_Space}*$/u;
 
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -176,14 +179,34 @@ export function neutralizeClaude(text: string): string {
 }
 
 /**
- * 本文から依頼文を作る: bot へのメンション `<@bot の ID>` を全部除き（前後の空白は残す）、
+ * 本文の末尾に Slack の送信の表示があれば、その前の空白ごと除く（F1 の入出力・Q-R-046）。
+ * 除くのは末尾の表示だけで、途中の同じ文字・ほかの言語の表示は除かない。空白は White_Space だけ（幅の無い U+200B・U+FEFF を含まない）。
+ */
+export function stripSendFooter(raw: string): string {
+  const found = SEND_FOOTER.exec(raw);
+  if (found === null) return raw;
+  let end = found.index;
+  while (end > 0 && WHITE_SPACE_CHAR.test(raw[end - 1]!)) end -= 1;
+  return raw.slice(0, end);
+}
+
+/**
+ * 本文から依頼文を作る: 末尾の Slack の送信の表示を前の空白ごと除き、bot へのメンション `<@bot の ID>` を全部除き（前後の空白は残す）、
  * Slack が置き換えた `&amp;`・`&lt;`・`&gt;` だけを戻し、@claude を変える。
  */
 export function requestText(raw: string, botUserId: string): string {
   const mention = new RegExp(`<@${escapeRegExp(botUserId)}>`, "giu");
-  const withoutMention = raw.replace(mention, "");
+  const withoutMention = stripSendFooter(raw).replace(mention, "");
   const unescaped = withoutMention.replace(/&(amp|lt|gt);/g, (_, name: string) => (name === "amp" ? "&" : name === "lt" ? "<" : ">"));
   return neutralizeClaude(unescaped);
+}
+
+/**
+ * 本文が bot へのメンション（`<@bot の ID>` か `<@bot の ID|名前>`。大文字と小文字を区別しない）を含むか。
+ * F8: 親投稿が bot へのメンションのスレッドは依頼のスレッドで、報告スレッドにしない（Q-S-076・Issue #227）。
+ */
+export function mentionsBot(raw: string, botUserId: string): boolean {
+  return new RegExp(`<@${escapeRegExp(botUserId)}(?:\\|[^<>]*)?>`, "iu").test(raw);
 }
 
 /** 依頼文が空（空白だけ）か。空白は Unicode の White_Space で、幅の無い文字（U+200B・U+FEFF）は含まない。 */
@@ -467,15 +490,18 @@ export class Receiver {
   /**
    * F8: 依頼の記録の無いスレッドの中のメンション。報告スレッドなら課題に紐づけ、指示を acceptReportInstruction に渡す。
    * - 紐づいたスレッドは、紐づけた課題のリポジトリが今の設定と同じときだけ報告スレッドとし、親投稿を読み直さない（違えば課題の無いスレッド。F8 の「再起動」）。
-   * - 紐づいていないスレッドは、親投稿を読み、チャンネルの作業のリポジトリの課題へのリンクがちょうど 1 つのときだけ報告スレッドとする（Q-R-044）。
+   * - 紐づいていないスレッドは、親投稿を読み、親投稿が bot へのメンションでなく（Q-S-076）、本文にチャンネルの作業のリポジトリの課題へのリンクが
+   *   ちょうど 1 つのときだけ報告スレッドとする（Q-R-044・Q-S-075）。親投稿を読む権限が無い（missing_scope）なら、失敗にせず課題の無いスレッドとする（Q-S-074）。
    * - 実行の方法が cloud のチャンネルでは紐づけず、課題に書かずに「報告スレッドを受けないチャンネル」を返す（Q-S-073・Q-R-028）。
    * - 課題がもう別のスレッド（ほかの報告スレッドか、bot が立てた課題のスレッド）にあれば、何もせず「別のスレッドで扱っている」を返す（決定表 23 行目）。
    * - 指示文が空なら課題に書かずに「依頼文が空」を返し、紐づけない。
    * - 紐づいていないスレッドの最初の指示は、親投稿を読む前（await の前）に、同じチャンネルの動いている依頼かを決め、
    *   動いている依頼が無ければ仮の依頼（`受け付けた`）を登録して同じチャンネルを塞ぐ——先に届いた指示が先に受け付けられる（Q-R-036・F8 の「入力の順が崩れる」）。
-   *   報告スレッドでないと分かったら（リンクが 0 個・2 個以上、cloud、別のスレッド、指示文が空）仮の依頼を外す。
+   *   報告スレッドでないと分かったら（読む権限が無い、親投稿が bot へのメンション、リンクが 0 個・2 個以上、cloud、別のスレッド、指示文が空）仮の依頼を外す。
    *   動いている依頼があったなら、報告スレッドと分かった後に、課題に書かず紐づけずに断る（紐づけは受け付けたときに記録する）。
    * - 紐づける前に今の計画（課題の本文とコメント）を読み、親投稿・課題を読めなければ紐づけずに `失敗した` にして、スレッドにだけ返す（F8 の「エラー」）。
+   * - 読む間に bot が止まりはじめても、読み終えて受け付ける（課題に書く）。止める処理は課題に書くのを待ち、書けた指示を `打ち切った` にする
+   *   ——続きの依頼を課題に書いている途中で止めたとき（F7-22）と同じ形（Q-D-108・#229）。仮の依頼は課題を持たないので、止める処理が読む間に打ち切ることは無い。
    * 紐づけ（同じ課題を先に紐づけたスレッドに決まる）は await を挟まずに決める。
    */
   private async acceptReportThread(
@@ -566,23 +592,19 @@ export class Receiver {
       await this.reply(slackChannel, threadTs, REPLIES.reportFailed);
       return "報告スレッドを読めなかった";
     };
-    /** 読む間に仮の依頼が終わりの状態に進んだ（bot が止まりはじめて打ち切った、など）。紐づけず、課題に書かない。 */
-    const ended = (): boolean => {
-      if (slot === undefined || slot.state === "受け付けた") return false;
-      this.seen.set(key, slot);
-      this.log(`報告スレッドの指示を受け付けない（仮の依頼は既に ${slot.state}）: ${where}`);
-      slot = undefined;
-      return true;
-    };
-
     let parentText: string;
     try {
       parentText = (await this.deps.slack.readMessage(channel.id, threadTs)).text;
     } catch (error) {
-      if (ended()) return "断った";
+      if (error instanceof SlackApiError && error.error === "missing_scope") {
+        // 権限を足していないアプリでは報告スレッドでないとし、失敗にしない（Q-S-074）。
+        return noIssue("親投稿を読む権限が無い（missing_scope）。報告スレッドを使うなら Slack のアプリに channels:history・groups:history を足す");
+      }
       return fail(`親投稿を読めない。${errorText(error)}`);
     }
-    if (ended()) return "断った";
+    // 親投稿が bot へのメンションのスレッドは、その依頼が断られた・失敗した・まだ課題を作り終えていなくても、
+    // 依頼文に課題のリンクがあっても報告スレッドにしない——親投稿だけで決まるので、起動し直しても同じ（Q-S-076・Issue #227）。
+    if (mentionsBot(parentText, this.settings.botUserId)) return noIssue("親投稿が bot へのメンション（依頼のスレッド）");
     const links = issueLinks(parentText, channel.repo);
     if (links.length !== 1) return noIssue(`親投稿の ${channel.repo} の課題へのリンクが ${links.length} 個`);
     const n = links[0] as number;
@@ -627,7 +649,6 @@ export class Receiver {
 
     // 紐づける前に今の計画を読む（まだ計画のコメントは無いので課題の本文）。読めなければ紐づけない（F8 の「エラー」）。
     const plan = await this.readPlan(channel.id, threadTs, target.repo, target.issue);
-    if (ended()) return "断った";
     if (typeof plan === "string") return fail(`課題 ${target.repo}#${target.issue.number} を読めない。${plan}`);
     // 読む間に、ほかのスレッドが同じ課題に紐づいたかもしれない。紐づけの判定と記録は await を挟まない。
     const result = this.reportThreads.bind({ channel: channel.id, ts: threadTs, repo: target.repo, issue: target.issue });
