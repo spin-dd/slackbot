@@ -342,6 +342,7 @@ function withSignal(item: WorkItem, signal: AbortSignal): WorkItem {
     state: () => item.state(),
     finish: (state) => item.finish(state),
     signal,
+    launchFailed: item.launchFailed,
   };
 }
 

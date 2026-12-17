@@ -6,10 +6,14 @@ import type { AcceptedRequest, RequestState } from "./accept.js";
 import type { IssueComment, ResultItem } from "./result.js";
 import type { WorkItem } from "./work.js";
 
-/** 受付が `対応中` にした依頼（新しい依頼・続きの依頼）を F2 の依頼に写す。 */
+/**
+ * 受付が `対応中` にした依頼（新しい依頼・続きの依頼）を F2 の依頼に写す。
+ * launchFailed は、F2 が Claude Code を起動できなかったと決めたときに呼ぶ受付の口（F8: 承認を作業の前に戻す。F8-34）。
+ */
 export function workItemFromRequest(
   request: AcceptedRequest,
   finish: (request: AcceptedRequest, state: RequestState) => void,
+  launchFailed?: (request: AcceptedRequest) => void,
 ): WorkItem {
   if (request.issue === undefined) throw new Error("課題の無い依頼は対応を頼めない");
   if (request.threadTs !== undefined && request.followUpCommentUrl === undefined) {
@@ -24,6 +28,7 @@ export function workItemFromRequest(
     report: request.report,
     state: () => request.state,
     finish: (state) => finish(request, state),
+    launchFailed: launchFailed === undefined ? undefined : () => launchFailed(request),
   };
 }
 
@@ -32,7 +37,8 @@ export function resultItemFromRequest(
   request: AcceptedRequest,
   finish: (request: AcceptedRequest, state: RequestState) => void,
   resultFound?: (request: AcceptedRequest, comment: IssueComment) => void,
+  launchFailed?: (request: AcceptedRequest) => void,
 ): ResultItem {
-  const item: ResultItem = { ...workItemFromRequest(request, finish), noticeDelivered: request.createdNoticeDelivered };
+  const item: ResultItem = { ...workItemFromRequest(request, finish, launchFailed), noticeDelivered: request.createdNoticeDelivered };
   return resultFound === undefined ? item : { ...item, resultFound: (comment) => resultFound(request, comment) };
 }
