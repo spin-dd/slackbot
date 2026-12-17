@@ -379,12 +379,14 @@ test("C4-29: クラウドの形で wrangler --version が 4.74.0 なら Wrangler
   assert.equal(r.code, 0, r.stdout);
 });
 
-test("C4-30: クラウドの形で gh と claude が無くても、gh・claude を名指さず、0 で終わる", async (t) => {
+test("C4-30: クラウドの形で gh と claude が無く .env に SLACK_APP_TOKEN が無くても、gh・claude・アプリのトークンを名指さず、0 で終わる", async (t) => {
+  assert.doesNotMatch(CLOUD_ENV_OK, /SLACK_APP_TOKEN/);
   const world = cloudWorld();
   world.missing.add("gh").add("claude");
   const r = await check(tempHome(t, cloudFiles()), world, ["check", "--cloud", "--offline"]);
   assert.equal(r.code, 0, r.stdout);
   assert.ok(!items(r).includes("gh") && !items(r).includes("claude"), r.stdout);
+  assert.ok(!r.stdout.includes("SLACK_APP_TOKEN"), r.stdout);
   assert.ok(r.proc.calls.every((c) => c.command !== "gh" && c.command !== "claude"));
 });
 
@@ -449,13 +451,6 @@ test("C4-35: spin-slackbot --help の使い方に check と --offline・--cloud 
   assert.match(stdout, /^ {2}check\b/m);
   assert.match(stdout, /check --offline/);
   assert.match(stdout, /check --cloud/);
-});
-
-test("C4-36: クラウドの形で .env に SLACK_APP_TOKEN が無くても、アプリのトークンを名指さず、0 で終わる", async (t) => {
-  assert.doesNotMatch(CLOUD_ENV_OK, /SLACK_APP_TOKEN/);
-  const r = await check(tempHome(t, cloudFiles()), cloudWorld(), ["check", "--cloud", "--offline"]);
-  assert.equal(r.code, 0, r.stdout);
-  assert.ok(!r.stdout.includes("SLACK_APP_TOKEN"), r.stdout);
 });
 
 test("C4-37: PC の形で git が無く claude --version が 0 以外で終われば、git と claude を名指し、作業フォルダは確かめず名指さず、ほかは通ったと出して 0 以外で終わる", async (t) => {
