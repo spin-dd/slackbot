@@ -2,6 +2,9 @@
 
 不在の周である。出所: `/dev-loop:cruise 217 --absent` の起動（2026-12-17T00:17Z）。cruise の子（親 #217）として回す。利用者に訊かない。
 
+再開（2026-12-17T06:20Z〜）: 同じ親 #217 の cruise の 2 回目の起動（`/dev-loop:cruise 217 --absent`、2026-12-17T06:13Z）から、この周を続ける子として委ねられた。前の worktree は畳まれていたので、ブランチ `issue/216-c4-offline-spec`（先端 e420db5）から worktree を作り直した（`git worktree add <path> <既存ブランチ>`。resume.md の「ブランチだけ残っている」）。
+PR #218 の後に main が進んだ（80ac146: 仕様の C4-36 を C4-30 にまとめた・9b540b5: #230 の CLAUDE.md→AGENTS.md と update コマンド）ので main を取り込み、今の `docs/v1/spec/cli.md` の C4 の表にテストの番号を合わせ直す（Issue の表より今の仕様を正とする——依頼の指示）。
+
 ## 調査（2026-12-17）
 
 今の `src/check.ts` のオフライン診断と、仕様 `docs/v1/spec/cli.md` の C4「オフライン診断」（`fef53bd`）の食い違い:
@@ -33,7 +36,7 @@
 - 仕様の穴: 推奨で決めて起票（cruise の確かめた線（台帳 `issue-217`））——この周では今のところ穴に当たっていない
 - 実機確認: 止まる（cruise の確かめた線）
 - マージ: しない——このリポジトリは `マージの反映:` の宣言が無く、main へのマージは配布にあたる（CLAUDE.md）。周は PR を作り、PR 側の CI を見るところまで。マージは親の受け持ち。
-- マージ前の判断: 推奨で決めて起票（古い値。cruise の確かめた線）
+- マージ前の判断: 推奨で決めて起票（後退・未達を含む）（cruise の確かめた線。出所: 利用者の確認・2026-12-17T06:13:52Z（2 回目の起動で「確定・判断を後退込みに」）。1・2 パス目は古い値の時点で通した）
 - 周の途中の課題: 台帳に足して直す（cruise の確かめた線。台帳は親が書く）
 - デプロイ経路: 無い（main へのマージ＝タグ無しの npx の配布。`.claude/dev-loop.md`）
 - 版: 上げない（タグで固定。`package.json` の `version` を触らない）
@@ -57,7 +60,7 @@
 
 | # | 不変条件 | 経路 | 証明の手段 |
 | --- | --- | --- | --- |
-| A1 | 表のケース C4-20〜C4-38 のそれぞれに、その番号で始まるテストが `test/` にあり（1 テスト 1 番号）、期待結果のとおりに緑 | P・C・O・H | `npm test`（テストの名前を `grep` で数える） |
+| A1 | 今の仕様（`docs/v1/spec/cli.md`。80ac146 で C4-36 を C4-30 にまとめた後）の表のケース C4-20〜C4-38 のそれぞれに、その番号で始まるテストが `test/` にあり（1 テスト 1 番号）、仕様に無い番号のテストが無く、期待結果のとおりに緑 | P・C・O・H | `npm test`（テストの名前を `grep` で数え、仕様の番号の集合と比べる） |
 | A2 | トークンの形は C1 の読み方の後の値で、接頭辞（`xoxb-`・PC の `xapp-`・クラウドの `github_pat_`）で始まり後ろに 1 文字以上続くかだけを見る。後ろの文字の種類は見ない。接頭辞は大文字小文字を区別する | P・C | C4-21・C4-24・C4-26・C4-38 ＋ 後ろの文字の種類を見ないことの例 |
 | A3 | `xoxe.xapp-` で始まるアプリのトークンは誤りで、Q-S-072 の直し方（入れ替え前の `xapp-` があればそれ、無ければ入れ替えを有効にしていない manifest から作り直し・bot とアプリのトークンを書き直し・bot をチャンネルに招き直す）を添える | P | C4-23 |
 | A4 | 許可リストとチャンネルの ID は、表の誤りの条件のほかに形（先頭の文字）を見ない。オンラインと同じ設定に同じ結果 | P・C・O | C4-25 |
@@ -101,6 +104,21 @@ BLOCKED: なし（どの受入基準もテストで証明できる。本物の�
 - 2 パス目の結果: Verifier 反証 0 件（変異 8 本すべて赤・素通り 0。1 パス目の採否の「捨てる」の理由も正しいと判定）。/code-review 指摘 3 件（直す 0・残課題 3）。
 - 2 パス目の指摘対応: 成果物の変更なし（直す行が 0 件）。計画の記述 1 か所（CR2-2）だけ直した。
 - 狭いパス: 該当なし（2 パス目で直した成果物の行が 0 件）。
+
+### 再開（2026-12-17T06:20Z〜。main の取り込みと C4-30 の合わせ直し）
+
+- 周の在り処（作り直し）: ブランチ `issue/216-c4-offline-spec`・worktree `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-216`（同じパスに作り直した）・取り込む前の先端 e420db596d293c04ca187f69a8b7c32e8b3b329d。肯定的な確認: `git rev-parse --abbrev-ref HEAD` = `issue/216-c4-offline-spec`、`git log --oneline -1` = e420db5。
+- main の取り込み: merge commit c06bc2b（`origin/main` = 9b540b5 を取り込み。git の衝突なし）。取り込みの後の手順 4 の式 `git merge-base origin/main HEAD` = 9b540b5（check-deps-declared・check-spec-writeback・formal-sync にはこれを渡す）。関門の記録の `周の base` は 1・2 パス目に渡した fef53bd のまま（main に入っている）。
+- 同じ名前のぶつかり（parallel.md「同じ名前を足す並行の周」）: main が足したテストの番号は `git diff fef53bd 9b540b5 -- test/` で D1-*・F1-28・F8-* だけで、C4 の番号は足していない。この周が足した C4-20〜C4-38 とぶつからない。並行の #229（src/accept.ts・test/f8.test.ts）とも触るファイル・番号が重ならない。
+- 取り込みで今の仕様とテストが食い違った（受入基準 A1 を満たしていない）: 80ac146 が C4-36 を C4-30 にまとめたので、`test/` の `C4-36:` のテストは仕様に無い番号になり、今の C4-30（gh・claude・アプリのトークンを名指さない）のアプリのトークンを C4-30 のテストが見ていなかった。
+  → 推奨を決める前にまず直す（absent-lines.md「満たしていない受入基準は、推奨を決める前にまず周が直す」）。直しは受入基準を足さず変えない（A1 のまま。今の仕様を正とするのは依頼の指示）。
+- 当て直しの起点: c06bc2b（merge commit。直しを始める直前の HEAD）。終点: 0e3db7b（`test/check.test.ts` の C4-36 のテストを C4-30 のテストにまとめた）。`git merge-base --is-ancestor c06bc2b 0e3db7b` は真。
+- 陽性対照（どちらも起点で赤・終点で緑）:
+  1. 仕様の C4 の番号の集合と `test/` の C4 の番号の集合の比べ（scratchpad の `c4-numbers.sh <rev>`。`git show <rev>:docs/v1/spec/cli.md` の `| C4-` と `git show <rev>:test/*.ts` の `test("C4-` の差）: c06bc2b → `> C4-36`（rc=1）、0e3db7b → 差なし（rc=0）。
+  2. 変異「クラウドの形のオフライン診断で `SLACK_APP_TOKEN` を通ったとして名指す」（`src/check.ts` の GITHUB_TOKEN の確かめの後ろに `pass("SLACK_APP_TOKEN")`）をリポジトリの外の写し（`git archive <rev>`）に入れて `npm test`（run-serial 越し）: c06bc2b → C4-30 は緑のまま（落ちたのは C4-22 と仕様に無い C4-36）、0e3db7b → C4-30 が赤（と C4-22）。
+- `npm run verify`（0e3db7b の木。run-serial 越し）: 緑（tests 751・pass 751・fail 0・smoke:pack・smoke:git 緑）。初回は worktree に node_modules が無く受付の型の 4 本が `tsc` を見つけられずに落ちた——`npm ci --ignore-scripts` の後に回し直して緑（環境の不足で、不安定なテストではない）。
+- 文書（受入基準 D）: 9b540b5 の README・docs/INSTALL.md の変更は CLAUDE.md→AGENTS.md の言い換え・用語の表・update の節・manifest の権限で、オフライン診断の書きぶりに触れていない。
+- 当て直し（Verifier 1 回）: 下の「当て直しの結果」に書く。
 
 ```dev-loop-gates
 周の base: fef53bd9182bd23b4329035a74144e92e217f411
