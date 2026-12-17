@@ -2,8 +2,8 @@
 // 依頼文・課題の題と本文の作り方は PC の形の F1（docs/v1/spec/request.md）と同じにする。PC の形の src/accept.ts の写しで、
 // 受付は Worker の型で検査する（node の型を持てない）ので src/accept.ts を読み込まない。2 つが同じ値を返すことは test/worker/text.test.ts が見る。
 
-/** 要約の目印。どの依頼でも同じ文字列（共通「結果のコメントの印」・Q-S-039。PC の形の src/work.ts と同じ）。 */
-export const SUMMARY_MARK = "[slackbot-summary]";
+/** 要約の目印。どの依頼でも同じ文字列で、Markdown の見出しとして画面に見える（共通「結果のコメントの印」・Q-S-039・Q-R-048。PC の形の src/work.ts と同じ）。 */
+export const SUMMARY_MARK = "### 結果の要約";
 
 export const TITLE_PREFIX = "Slack からの依頼: ";
 /** 題の長さの上限（コードポイントの数。F1 の「境界の細部」）。 */
@@ -12,6 +12,9 @@ export const TITLE_LIMIT = 256;
 const WHITE_SPACE_ONLY = /^\p{White_Space}*$/u;
 const LEADING_WS = /^\p{White_Space}+/u;
 const TRAILING_WS = /\p{White_Space}+$/u;
+const WHITE_SPACE_CHAR = /^\p{White_Space}$/u;
+/** 本文の末尾の Slack の送信の表示: `*使用して送信されました*`・空白・メンション 1 つ `<@…>`・空白だけ（F1 の入出力・Q-R-046）。 */
+const SEND_FOOTER = /\*使用して送信されました\*\p{White_Space}+<@[^<>]+>\p{White_Space}*$/u;
 
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -23,12 +26,24 @@ export function neutralizeClaude(text: string): string {
 }
 
 /**
- * 本文から依頼文を作る: bot へのメンション `<@bot の ID>` を全部除き（前後の空白は残す）、
+ * 本文の末尾に Slack の送信の表示があれば、その前の空白ごと除く（F1 の入出力・Q-R-046）。
+ * 除くのは末尾の表示だけで、途中の同じ文字・ほかの言語の表示は除かない。空白は White_Space だけ（幅の無い U+200B・U+FEFF を含まない）。
+ */
+export function stripSendFooter(raw: string): string {
+  const found = SEND_FOOTER.exec(raw);
+  if (found === null) return raw;
+  let end = found.index;
+  while (end > 0 && WHITE_SPACE_CHAR.test(raw[end - 1]!)) end -= 1;
+  return raw.slice(0, end);
+}
+
+/**
+ * 本文から依頼文を作る: 末尾の Slack の送信の表示を前の空白ごと除き、bot へのメンション `<@bot の ID>` を全部除き（前後の空白は残す）、
  * Slack が置き換えた `&amp;`・`&lt;`・`&gt;` だけを戻し、@claude を変える。
  */
 export function requestText(raw: string, botUserId: string): string {
   const mention = new RegExp(`<@${escapeRegExp(botUserId)}>`, "giu");
-  const withoutMention = raw.replace(mention, "");
+  const withoutMention = stripSendFooter(raw).replace(mention, "");
   const unescaped = withoutMention.replace(/&(amp|lt|gt);/g, (_, name: string) => (name === "amp" ? "&" : name === "lt" ? "<" : ">"));
   return neutralizeClaude(unescaped);
 }
@@ -64,7 +79,7 @@ export function resultMarker(channelId: string, ts: string): string {
 }
 
 /**
- * 作業を頼むコメント。`@claude`・課題の番号・その依頼の印・3 行の要約の書き方・続きの依頼のコメントへのリンク・対応する範囲を限る文だけで組み、依頼文を含めない
+ * 作業を頼むコメント。`@claude`・課題の番号・その依頼の印・要約の書き方・続きの依頼のコメントへのリンク・対応する範囲を限る文だけで組み、依頼文を含めない
  * （共通「許す操作」・Q-S-042。PC の形の頼み文と同じ文）。`@claude` はこのコメントの先頭の 1 つだけ。
  */
 export function workComment(issueNumber: number, marker: string, followUpCommentUrl?: string): string {
@@ -83,8 +98,9 @@ export function workComment(issueNumber: number, marker: string, followUpComment
   return [
     ...scope,
     "作業フォルダの AGENTS.md が存在する場合は参照し、適用される作業ルールを確認してください。",
-    `結果のコメントには、この依頼の印 ${marker} をそのまま書いてください。`,
-    `結果のコメントには、前後の空白を除くと ${SUMMARY_MARK} だけの行を書き、その次の行から結果の要約を 3 行で書いてください。`,
+    // 結果のコメントの書き方（最後に要約の目印と最大 3 項目の箇条書き、最後の 1 行に印。Q-R-047・Q-R-048）。PC の形の src/work.ts の resultFormatLines と同じ文。
+    `結果のコメントの最後に、前後の空白を除くと ${SUMMARY_MARK} だけの行を書き、その次の行から結果の要約を最大 3 項目の箇条書き（1 項目 1 行、行頭は「- 」）で書いてください。`,
+    `結果のコメントの最後の 1 行には、この依頼の印 ${marker} をそのまま書いてください。`,
     "",
   ].join("\n");
 }

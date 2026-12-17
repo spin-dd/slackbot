@@ -43,7 +43,7 @@ async function runCompleted(s: Setup, r: RequestRecord, conclusion: string) {
 }
 
 function resultBody(r: RequestRecord): string {
-  return `対応しました。\n${r.marker}\n[slackbot-summary]\nREADME を直した\n`;
+  return `対応しました。\n### 結果の要約\n- README を直した\n${r.marker}\n`;
 }
 
 /** スレッドへの「打ち切った」の返信（リンクつき）と、課題への同じ文（リンク無し）。 */

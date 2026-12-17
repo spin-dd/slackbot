@@ -103,7 +103,7 @@ export interface AcceptHooks {
 }
 
 /** 受付が使う、報告スレッドの紐づけの記録の口（src/report-threads.ts の ReportThreadIndex）。 */
-export type ReportThreadsPort = Pick<ReportThreadIndex, "find" | "findByIssue" | "bind" | "addPlan" | "approve" | "startWork">;
+export type ReportThreadsPort = Pick<ReportThreadIndex, "find" | "findByIssue" | "bind" | "addPlan" | "approve" | "startWork" | "launchFailed" | "unbind">;
 
 /** 報告スレッドで、作業の前に承認とする文字列（指示文の中にそのまま現れれば承認。Q-R-043）。 */
 export const APPROVE_PHRASE = "この計画で進めて";
@@ -167,6 +167,9 @@ export const TITLE_LIMIT = 256;
 const WHITE_SPACE_ONLY = /^\p{White_Space}*$/u;
 const LEADING_WS = /^\p{White_Space}+/u;
 const TRAILING_WS = /\p{White_Space}+$/u;
+const WHITE_SPACE_CHAR = /^\p{White_Space}$/u;
+/** 本文の末尾の Slack の送信の表示: `*使用して送信されました*`・空白・メンション 1 つ `<@…>`・空白だけ（F1 の入出力・Q-R-046）。 */
+const SEND_FOOTER = /\*使用して送信されました\*\p{White_Space}+<@[^<>]+>\p{White_Space}*$/u;
 
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -178,12 +181,24 @@ export function neutralizeClaude(text: string): string {
 }
 
 /**
- * 本文から依頼文を作る: bot へのメンション `<@bot の ID>` を全部除き（前後の空白は残す）、
+ * 本文の末尾に Slack の送信の表示があれば、その前の空白ごと除く（F1 の入出力・Q-R-046）。
+ * 除くのは末尾の表示だけで、途中の同じ文字・ほかの言語の表示は除かない。空白は White_Space だけ（幅の無い U+200B・U+FEFF を含まない）。
+ */
+export function stripSendFooter(raw: string): string {
+  const found = SEND_FOOTER.exec(raw);
+  if (found === null) return raw;
+  let end = found.index;
+  while (end > 0 && WHITE_SPACE_CHAR.test(raw[end - 1]!)) end -= 1;
+  return raw.slice(0, end);
+}
+
+/**
+ * 本文から依頼文を作る: 末尾の Slack の送信の表示を前の空白ごと除き、bot へのメンション `<@bot の ID>` を全部除き（前後の空白は残す）、
  * Slack が置き換えた `&amp;`・`&lt;`・`&gt;` だけを戻し、@claude を変える。
  */
 export function requestText(raw: string, botUserId: string): string {
   const mention = new RegExp(`<@${escapeRegExp(botUserId)}>`, "giu");
-  const withoutMention = raw.replace(mention, "");
+  const withoutMention = stripSendFooter(raw).replace(mention, "");
   const unescaped = withoutMention.replace(/&(amp|lt|gt);/g, (_, name: string) => (name === "amp" ? "&" : name === "lt" ? "<" : ">"));
   return neutralizeClaude(unescaped);
 }
@@ -708,8 +723,38 @@ export class Receiver {
   }
 
   /**
+   * F8: 承認が Claude Code を起動できなかったとき（F2 が `失敗した` にする前。起こせない・claude -p が 0 以外で終わり結果のコメントが無いか読めない）。
+   * 起動の直前に進めた作業の後を作業の前に戻す——作業の後は起動できた後だけで、起動できなかった承認の後の「この計画で進めて」は承認として受け付ける（F8 の入出力・F8-34）。
+   * 依頼の今の状態は見ない——起動できなかったと分かった後に bot を止めて `打ち切った` になっていても、起動できなかったことは変わらない（F2 が決める）。
+   * ただし、承認が終わりの状態に入った後（時間の上限で打ち切った後など）に同じスレッドの後の指示を受け付けていたら戻さない——
+   * その指示は作業の後として受け付けた（続きの依頼）ので、作業の後は戻らない（F8 の状態遷移）。
+   * 承認でない依頼では何もしない（作業の後の続きの依頼が起動できなくても、作業の後のまま）。
+   */
+  launchFailed(request: AcceptedRequest): void {
+    if (request.report?.kind !== "承認" || request.threadTs === undefined) return;
+    const threadTs = request.threadTs;
+    const id = request.channel.id.toLowerCase();
+    const later = this.all.some(
+      (r) =>
+        r !== request &&
+        r.channel.id.toLowerCase() === id &&
+        r.threadTs === threadTs &&
+        Number(r.ts) > Number(request.ts) &&
+        r.state !== "断った" &&
+        !r.createFailed,
+    );
+    if (later) {
+      this.log(`起動できなかった承認の後に同じスレッドの指示を受け付けたので、作業の前に戻さない: channel=${request.channel.id} thread=${threadTs} ts=${request.ts}`);
+      return;
+    }
+    this.reportThreads.launchFailed(request.channel.id, request.threadTs);
+    this.log(`承認が Claude Code を起動できなかったので、報告スレッドを作業の前に戻す: channel=${request.channel.id} thread=${request.threadTs} ts=${request.ts}`);
+  }
+
+  /**
    * F8: 今の計画を読む（計画の目印つきの最も新しい計画のコメント、無ければ課題の本文。Q-R-031）。
-   * 計画のコメントは紐づけの記録に足したもののうち、課題にまだあるもの。読めなければ理由を返す。
+   * 計画のコメントは紐づけの記録に足したもののうち、課題にまだあるもの。課題の本文も添える（承認の後に課題の本文が変わったかを比べる）。
+   * 読めなければ理由を返す。
    */
   private async readPlan(channelId: string, threadTs: string, repo: string, issue: { number: number; url: string }): Promise<Plan | string> {
     let result;
@@ -733,9 +778,9 @@ export class Receiver {
     const plans = this.reportThreads.find(channelId, threadTs)?.plans ?? [];
     for (const url of [...plans].reverse()) {
       const c = comments.find((x) => x.url === url);
-      if (c !== undefined) return { url, body: c.body };
+      if (c !== undefined) return { url, body: c.body, issueBody: parsed.body };
     }
-    return { url: issue.url, body: parsed.body };
+    return { url: issue.url, body: parsed.body, issueBody: parsed.body };
   }
 
   /**
@@ -800,7 +845,7 @@ export class Receiver {
       request.issue = { number: parent.issue.number, url: parent.issue.url };
       this.seen.set(key, request);
       this.log(`続きの依頼を受け付けた: ${where} user=${user} repo=${parent.repo} issue=#${parent.issue.number}`);
-      return this.writeFollowUp(request, slackChannel, channel, threadTs, parent, where, report, first.plan);
+      return this.writeFollowUp(request, slackChannel, channel, threadTs, parent, where, report, first.plan, true);
     }
     const request: MutableRequest = {
       channel,
@@ -855,6 +900,7 @@ export class Receiver {
   /**
    * 受け付けた続きの依頼（F8 の計画の修正・承認を含む）を課題に書き、スレッドに返し、対応を頼む。
    * plan は、報告スレッドの指示なら受け付けた時点の今の計画。
+   * first は、報告スレッドを紐づけたばかりの最初の指示か——課題に書く前に失敗したら紐づけを外す（同じスレッドの次の指示で親投稿と課題を読み直す。F8-31）。
    */
   private async writeFollowUp(
     request: MutableRequest,
@@ -865,6 +911,7 @@ export class Receiver {
     where: string,
     report: ReportWork["kind"] | undefined,
     read: Plan | undefined,
+    first = false,
   ): Promise<MentionOutcome> {
     let plan: Plan | undefined;
     if (report !== undefined && read !== undefined) {
@@ -877,6 +924,11 @@ export class Receiver {
     if (commentUrl === undefined) {
       request.state = "失敗した";
       request.createFailed = true;
+      if (first) {
+        // 報告スレッドの最初の指示が課題に書く前に失敗した: 紐づけを外し、次の指示で親投稿と課題を読み直す（F8 の入出力・F8-31）。
+        this.reportThreads.unbind(channel.id, threadTs);
+        this.log(`報告スレッドの最初の指示を課題に書けなかったので、紐づけを外す: ${where}`);
+      }
       // 課題には失敗の文を書かない（F4-13「課題にコメントが付かず」。Q-D-050 の推奨 A）。
       await this.reply(slackChannel, threadTs, REPLIES.followUpFailed(parent.issue.number, parent.issue.url));
       return "続きの依頼を書けなかった";
@@ -918,13 +970,14 @@ export class Receiver {
         await this.reply(slackChannel, threadTs, REPLIES.reportFailed);
         return "報告スレッドを読めなかった";
       }
-      if (now.url !== plan.url || now.body !== plan.body) {
+      // 違うとは、別のコメントになった・承認した計画の中身が 1 文字でも変わった・課題の本文が変わった（F8 の入出力・決定表 21 行目）。
+      if (now.url !== plan.url || now.body !== plan.body || now.issueBody !== plan.issueBody) {
         this.endWritten(request, "断った");
         this.log(`承認の後に計画が変わったので起動しない: ${where} approved=${plan.url} now=${now.url}`);
         await this.reply(slackChannel, threadTs, REPLIES.planChanged(now.url));
         return "計画が変わった";
       }
-      // 承認で Claude Code の実行を始める: 作業の後に進め、戻さない（F8 の状態遷移）。
+      // 承認で Claude Code を起動する: 作業の後に進める。起動できなかったと分かったら launchFailed で作業の前に戻す（F8 の状態遷移）。
       this.reportThreads.startWork(channel.id, threadTs);
     }
     request.state = "対応中";
@@ -932,6 +985,8 @@ export class Receiver {
       await this.hooks.startWork(request);
     } catch (error) {
       this.log(`対応を頼む口が投げた: ${where}（${errorText(error)}）`);
+      // 対応を頼めていないので、承認は起動できていない（作業の前に戻す）。
+      this.launchFailed(request);
     }
     return done;
   }

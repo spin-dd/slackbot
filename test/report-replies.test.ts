@@ -32,7 +32,7 @@ async function finishReport(w: World, bot: Bot, reports: { url: string; body: st
   const run = w.claudeRuns.at(-1)!;
   reports.push({ url, body: `${resultMarker(CHANNEL, stamp)}\n${text}\n${SUMMARY_MARK}\n確認結果` });
   run.exit();
-  await bot.waitFor(() => w.postsTo(CHANNEL, THREAD, "結果:").some((post) => post.text.includes(url)), "元のスレッドに報告する", 1_000);
+  await bot.waitFor(() => w.postsTo(CHANNEL, THREAD, "**作業結果**").some((post) => post.text.includes(url)), "元のスレッドに報告する", 1_000);
 }
 
 test("F9-4: 計画の修正と曖昧な指示は計画の範囲で処理し、OK で最新の計画を実行する", async (t) => {
@@ -92,8 +92,8 @@ test("F9-6: 再起動後は新しい返信だけを実行し、承認した計�
   assert.match(prompt, /過去の依頼は履歴として参照し、再実行しない/);
   assert.deepEqual(w.comments.map((c) => [c.repo, c.number]), [[CH_A.repo, "5"], [CH_A.repo, "5"]]);
   await finishReport(w, again, reports, correction, resultUrl(102), "実行日時を追加した");
-  assert.equal(w.postsTo(CHANNEL, ts(2), "結果:").length, 0);
-  assert.equal(w.postsTo(CHANNEL, correction, "結果:").length, 0);
+  assert.equal(w.postsTo(CHANNEL, ts(2), "**作業結果**").length, 0);
+  assert.equal(w.postsTo(CHANNEL, correction, "**作業結果**").length, 0);
   assert.equal(await again.stop(), 0);
 });
 
