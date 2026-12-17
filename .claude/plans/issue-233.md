@@ -77,6 +77,7 @@ BLOCKED: なし（#227 の probe は偽物の Deps の probe——#227 の本文
 - 1 パス目: Verifier（`dev-loop:dev-loop-verifier`・sonnet・終点 0c79769・報告のファイル `/private/tmp/claude-503/s/834205925385/scratchpad/gate-233-verifier-1-20261217T071444Z.md`）反証 0 件。`/code-review`（high・終点 0c79769・報告のファイル `/private/tmp/claude-503/s/834205925385/scratchpad/gate-233-code-review-1-20261217T071444Z.md`）指摘 4 件（pre_existing 1・nit 3）。採否は「1 パス目の採否の表」。
 - 割り目（手順 6 の 2 パス目の前）: 割らない（cruise の周）。残っているのは Verifier 2 パス目と `/code-review` 2 パス目の両方。
 - 2 パス目: Verifier（sonnet・終点 f110815・報告のファイル `/private/tmp/claude-503/s/834205925385/scratchpad/gate-233-verifier-2-20261217T072100Z.md`）反証 0 件（テストの穴の弱い指摘 2 件）。`/code-review`（high・対象のブランチを明示・終点 f110815・報告のファイル `/private/tmp/claude-503/s/834205925385/scratchpad/gate-233-code-review-2-20261217T072100Z.md`）指摘 5 件（pre_existing 2・nit 3）。採否は「2 パス目の採否の表」。
+- 狭いパス: Verifier（sonnet・起点 f110815・終点 4e41b71・報告のファイル `/private/tmp/claude-503/s/834205925385/scratchpad/gate-233-narrow-1-20261217T073500Z.md`）反証 0 件・弱い所見 2 件（直さず PR コメントで人間に渡す。下の「狭いパスの所見」）。4e41b71 で `npm run verify` 緑（テスト 762 件）。
 - 狭いパスの起点: f110815（2 パス目の指摘対応を始める直前）。終点は指摘対応のコミット（下の記録）。著者の変異（リポジトリの外の写し）: `mentionsBot` を接頭辞で当てる（`(?:\|…)?>` を外す）→ 新しい F8-40（`<@U2>`・`<@UBOT2>`）が赤。`LINK_LABEL` の表示を `[^<>|]*` に狭める → F8-38 の例のテストが赤。
 
 ```dev-loop-gates
@@ -85,6 +86,15 @@ BLOCKED: なし（#227 の probe は偽物の Deps の probe——#227 の本文
 関門: /code-review 1 0c79769 指摘=4
 関門: Verifier 2 f110815 反証=0
 関門: /code-review 2 f110815 指摘=5
+関門: 狭いパス f110815 4e41b71 反証=0
+受入基準: A1 満たす
+受入基準: A2 満たす
+受入基準: A3 満たす
+受入基準: A4 満たす
+受入基準: A5 満たす
+受入基準: A6 満たす
+受入基準: A7 満たす
+受入基準: A8 満たす
 マージの反映: なし
 ```
 
@@ -113,3 +123,18 @@ BLOCKED: なし（#227 の probe は偽物の Deps の probe——#227 の本文
 | CR2-2 仕様は契約の正に `conversations.replies` を挙げるが、`readMessage` は `conversations.history` を呼ぶ | 示せない（どちらも同じ history の権限で、親投稿を 1 件読む用途で同じ応え。base から在る——F8-15 のテストが history を固定している。後退ではない） | なし（受入基準の外） | 記録だけ（pre_existing。仕様の挙げ方と実装の呼び方の差） |
 | CR2-3 新しい「F8-18: … channel_not_found」は仕様の F8-18 の行の入力でない | base の慣習（「親投稿を読めない」のテストに F8-18 を付ける）に従った | A1（弱い） | 捨てる（base の慣習のまま。F8-18 の名前付けの見直しは別） |
 | CR2-4 missing_scope のログは足りない権限が片方でも両方を出す | 仕様は「権限が無いことをログに 1 行」だけ | なし | 捨てる |
+
+### 狭いパスの所見（直さない。人間に渡す）
+
+| 所見 | 振り分け | 理由 | 後退か |
+| --- | --- | --- | --- |
+| NP-1 `ISSUE_URL` の `i` を外しても緑（ホスト `GitHub.com`・`Issues` の大文字を数えることを固定するテストが無い） | 記録だけ | Q-S-075 が大文字小文字を問わないと決めたのは owner と name で、そこは文字クラスで守られ F8-38 が固定している。ホストの大文字は受入基準の外 | 後退ではない（base から同じ正規表現） |
+| NP-2 `mentionsBot` の表示を `[^<>\|]*` に狭めても緑（表示名に `\|` を含むメンションのテストが無い） | 捨てる | Slack はメンションの表示名に `\|` を入れた形を出さない（等価に近い変異） | 後退ではない（新しい関数） |
+
+## 手順 8
+
+- 振り分け: 直す 0 件（周の中で直したものを除く）。記録だけ: CR1-1（`requestText` が `<@BOT|名前>` を外さない・pre_existing）・CR2-2（仕様は `conversations.replies`、実装は `conversations.history`・pre_existing）・NP-1・CR1-0（#229 の差分の 4 件）。捨てる: CR1-3・CR1-4・CR2-3・CR2-4・NP-2。
+- 切り分けの層: どれもテストの穴か base から在る振る舞いで、この周の差分による後退は無い（陽性対照: 新しいテストは base の src で赤、HEAD で緑）。
+- 効いた行: verifier.md の 10（プロパティテストの代替の例の穴——V2-2）・「経路を自分で数え上げ直す」（V2-1・CR2-5 の ID の接頭辞）。review-handoff.md の 4・5（CR2-5）。
+- この周の起票: 0 件
+- 仕様の穴: なし（仕様の文言どおりに実装できた）。
