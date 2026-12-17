@@ -1,6 +1,6 @@
 // F3 結果を返す（docs/v1/spec/request.md の「F3 結果を返す」と「共通」の「結果のコメントの印」「返す文」・原則 P-1）。
 // 対応中の依頼の課題を読み、その依頼の印の付いたコメント（結果のコメント）を見つけたら、依頼を `結果を返した` にして、
-// スレッドにコメントへのリンクと 3 行の要約を返す。返信に失敗したら、見つけた時刻から時間の上限まで送り直す。
+// スレッドにコメントへのリンクと最大 3 項目の要約を返す。返信に失敗したら、見つけた時刻から時間の上限まで送り直す。
 // 時間の上限で打ち切るのは F5、F3 を slackbot start につなぐのは C2 の周。
 import type { AcceptedRequest, Logger, RequestState } from "./accept.js";
 import { TERMINAL_STATES } from "./accept.js";
@@ -54,13 +54,18 @@ export interface IssueComment {
 
 const BLANK = /^\p{White_Space}*$/u;
 
+function trimWhiteSpace(line: string): string {
+  return line.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+}
+
 function isMarkLine(line: string): boolean {
-  return line.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "") === SUMMARY_MARK;
+  return trimWhiteSpace(line) === SUMMARY_MARK;
 }
 
 /**
- * 結果のコメントから 3 行の要約を取る（F3 の入出力・境界値・Q-S-031）。
- * 最初の目印の行の後の、空白だけでない先頭の 3 行。後の目印の行は数えずに飛ばす。目印が無ければ空。
+ * 結果のコメントから要約の項目を取る（F3 の入出力・境界値・Q-S-031・Q-R-048）。
+ * 最初の目印の行の後の、前後の空白を除くと `- ` で始まる箇条書きの行を、先頭から最大 3 つ（前後の空白を除いた形で）。
+ * 空白だけの行と後の目印の行は数えずに飛ばし、箇条書きでも空白だけでもない行（見出し・文の行）に当たったら終える。目印が無ければ空。
  */
 export function summaryLines(body: string): string[] {
   const lines = body.split(/\r?\n/);
@@ -70,7 +75,9 @@ export function summaryLines(body: string): string[] {
   for (const line of lines.slice(start + 1)) {
     if (out.length >= SUMMARY_LINES) break;
     if (BLANK.test(line) || isMarkLine(line)) continue;
-    out.push(line);
+    const item = trimWhiteSpace(line);
+    if (!item.startsWith("- ")) break;
+    out.push(item);
   }
   return out;
 }
@@ -145,18 +152,17 @@ function closingBackticks(s: string, from: number, n: number): number {
   return -1;
 }
 
-function mdLink(url: string): string {
-  return `[${url}](${url})`;
-}
-
-/** 返信の 1 行目（「結果: 」とリンク。課題を立てたときの返信が届いていなければ課題へのリンクも）。 */
+/**
+ * 返信の 1 行目（返す文の表・F3 の入出力・Q-R-048）: `**作業結果** · [GitHub の結果コメント](<コメントへのリンク>)`。
+ * 課題を立てたとき・続きの依頼を受け付けたときの返信が届いていなければ、続けて ` · [課題 #N](<課題へのリンク>)` を置く。
+ */
 export function resultHeadline(commentUrl: string, issue?: { number: number; url: string }): string {
-  const head = `結果: ${mdLink(commentUrl)}`;
-  return issue === undefined ? head : `${head} 課題 #${issue.number} ${mdLink(issue.url)}`;
+  const head = `**作業結果** · [GitHub の結果コメント](${commentUrl})`;
+  return issue === undefined ? head : `${head} · [課題 #${issue.number}](${issue.url})`;
 }
 
 /**
- * 要約の行を逃がす。行は空行で分けて 1 つの Markdown にするので、行をまたぐフェンス（```` ``` ````・`~~~`）の中の行と、
+ * 要約の行を逃がす。行は 1 つの Markdown にするので、行をまたぐフェンス（```` ``` ````・`~~~`）の中の行と、
  * 4 桁以上の字下げで始まる行（字下げのコード。タブは 4 の倍数の桁まで進める）はコードの中として扱う（`&lt;` にしない。#209）。
  * 箇条の中では、字下げをその箇条の中身の桁から数える（`- a` の後の `    - b`・`  b` の後の `    **c**` は箇条の続きで、コードでない。テスト用のチャンネルで確かめた）。
  */
@@ -172,7 +178,7 @@ export function escapeSummaryLines(summary: readonly string[]): string[] {
       if (close && width - fence.base <= 3 && close[1]![0] === fence.char && close[1]!.length >= fence.len) fence = undefined;
       return escapeSummaryLine(line, true);
     }
-    // 中身の桁に届かない行は、その箇条の外（行は空行で分けるので、続きの段落にはならない）。
+    // 中身の桁に届かない行は、その箇条の外（要約の行はどれも行頭の `- ` で始まる箇条なので、続きの段落にはならない）。
     while (items.length > 0 && width < items[items.length - 1]!) items.pop();
     const base = items.length > 0 ? items[items.length - 1]! : 0;
     if (width - base >= 4) return escapeSummaryLine(line, true); // 字下げのコード
@@ -211,9 +217,9 @@ function listContentColumn(width: number, rest: string): number | undefined {
   return text === "" || gap >= 5 ? markerEnd + 1 : spaced;
 }
 
-/** Slack に渡す返信の全文。要約の行は空行で分ける。 */
+/** Slack に渡す返信の全文: 1 行目と、要約があれば空行の後に項目を 1 行ずつ（F3 の入出力・Q-R-048）。 */
 export function resultReplyText(headline: string, summary: readonly string[]): string {
-  return [headline, ...escapeSummaryLines(summary)].join("\n\n");
+  return summary.length === 0 ? headline : `${headline}\n\n${escapeSummaryLines(summary).join("\n")}`;
 }
 
 /** 文字の数（Unicode のコードポイント）。 */

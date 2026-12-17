@@ -856,7 +856,7 @@ test("G1-22: 「課題を立てた」の返信が失敗しても送り直さず�
   assert.equal(posts(s).length, 1);
   // 結果の返信（G3）の 1 行目は課題へのリンクを添える。
   const result = resultHeadlineFor("https://github.com/owner/work/issues/101#issuecomment-9", r);
-  assert.ok(result.includes(`課題 #101 [https://github.com/${REPO}/issues/101](https://github.com/${REPO}/issues/101)`));
+  assert.equal(result, `**作業結果** · [GitHub の結果コメント](https://github.com/owner/work/issues/101#issuecomment-9) · [課題 #101](https://github.com/${REPO}/issues/101)`);
   assert.ok(!resultHeadlineFor("https://x", { ...r, createdNoticeDelivered: true }).includes("課題 #"), "届いていればリンクを足さない");
 });
 
@@ -914,7 +914,8 @@ test("G1-27: 作業を頼むコメントは、対応する範囲をその依頼�
   await deliver(s, await slackRequest(mentionPayload()));
   const comment = bodyOf(comments(s)[0]!)["body"]!;
   assert.ok(comment.includes("対応する範囲は、課題 #101 の本文の依頼だけです。この後に課題に付いた別の依頼のコメントには対応しないでください。"));
-  assert.ok(comment.includes("[slackbot-summary]"));
+  assert.ok(comment.includes("### 結果の要約"));
+  assert.ok(comment.trimEnd().endsWith(`結果のコメントの最後の 1 行には、この依頼の印 ${(await requestRecord(s)).marker} をそのまま書いてください。`));
 });
 
 test("G1-28: 最初の 1 行が「@Claude README を直して」の依頼では、課題の題と本文の @Claude が作業を起動しない形で書かれ、作業は作業を頼むコメントの 1 回だけ起動する", async () => {

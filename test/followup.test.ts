@@ -152,7 +152,7 @@ test("F4-1: 課題 #N のスレッドで続きを頼むと、課題 #N にコメ
     const t = await setup({
       respond: (call) =>
         call.command === "gh" && call.args[1] === "view"
-          ? { code: 0, stdout: JSON.stringify({ comments: [{ body: `${resultMarker(channel, ts)}\n${SUMMARY_MARK}\nx`, url: `https://github.com/${repo}/issues/7#issuecomment-900` }] }), stderr: "" }
+          ? { code: 0, stdout: JSON.stringify({ comments: [{ body: `${SUMMARY_MARK}\n- x\n${resultMarker(channel, ts)}`, url: `https://github.com/${repo}/issues/7#issuecomment-900` }] }), stderr: "" }
           : undefined,
     });
     await parent(t, true, channel);
@@ -307,7 +307,7 @@ test("F4-11: 「続きの依頼を書きました」の返信が失敗しても�
   const resultUrl = `https://github.com/o/a/issues/${N}#issuecomment-900`;
   const respond: Respond = (call) =>
     call.command === "gh" && call.args[1] === "view"
-      ? { code: 0, stdout: JSON.stringify({ comments: [{ body: `${resultMarker("C0A", ts)}\n${SUMMARY_MARK}\n直した`, url: resultUrl }] }), stderr: "" }
+      ? { code: 0, stdout: JSON.stringify({ comments: [{ body: `${SUMMARY_MARK}\n- 直した\n${resultMarker("C0A", ts)}`, url: resultUrl }] }), stderr: "" }
       : undefined;
   for (const fail of [true, false]) {
     const t = await setup({ respond });
@@ -325,8 +325,8 @@ test("F4-11: 「続きの依頼を書きました」の返信が失敗しても�
     assert.equal(await returner.poll(resultItemFromRequest(request, (r, s) => t.receiver.finish(r, s))), "返した");
     const reply = t.slack.posted.at(-1)!;
     assert.equal(reply.threadTs, PARENT, "結果はスレッドの親に返す");
-    const link = `課題 #${N} [https://github.com/o/a/issues/${N}](https://github.com/o/a/issues/${N})`;
-    assert.equal(reply.text.split("\n")[0], `結果: [${resultUrl}](${resultUrl})${fail ? ` ${link}` : ""}`);
+    const link = ` · [課題 #${N}](https://github.com/o/a/issues/${N})`;
+    assert.equal(reply.text, `**作業結果** · [GitHub の結果コメント](${resultUrl})${fail ? link : ""}\n\n- 直した`);
     assert.equal(t.slack.posted.filter((m) => m.text.includes("に続きの依頼を書きました")).length, fail ? 0 : 1);
   }
 });

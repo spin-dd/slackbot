@@ -36,7 +36,7 @@ async function runCompleted(s: Setup, r: RequestRecord, conclusion: string) {
 }
 
 function resultBody(r: RequestRecord): string {
-  return `対応しました。\n${r.marker}\n[slackbot-summary]\nREADME を直した\n`;
+  return `対応しました。\n### 結果の要約\n- README を直した\n${r.marker}\n`;
 }
 
 /** 失敗と次にすることがスレッドと課題に書かれたか（課題にはリンクを除いた同じ文）。 */
@@ -101,7 +101,7 @@ test("G2-3: 作業が成功で終わったが、作業が書いた、その依�
   const r = await working(s);
   // 印の無い作業のコメントと、別の依頼の印の付いた作業のコメントだけがある。
   s.github.addComment(r.issue!.number, "途中経過です", WORK_ACCOUNT_LOGIN);
-  s.github.addComment(r.issue!.number, "[slackbot-request: C999-1.1]\n[slackbot-summary]\nほか", WORK_ACCOUNT_LOGIN);
+  s.github.addComment(r.issue!.number, "### 結果の要約\n- ほか\n[slackbot-request: C999-1.1]", WORK_ACCOUNT_LOGIN);
   const before = { p: posts(s).length, c: comments(s).length };
   await runCompleted(s, r, "success");
   assert.equal((await requestRecord(s)).state, "失敗した");
@@ -125,7 +125,7 @@ test("G2-3: 作業を頼むコメントは、作業のアカウントが書い�
   // 作業を頼むコメントの書き手が作業のアカウントに見える形（ID の照合だけが除ける）。
   const work = s.github.comments.get(r.issue!.number)!.find((c) => c.id === r.workCommentId)!;
   work.user.login = WORK_ACCOUNT_LOGIN;
-  work.body += "\n[slackbot-summary]\n要約に見える行\n";
+  work.body += "\n### 結果の要約\n- 要約に見える行\n";
   await runCompleted(s, r, "success");
   assert.equal((await requestRecord(s)).state, "失敗した");
 });
@@ -152,7 +152,7 @@ test("G2-4: 成功の知らせがコメントの知らせより先に届いて�
   assert.equal(newPosts.length, 1);
   assert.equal(newPosts[0]!["thread_ts"], r.threadTs);
   assert.equal(newPosts[0]!["channel"], CHANNEL);
-  assert.equal(newPosts[0]!["markdown_text"], `結果: [${result.html_url}](${result.html_url})\n\nREADME を直した`, "リンクと要約（G3 の形）");
+  assert.equal(newPosts[0]!["markdown_text"], `**作業結果** · [GitHub の結果コメント](${result.html_url})\n\n- README を直した`, "リンクと要約（G3 の形）");
   assert.equal(comments(s).length, before.c, "課題には書かない");
   // 後から届いたコメントの知らせは扱わない種類で、何もしない。
   const h = await deliver(s, await githubRequest("issue_comment", { action: "created", comment: { body: result.body } }));
@@ -190,7 +190,7 @@ test("G2-4: 「課題を作りました」が届かなかった依頼は、結�
   s.github.addComment(r.issue!.number, resultBody(r), WORK_ACCOUNT_LOGIN);
   await runCompleted(s, r, "success");
   const last = posts(s).at(-1)!;
-  assert.ok(String(last["markdown_text"]).split("\n")[0]!.endsWith(`課題 #${r.issue!.number} [${r.issue!.url}](${r.issue!.url})`));
+  assert.ok(String(last["markdown_text"]).split("\n")[0]!.endsWith(` · [課題 #${r.issue!.number}](${r.issue!.url})`));
 });
 
 test("G2-10: 作業中の依頼は、作業を頼んでから 3600.5 秒の見回りではまだ失敗にしない（秒未満を切り捨てて 3600 秒）", async () => {
@@ -332,7 +332,7 @@ test("G2-11: 第三者が印を写したコメントで作られた実行の終�
   const s = setup();
   const r = await working(s);
   // 第三者が印を写したコメント（そのコメントで雛形の workflow の実行が作られる。run-name にはそのコメントの ID が入る）。
-  const copied = s.github.addComment(r.issue!.number, `@claude ${r.marker}\n[slackbot-summary]\n差し込み`, "third-party");
+  const copied = s.github.addComment(r.issue!.number, `@claude\n### 結果の要約\n- 差し込み\n${r.marker}`, "third-party");
   const before = { p: posts(s).length, c: comments(s).length, calls: s.deps.github.calls.length };
   // 取り消し・時間切れ（G5）の終わり方でも、その実行は依頼を打ち切らない。
   for (const conclusion of ["success", "failure", "cancelled", "timed_out"]) {
@@ -349,7 +349,7 @@ test("G2-11: 第三者が印を写したコメントで作られた実行の終�
   assert.equal((await requestRecord(s)).state, "結果を返した");
   const newPosts = posts(s).slice(before.p);
   assert.equal(newPosts.length, 1);
-  assert.ok(String(newPosts[0]!["markdown_text"]).startsWith(`結果: [${result.html_url}](${result.html_url})`));
+  assert.ok(String(newPosts[0]!["markdown_text"]).startsWith(`**作業結果** · [GitHub の結果コメント](${result.html_url})\n\n`));
 });
 
 test("G2-9: `作業中` に進めた後、作業を頼むコメントを付ける前に止まった依頼は、`作業中` に進めてから 3601 秒の見回りで失敗にして書く", async () => {

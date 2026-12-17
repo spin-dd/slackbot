@@ -55,7 +55,7 @@ async function runCompleted(s: Setup, r: RequestRecord, conclusion: string): Pro
 
 /** 作業（claude-code-action）が頼んだとおりに書いた結果のコメント。 */
 function addResult(s: Setup, r: RequestRecord, lines: readonly string[] = ["README の誤字を直した", "テストを足した", "PR を作った"]): void {
-  s.github.addComment(r.issue!.number, ["**Claude finished the task**", "", r.marker, "", "[slackbot-summary]", ...lines, ""].join("\n"), WORK_ACCOUNT_LOGIN);
+  s.github.addComment(r.issue!.number, ["**Claude finished the task**", "", "### 結果の要約", ...lines.map((l) => `- ${l}`), "", r.marker].join("\n"), WORK_ACCOUNT_LOGIN);
 }
 
 /** 新しい依頼を受け付けて作業を頼むところまで進める（課題 #N の作業中）。 */
@@ -378,7 +378,7 @@ test("G4-14: 続きの依頼 2 のコメントを付けた後に Slack への返
   const md = String(result[0]!["markdown_text"]);
   const resultUrl = issueComments(s, n).at(-1)!.html_url;
   assert.ok(md.startsWith(resultHeadlineFor(resultUrl, r)), md);
-  assert.ok(md.includes(`課題 #${n} [${parent.issue!.url}](${parent.issue!.url})`), "課題へのリンクを添える");
+  assert.ok(md.split("\n")[0]!.endsWith(` · [課題 #${n}](${parent.issue!.url})`), "課題へのリンクを添える");
   assert.equal(textsOf(s, p1).filter((t) => t.includes("続きの依頼を書きました")).length, 0, "「続きの依頼を書きました」は送り直さない");
 });
 

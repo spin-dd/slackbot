@@ -536,9 +536,9 @@ async function returnResult(t: Setup, request: AcceptedRequest) {
   return returner.poll(item);
 }
 
-/** Claude Code が書く結果のコメント（その依頼の印・要約の目印つき）。plan なら計画の目印の行を足す。 */
+/** Claude Code が書く結果のコメント（要約の目印と 3 項目・最後の 1 行にその依頼の印。Q-R-047・Q-R-048）。plan なら計画の目印の行を足す。 */
 function resultBody(request: AcceptedRequest, plan: boolean, title: string): string {
-  return [resultMarker(request.channel.id, request.ts), plan ? `  ${PLAN_MARKER}  ` : "", `${title}の本文`, SUMMARY_MARK, `${title} 1`, `${title} 2`, `${title} 3`].join("\n");
+  return [plan ? `  ${PLAN_MARKER}  ` : "", `${title}の本文`, SUMMARY_MARK, `- ${title} 1`, `- ${title} 2`, `- ${title} 3`, resultMarker(request.channel.id, request.ts)].join("\n");
 }
 
 /** 計画の修正を受け付けさせ、Claude Code が計画のコメント C を書いて F3 が返すまで進める。C の URL を返す。 */
@@ -578,12 +578,12 @@ test("F8-2: 報告スレッドで作業の前に「ここを計画に追加し�
   assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前", "計画の修正では作業の後に進まない");
 });
 
-test("F8-3: 計画の修正の後に Claude Code が計画の目印つきの結果のコメントを書くと、結果のリンクと 3 行の要約が返り、そのコメントが今の計画になる", async () => {
+test("F8-3: 計画の修正の後に Claude Code が計画の目印つきの結果のコメントを書くと、結果のリンクと要約（新しい形）が返り、そのコメントが今の計画になる", async () => {
   const t = await reportThread();
   const c = await revisePlan(t);
   const result = t.slack.posted.at(-1);
-  assert.ok(result?.text.includes(c), "結果のリンク");
-  assert.ok(result?.text.includes("計画 C 1") && result.text.includes("計画 C 3"), "3 行の要約");
+  assert.equal(result?.text, `**作業結果** · [GitHub の結果コメント](${c})\n\n- 計画 C 1\n- 計画 C 2\n- 計画 C 3`, "結果のリンクと 3 項目の要約");
+  assert.equal(result?.format, "markdown");
   assert.equal(result?.threadTs, THREAD_A);
   assert.deepEqual(t.reportThreads.find("C0B", THREAD_A)?.plans, [c]);
   assert.equal(t.started[0]?.state, "結果を返した");

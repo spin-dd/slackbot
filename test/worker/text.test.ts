@@ -88,7 +88,8 @@ test("I13: 署名の時刻の差の境目（乱数の 2000 例。300 秒ちょ�
 });
 
 const SUMMARY_PIECES = [
-  "[slackbot-summary]", " [slackbot-summary] ", "[slackbot-summary]x", "\n", "\r\n", "\n\n", " ", "\t", "　", "#", "## 見出し", "**太字**",
+  "[slackbot-summary]", " [slackbot-summary] ", "[slackbot-summary]x", "### 結果の要約", "  ### 結果の要約 ", "\t### 結果の要約\u3000", "### 結果の要約x",
+  "## 結果の要約", "<!-- 結果の要約 -->", "- ", "-", "* ", "+ ", "1. ", "\u00A0", "\u200B", "\uFEFF", "\r", "\n", "\r\n", "\n\n", " ", "\t", "　", "#", "## 見出し", "**太字**",
   "<", "&", "\\", "\\<", "<!channel>", "&amp;", "a", "結果", "😀", "𠮷", "- 箇条", "`code`", "[x](y)",
   "<!here>", "<@U1>", "<#C1>", "!", "@", "\\!", "`", "``", "*", "\\`", "```", "~~~", "    ", "_",
   "<https://example.com|https://github.com/o/r/pull/1>", "<mailto:a@b|x>", "https:", "h", ":", "|", "\\:", "1:",
@@ -102,7 +103,7 @@ function randomBody(maxPieces: number): string {
   return s;
 }
 
-test("G3: 受付の返信の文（要約の 3 行・逃がし方・1 行目・全文・文字の数）は PC の形の F3 と同じ（乱数の 2000 例）", () => {
+test("G3: 受付の返信の文（最大 3 項目の要約・逃がし方・1 行目・全文・文字の数）は PC の形の F3 と同じ（乱数の 2000 例）", () => {
   for (let i = 0; i < 2000; i++) {
     const body = randomBody(i % 10 === 0 ? 200 : 40);
     const lines = wkr.summaryLines(body);
@@ -207,4 +208,46 @@ test("G4 の文: 「断った」「続きの依頼を書きました」・続き
   assert.equal(lines[0], `@claude ${pcLines[0]!.replace("作業のリポジトリ o/r の", "")}`);
   assert.equal(lines[1], pcLines[1]);
   assert.equal(lines.length, pcLines.length);
+  // 印の値は形ごとに作り方が違う（PC の形は推測できない値を足す）ので、印を除いて比べる。
+  const pcMarker = pcw.resultMarker("C1", "1.2");
+  assert.deepEqual(lines.slice(1), pcLines.slice(1).map((l) => l.replace(pcMarker, marker)));
+});
+
+test("F3-33: 受付の作業を頼むコメントは、PC の形の頼み文と同じく、最後に `### 結果の要約` と最大 3 項目の箇条書きを、最後の 1 行に依頼の印を書くことを頼む（新しい依頼・続きの依頼）", () => {
+  const marker = wk.resultMarker("C1", "1.2");
+  for (const url of [undefined, "https://github.com/o/r/issues/12#issuecomment-3"]) {
+    const lines = wk.workComment(12, marker, url).trimEnd().split("\n");
+    const pcMarker = pcw.resultMarker("C1", "1.2");
+    const pcLines = pcw
+      .workPrompt({ channel: { id: "C1", repo: "o/r" }, ts: "1.2", issue: { number: 12, url: "https://github.com/o/r/issues/12" }, followUpCommentUrl: url } as Parameters<typeof pcw.workPrompt>[0])
+      .trimEnd()
+      .split("\n")
+      .map((l) => l.replace(pcMarker, marker));
+    assert.deepEqual(lines.slice(-2), pcLines.slice(-2), String(url));
+    assert.equal(lines.at(-1), `結果のコメントの最後の 1 行には、この依頼の印 ${marker} をそのまま書いてください。`);
+    assert.ok(lines.at(-2)!.includes("### 結果の要約 だけの行") && lines.at(-2)!.includes("最大 3 項目の箇条書き"));
+    assert.equal(wk.SUMMARY_MARK, pcw.SUMMARY_MARK);
+  }
+});
+
+/** 行の形を作る部品（目印の行・箇条書きの行・空白だけの行・ほかの行）。行の単位で組み、要約の取り方の分かれ目に当てる。 */
+const SUMMARY_LINE_PIECES = [
+  "### 結果の要約", "  ### 結果の要約\t", "\u3000### 結果の要約\u00A0", "## 結果の要約", "### 結果の要約x", "<!-- 結果の要約 -->", "[slackbot-summary]",
+  "- A", "  - B  ", "\t- C", "-", "- ", "-D", "* E", "+ F", "1. G", "", " ", "\t", "\u3000", "\u200B", "\uFEFF- H", "文の行", "## 見出し", "```", "- <!channel>",
+];
+
+test("F3-17: 受付の要約の取り方は、行の形を組んだ本文（目印・箇条書き・空白だけの行・ほかの行）でも PC の形と同じ（乱数の 2000 例。P-S の受付の側）", () => {
+  for (let i = 0; i < 2000; i++) {
+    const n = Math.floor(Math.random() * 12);
+    const lines: string[] = [];
+    for (let k = 0; k < n; k++) lines.push(SUMMARY_LINE_PIECES[Math.floor(Math.random() * SUMMARY_LINE_PIECES.length)]!);
+    const body = lines.join(Math.random() < 0.2 ? "\r\n" : "\n");
+    assert.deepEqual(wkr.summaryLines(body), pcr.summaryLines(body), JSON.stringify(body));
+  }
+  // 決まった例（陽性対照）: 箇条書きでない行で終える・後の目印の行は数えずに飛ばす。
+  for (const r of [wkr, pcr]) {
+    assert.deepEqual(r.summaryLines("### 結果の要約\n- A\n文の行\n- B"), ["- A"]);
+    assert.deepEqual(r.summaryLines("### 結果の要約\n- A\n### 結果の要約\n- B\n- C\n- D"), ["- A", "- B", "- C"]);
+    assert.deepEqual(r.summaryLines("### 結果の要約\n\n  - A  \n \n- B"), ["- A", "- B"]);
+  }
 });
