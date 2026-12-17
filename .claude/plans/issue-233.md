@@ -73,9 +73,14 @@ BLOCKED: なし（#227 の probe は偽物の Deps の probe——#227 の本文
 
 - 周の在り処: ブランチ `issue/233-f8-report-thread-spec29`・worktree `/Users/hdknr/Projects/spin/slackbot/.claude/worktrees/issue-233`・起点 7d074b3・base の参照 `origin/main`（refs/remotes/origin/HEAD）・base 7d074b397abbcd0fccd31a2a5b310bcd726ea3f9
 - 割り目（手順 4）: 割らない（cruise の周）
+- 陽性対照（著者）: 周の base の `src/accept.ts`・`src/report-threads.ts`・`README.md` に、この周のテストを当てて（リポジトリの外の写し）F8-37・F8-38（例のテスト）・F8-40 の 2 本・D1-4 が赤。F8-40 の 1 本目は「計画の修正を書いた」（#227 の再現）。F8-28・F8-33・F8-39・F8-18（channel_not_found）は base でも緑（既に守られていた振る舞いを固定するテスト）。HEAD 0c79769 で `npm run verify` 緑（テスト 761 件）。
+- 1 パス目: Verifier（`dev-loop:dev-loop-verifier`・sonnet・終点 0c79769・報告のファイル `/private/tmp/claude-503/s/834205925385/scratchpad/gate-233-verifier-1-20261217T071444Z.md`）反証 0 件。`/code-review`（high・終点 0c79769・報告のファイル `/private/tmp/claude-503/s/834205925385/scratchpad/gate-233-code-review-1-20261217T071444Z.md`）指摘 4 件（pre_existing 1・nit 3）。採否は「1 パス目の採否の表」。
+- 割り目（手順 6 の 2 パス目の前）: 割らない（cruise の周）。残っているのは Verifier 2 パス目と `/code-review` 2 パス目の両方。
 
 ```dev-loop-gates
 周の base: 7d074b397abbcd0fccd31a2a5b310bcd726ea3f9
+関門: Verifier 1 0c79769 反証=0
+関門: /code-review 1 0c79769 指摘=4
 マージの反映: なし
 ```
 
@@ -83,3 +88,13 @@ BLOCKED: なし（#227 の probe は偽物の Deps の probe——#227 の本文
 
 - 「親投稿が bot へのメンション」は、親投稿の本文に bot のメンバー ID のメンション（`<@BOT>` か `<@BOT|名前>`。大文字小文字を区別しない）があることで決める——Slack が `app_mention` を送るのと同じ条件。誰が書いたか・許可リストの人かは見ない。決着の理由が誤っていると判断したなら、それは新しい反証である。
 - 本文の課題の URL は、`<…>` で包まれていない URL も数える（仕様は「本文に書かれた課題の URL」を数える）。`<URL|表示>` の表示の文字は数えない（仕様の「その URL の部分を読む」）。
+
+### 1 パス目の採否の表（Verifier 反証 0 件・/code-review 指摘 4 件。直す線: 既定）
+
+| 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- |
+| CR1-1 `requestText` は `<@BOT\|名前>` を外さない（`mentionsBot` は見る） | 示せない——Slack の `app_mention` の本文は `<@U…>` の形で、`<@U…\|名前>` を送る形を資料に見つけていない。base からある振る舞い（後退ではない） | なし（A2 は親投稿の判定で、指示文の作り方ではない） | 記録だけ（pre_existing。worker の写しと揃えて直す周が要るなら別に起こす） |
+| CR1-2 2 本目の F8-40 のテストの名前が「許可リストに無い人の依頼」と言うが、その場面を作っていない | 示せる（テストは親投稿を置くだけ） | A1（名前と中身の食い違い） | 直す（名前を「依頼の記録もスレッドの記録も無いスレッド・`<@ubot\|slackbot>` の形」に直した） |
+| CR1-3 `Number(m[3])` は 2^53 を超える番号を丸める | 示せない（現実の課題の番号では起きない。base からある） | なし | 捨てる |
+| CR1-4 missing_scope のログはメンションのたびに 1 行 | 仕様 F8 の「ログに 1 行残す」はメンションごと（受け付けの順の 4 番目の 1 回の処理）と読む | なし | 捨てる（仕様どおり） |
+| CR1-0 1 回目の起動が main の #229 の差分（7d074b3）を見て出した 4 件 | この周の差分ではない | なし | 記録だけ（#229 の周の関門が見た範囲。この周の指摘に数えない） |

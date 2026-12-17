@@ -432,7 +432,7 @@ test("F8-40: 親投稿が bot へのメンションで依頼文に課題 #5 の 
   assert.ok(!again.receiver.requests().some((r) => r.state === "失敗した"));
 });
 
-test("F8-40: 親投稿が bot へのメンション（<@ubot|slackbot> の形・許可リストに無い人の依頼で記録が無い）なら、依頼文に課題の URL が 1 つあっても報告スレッドとしない", async () => {
+test("F8-40: 依頼の記録もスレッドの記録も無いスレッドで、親投稿が <@ubot|slackbot> の形（小文字・表示名つき）の bot へのメンションなら、依頼文に課題の URL が 1 つあっても報告スレッドとしない", async () => {
   const t = await setup();
   parent(t.slack, THREAD_A, `<@ubot|slackbot> 見て ${LINK_N}`);
   assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> 計画を直して")), "課題の無いスレッド");
