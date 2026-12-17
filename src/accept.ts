@@ -33,7 +33,7 @@ export interface AcceptSettings {
   channels: readonly ChannelSetting[];
 }
 
-/** Slack の app_mention から受け取るもの（F1 の入出力）。 */
+/** Slack の app_mention・発言の知らせ（message.channels・message.groups）から受け取るもの（F1・F8 の入出力）。 */
 export interface MentionEvent {
   channel?: string | undefined;
   user?: string | undefined;
@@ -42,8 +42,17 @@ export interface MentionEvent {
   ts: string;
   /** スレッドの親の時刻（スレッドの中の発言のとき）。 */
   threadTs?: string | undefined;
-  source?: "threadReply";
+  /** どの知らせで届いたか。無ければ app_mention。`message` は発言の知らせ（F8・Issue #225）。 */
+  via?: "message" | undefined;
+  /** 発言の知らせの種類（Slack の subtype）。無ければ人が書いた新しい発言。 */
+  subtype?: string | undefined;
 }
+
+/** 受付の中で付ける印: メンションの無い報告スレッドの返信（F8・Issue #225・Q-R-050）。 */
+type IncomingEvent = MentionEvent & { source?: "threadReply" };
+
+/** 発言の知らせのうち、人が書いた新しい発言とする種類（subtype なし・ファイルつき・チャンネルにも送った。F8 の入出力）。 */
+const NEW_MESSAGE_SUBTYPES: ReadonlySet<string | undefined> = new Set([undefined, "file_share", "thread_broadcast"]);
 
 export interface Logger {
   log(line: string): void;
@@ -105,8 +114,24 @@ export interface AcceptHooks {
 /** 受付が使う、報告スレッドの紐づけの記録の口（src/report-threads.ts の ReportThreadIndex）。 */
 export type ReportThreadsPort = Pick<ReportThreadIndex, "find" | "findByIssue" | "bind" | "addPlan" | "approve" | "startWork" | "launchFailed" | "unbind">;
 
-/** 報告スレッドで、作業の前に承認とする文字列（指示文の中にそのまま現れれば承認。Q-R-043）。 */
-export const APPROVE_PHRASE = "この計画で進めて";
+/** 報告スレッドで、作業の前に承認とする言葉（指示文がこのどれかだけなら承認。Q-R-051）。 */
+export const APPROVAL_WORDS: readonly string[] = ["OK", "この計画で進めて", "進めて", "お願いします"];
+
+/** 承認の言葉と比べる前に、前後から除く空白と句読点（Q-R-051・F8 の入出力）。 */
+const APPROVAL_EDGES = /^[\s。、.,!?]+|[\s。、.,!?]+$/gu;
+
+function approvalKey(text: string): string {
+  return text.normalize("NFKC").replace(APPROVAL_EDGES, "").toLowerCase();
+}
+
+/**
+ * 指示文が承認の言葉だけか（F8 の入出力・Q-R-051）。NFKC で正規化し、英字の大文字小文字を区別せず、
+ * 前後の空白と句読点を除いた後に、承認の言葉のどれかとちょうど同じかで決める。「OK、ただし〜」は承認でない。
+ */
+export function isApproval(text: string): boolean {
+  const key = approvalKey(text);
+  return APPROVAL_WORDS.some((word) => approvalKey(word) === key);
+}
 
 /** handleMention が何をしたか（テストとログのため）。 */
 export type MentionOutcome =
@@ -157,7 +182,7 @@ export const REPLIES = {
   approved: (n: number, planUrl: string) => `課題 #${n} の計画で作業を始めます <${planUrl}>`,
   /** F8: 承認の後に計画が変わった（決定表 21 行目）。 */
   planChanged: (planUrl: string) =>
-    `承認の後に計画が変わりました。計画を確かめて、もう一度「この計画で進めて」とメンションしてください <${planUrl}>`,
+    `承認の後に計画が変わりました。計画を確かめて、もう一度承認の言葉（「OK」など）だけを返信してください <${planUrl}>`,
 } as const;
 
 export const TITLE_PREFIX = "Slack からの依頼: ";
@@ -331,7 +356,18 @@ export class Receiver {
    * bot へのメンション 1 件を受け付ける。判定は await を挟まずに済ませ（同じ発言・動いている依頼の登録を含む）、
    * 同時に届いた発言でも、先に呼ばれたほうから順に決まる。
    */
-  async handleMention(event: MentionEvent): Promise<MentionOutcome> {
+  async handleMention(incoming: MentionEvent): Promise<MentionOutcome> {
+    let event: IncomingEvent = incoming;
+    if (event.via === "message") {
+      // 発言の知らせ: 人が書いた新しい発言だけを見る。bot へのメンションを含めばメンションとして受け、
+      // app_mention と同じ発言（チャンネルと時刻が同じ）は先に届いたほうだけが受ける（F8 の入出力・Issue #225）。
+      if (!NEW_MESSAGE_SUBTYPES.has(event.subtype) || event.user === undefined || event.user === "") return "通常返信の対象外";
+      if (event.user.toLowerCase() === this.settings.botUserId.toLowerCase()) return "通常返信の対象外";
+      if (!mentionsBot(event.text ?? "", this.settings.botUserId)) {
+        if (!this.ordinaryReplyTarget(event)) return "通常返信の対象外";
+        event = { ...event, source: "threadReply" };
+      }
+    }
     const tsMicros = slackTsMicros(event.ts);
     if (tsMicros === undefined || event.channel === undefined || event.channel === "" || event.user === undefined || event.user === "") {
       this.log(`反応しない（チャンネルの ID か発言した人か時刻が取れない）: channel=${event.channel ?? "?"} user=${event.user ?? "?"} ts=${event.ts}`);
@@ -361,8 +397,10 @@ export class Receiver {
       return "許可リストに無い";
     }
 
-    if (event.source === "threadReply") {
-      if (channel.mode !== "local" || event.threadTs === undefined || event.threadTs === event.ts || this.hasRequestRecord(channel, event.threadTs)) {
+    if (event.source === "threadReply" && event.threadTs !== undefined) {
+      // bot が依頼から立てた課題のスレッドでは、メンションの無い返信は何もしない（決定表 25 行目・Q-R-050）。
+      if (this.threadIssue(channel, event.threadTs) !== undefined || this.hasRequestRecord(channel, event.threadTs)) {
+        this.log(`メンションの無い返信なので何もしない（bot が依頼から立てたスレッド）: channel=${event.channel} thread=${event.threadTs} ts=${event.ts}`);
         return "通常返信の対象外";
       }
       return this.acceptReportThread(event, event.channel, event.user, key, channel, event.threadTs);
@@ -513,8 +551,21 @@ export class Receiver {
    *   ——続きの依頼を課題に書いている途中で止めたとき（F7-22）と同じ形（Q-D-108・#229）。仮の依頼は課題を持たないので、止める処理が読む間に打ち切ることは無い。
    * 紐づけ（同じ課題を先に紐づけたスレッドに決まる）は await を挟まずに決める。
    */
+  /**
+   * メンションの無い発言を報告スレッドの返信として見るか（決定表 25 行目）。スレッドの中・設定にある local のチャンネル・許可リストの人だけ。
+   * ほかは何も書かず、ログにも残さない（チャンネルの普段の発言ごとに行を足さない）。
+   */
+  private ordinaryReplyTarget(event: MentionEvent): boolean {
+    if (event.threadTs === undefined || event.threadTs === event.ts || event.channel === undefined) return false;
+    const channelId = event.channel.toLowerCase();
+    const channel = this.settings.channels.find((c) => c.id.toLowerCase() === channelId);
+    if (channel === undefined || channel.mode !== "local") return false;
+    const userId = (event.user ?? "").toLowerCase();
+    return this.settings.allowedUsers.some((u) => u.toLowerCase() === userId);
+  }
+
   private async acceptReportThread(
-    event: MentionEvent,
+    event: IncomingEvent,
     slackChannel: string,
     user: string,
     key: string,
@@ -527,6 +578,7 @@ export class Receiver {
     if (bound !== undefined) {
       if (bound.repo.toLowerCase() !== channel.repo.toLowerCase()) {
         this.log(`課題の無いスレッド（紐づけた課題の作業のリポジトリ ${bound.repo} が今の設定 ${channel.repo} と違う）: ${where}`);
+        if (event.source === "threadReply") return "通常返信の対象外";
         await this.reply(slackChannel, threadTs, REPLIES.noIssueThread);
         return "課題の無いスレッド";
       }
@@ -635,6 +687,7 @@ export class Receiver {
     const other = this.otherThread(channel, threadTs, target.repo, target.issue.number);
     if (other !== undefined) {
       release();
+      if (event.source === "threadReply") return this.quietElsewhere(where, target.issue.number);
       return this.replyElsewhere(slackChannel, threadTs, where, target.issue.number, other);
     }
     if (isBlank(text)) {
@@ -670,6 +723,7 @@ export class Receiver {
     const result = this.reportThreads.bind({ channel: channel.id, ts: threadTs, repo: target.repo, issue: target.issue });
     if (!result.bound) {
       release();
+      if (event.source === "threadReply") return this.quietElsewhere(where, target.issue.number);
       return this.replyElsewhere(slackChannel, threadTs, where, target.issue.number, { channel: result.other.channel, ts: result.other.ts });
     }
     const binding = this.reportThreads.find(channel.id, threadTs);
@@ -694,16 +748,11 @@ export class Receiver {
     first?: FirstInstruction,
   ): Promise<MentionOutcome> {
     const parent = { repo: binding.repo, issue: { number: binding.issue.number, url: binding.issue.url } };
-    const ordinaryReply = event.source === "threadReply";
-    const instruction = text.trim();
-    const explicitApproval = instruction.toUpperCase() === "OK" || instruction === APPROVE_PHRASE;
     if (binding.phase === "作業の後") {
-      if (ordinaryReply && explicitApproval) return "通常返信の対象外";
       this.log(`報告スレッドの作業の後の指示なので、続きの依頼として受ける: channel=${slackChannel} thread=${binding.ts} ts=${event.ts}`);
       return this.acceptFollowUp(event, slackChannel, user, key, channel, binding.ts, parent);
     }
-    const approve = ordinaryReply ? explicitApproval : text.includes(APPROVE_PHRASE);
-    const kind = approve ? "承認" : "計画の修正";
+    const kind = isApproval(text) ? "承認" : "計画の修正";
     return this.acceptFollowUp(event, slackChannel, user, key, channel, binding.ts, parent, kind, first);
   }
 
@@ -800,6 +849,12 @@ export class Receiver {
   }
 
   /** 何もせず「別のスレッドで扱っている」を返す（決定表 23 行目）。そのスレッドへのリンクを取れなければ、リンクを付けずに返す。 */
+  /** メンションの無い返信で、課題が別のスレッドに紐づいていた: 何も書かない（決定表 25 行目）。 */
+  private quietElsewhere(where: string, n: number): MentionOutcome {
+    this.log(`メンションの無い返信なので何もしない（課題 #${n} は別のスレッドで扱っている）: ${where}`);
+    return "通常返信の対象外";
+  }
+
   private async replyElsewhere(slackChannel: string, threadTs: string, where: string, n: number, other: { channel: string; ts: string }): Promise<MentionOutcome> {
     let link: string | undefined;
     try {

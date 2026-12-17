@@ -224,8 +224,7 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
     const reportThreads = await ReportThreadIndex.open(openFile(reportThreadsPath(deps.store.dir)), logger);
     // 受付の gh だけを別のプロセスグループで起こす（#89）。ほかの口（Slack・F2・F3・F5・依頼の記録）は botDeps のまま。
     const acceptDeps: Deps = { ...botDeps, github: createGitHub(ownGroup(proc)) };
-    const acceptSettings = { botUserId, allowedUsers: settings.allowedUsers, channels: settings.channels };
-    const rx = new Receiver(acceptDeps, acceptSettings, deps.clock.now(), logger, {
+    const rx = new Receiver(acceptDeps, { botUserId, allowedUsers: settings.allowedUsers, channels: settings.channels }, deps.clock.now(), logger, {
       threads,
       reportThreads,
       issueWritten: (request) => journal.working(request),
@@ -234,20 +233,12 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
         // 続きの依頼もスレッドの親に返すよう、F4 の写し（src/followup.ts）を使う。
         // F8: 計画の修正の結果のコメントが計画のコメントなら、受付が紐づけの記録に足す（今の計画になる）。
         // F8: 承認が Claude Code を起動できなければ、受付が報告スレッドを作業の前に戻す（F8-34）。
-        const binding = request.threadTs === undefined ? undefined : reportThreads.find(request.channel.id, request.threadTs);
-        const result = resultItemFromRequest(
+        const item = resultItemFromRequest(
           request,
           finish,
-          (r, comment) => {
-            receiver?.reportResult(r, comment);
-            if (binding !== undefined) return reportThreads.recordResult(binding.channel, binding.ts, comment.url);
-          },
+          (r, comment) => receiver?.reportResult(r, comment),
           (r) => receiver?.launchFailed(r),
         );
-        const item = binding === undefined ? result : {
-          ...result,
-          reportHistory: { approvedPlanUrl: binding.approved?.url, lastReportUrl: binding.lastReportUrl },
-        };
         resultItems.set(itemKey(item.channel.id, item.ts), item);
         void journal.working(request);
         limiter.start(worker, item);
@@ -262,16 +253,12 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
     // 7. Socket Mode でつなぐ。最初につながらなければ止まる。
     /** 受付の途中の依頼（止めるときに、課題を作り終えるのを待つ）。 */
     const accepting = new Set<Promise<unknown>>();
-    const handleIncoming = (event: Parameters<Receiver["handleMention"]>[0]) => {
+    const socket = new SocketMode({ http: deps.http, webSocket: deps.webSocket, clock: deps.clock, logger }, settings.appToken, (event) => {
       const handling = rx
         .handleMention(event)
         .catch((error: unknown) => logger.log(`依頼を受け付けられなかった: channel=${event.channel ?? "?"} ts=${event.ts}（${errorText(error)}）`));
       accepting.add(handling);
       void handling.finally(() => accepting.delete(handling));
-    };
-    const socket = new SocketMode({ http: deps.http, webSocket: deps.webSocket, clock: deps.clock, logger }, settings.appToken, handleIncoming, {
-      settings: acceptSettings,
-      onReply: (event) => handleIncoming({ ...event, source: "threadReply" }),
     });
     /** 受付の途中の依頼が終わるのを、STOP_ACCEPT_WAIT_MS まで待つ。待ちきれなければログに残す。 */
     const waitAccepting = async (): Promise<void> => {

@@ -3,7 +3,7 @@
 // ここの createRealWebSocket が作る（SLACKBOT_NO_REAL=1 のときは作ると投げる）。
 // トークンと Socket Mode の URL（接続の鍵を含む）は、ログにも例外の文にも出さない（原則 P-1）。
 import { channel as diagnosticsChannel } from "node:diagnostics_channel";
-import { isBlank, mentionsBot, slackTsMicros, type AcceptSettings, type MentionEvent, type Logger } from "./accept.js";
+import type { MentionEvent, Logger } from "./accept.js";
 import type { HttpClient, HttpResponse } from "./check.js";
 import { SlackApiError, type Clock, type SlackClient, type SlackMessage } from "./deps.js";
 import { NO_REAL_ENV, RealDepsForbiddenError } from "./real.js";
@@ -196,43 +196,30 @@ export function mentionFromEnvelope(envelope: Record<string, unknown>): MentionE
   return { channel: str(event.channel), user: str(event.user), text: str(event.text), ts: str(event.ts) ?? "", threadTs: str(event.thread_ts) };
 }
 
-export interface ThreadReplyEvent extends MentionEvent {
-  channel: string;
-  user: string;
-  text: string;
-  threadTs: string;
-}
-
-export interface ThreadReplySubscription {
-  settings: AcceptSettings;
-  onReply(event: ThreadReplyEvent): void;
-}
-
-function threadReplyFromEnvelope(envelope: Record<string, unknown>, settings: AcceptSettings): ThreadReplyEvent | undefined {
+/**
+ * Socket Mode の envelope から発言の知らせ（message.channels・message.groups）を写す（F8・Issue #225）。message でなければ undefined。
+ * 振り分け（スレッドの中か・許可リストか・種類）は受付（src/accept.ts）が決める。ここは形を写すだけ。
+ */
+export function messageFromEnvelope(envelope: Record<string, unknown>): MentionEvent | undefined {
   const payload = envelope.payload as Record<string, unknown> | undefined;
   const event = payload?.event as Record<string, unknown> | undefined;
-  if (event?.type !== "message" || (event.channel_type !== "group" && event.channel_type !== "channel")) return undefined;
-  if (event.subtype !== undefined || event.bot_id !== undefined || event.app_id !== undefined || event.hidden === true) return undefined;
-
-  const { channel, user, text, ts, thread_ts: threadTs } = event;
-  if (typeof channel !== "string" || typeof user !== "string" || typeof text !== "string" || isBlank(text)) return undefined;
-  if (typeof ts !== "string" || typeof threadTs !== "string") return undefined;
-  const postedAt = slackTsMicros(ts);
-  const parentAt = slackTsMicros(threadTs);
-  if (postedAt === undefined || parentAt === undefined || parentAt >= postedAt) return undefined;
-
-  const bot = settings.botUserId.toLowerCase();
-  const author = user.toLowerCase();
-  const channelId = channel.toLowerCase();
-  if (author === bot || mentionsBot(text, settings.botUserId)) return undefined;
-  if (!settings.allowedUsers.some((allowed) => allowed.toLowerCase() === author)) return undefined;
-  if (!settings.channels.some((registered) => registered.mode === "local" && registered.id.toLowerCase() === channelId)) return undefined;
-  return { channel, user, text, ts, threadTs };
+  if (event === undefined || event === null || event.type !== "message") return undefined;
+  if (event.channel_type !== "channel" && event.channel_type !== "group") return undefined;
+  const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+  return {
+    channel: str(event.channel),
+    user: str(event.user),
+    text: str(event.text),
+    ts: str(event.ts) ?? "",
+    threadTs: str(event.thread_ts),
+    via: "message",
+    subtype: str(event.subtype),
+  };
 }
 
 /**
  * Socket Mode の接続。apps.connections.open（アプリのトークン）で URL を取り、WebSocket を開き、hello でつながったとする。
- * events_api は envelope_id を送り返して受け取りを知らせ、app_mention なら onMention に渡す。
+ * events_api は envelope_id を送り返して受け取りを知らせ、app_mention と発言の知らせ（公開・非公開のチャンネル）なら onMention に渡す。
  * disconnect・閉じた・誤りのときは、待ち（1 秒から倍にして 30 秒まで）を置いてつなぎ直す。close を呼ぶまで続ける。
  */
 export class SocketMode {
@@ -247,7 +234,6 @@ export class SocketMode {
     private readonly deps: SocketModeDeps,
     private readonly appToken: string,
     private readonly onMention: (event: MentionEvent) => void,
-    private readonly threadReplies?: ThreadReplySubscription,
   ) {}
 
   private log(line: string): void {
@@ -385,13 +371,8 @@ export class SocketMode {
       }
     }
     if (envelope.type !== "events_api") return;
-    const mention = mentionFromEnvelope(envelope);
-    if (mention !== undefined) {
-      this.onMention(mention);
-    } else if (this.threadReplies !== undefined) {
-      const reply = threadReplyFromEnvelope(envelope, this.threadReplies.settings);
-      if (reply !== undefined) this.threadReplies.onReply(reply);
-    }
+    const event = mentionFromEnvelope(envelope) ?? messageFromEnvelope(envelope);
+    if (event !== undefined) this.onMention(event);
   }
 
   /** つなぎ直す。待ちは 1 秒から倍にして 30 秒まで。close されたら止める。 */

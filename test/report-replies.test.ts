@@ -1,3 +1,5 @@
+// F8 報告スレッドのメンションの無い返信（Issue #225）を、start の結線（Socket Mode の発言の知らせ → 受付 → claude -p → 結果の返信）を通して確かめる。
+// 受付の判定の細かいケースは test/f8.test.ts。
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PLAN_MARKER } from "../src/report-threads.js";
@@ -35,46 +37,33 @@ async function finishReport(w: World, bot: Bot, reports: { url: string; body: st
   await bot.waitFor(() => w.postsTo(CHANNEL, THREAD, "**作業結果**").some((post) => post.text.includes(url)), "元のスレッドに報告する", 1_000);
 }
 
-test("F9-4: 計画の修正と曖昧な指示は計画の範囲で処理し、OK で最新の計画を実行する", async (t) => {
+test("F8-42: Socket Mode の発言の知らせで届いたメンションの無い「OK」を、計画の修正の後の今の計画の承認として受け付け、チャンネルの作業フォルダで対応を頼む", async (t) => {
   const { w, bot, reports } = await setup(t);
   reply(w, "警告も計画に追加して", ts(2));
-  await bot.waitFor(() => w.claudeRuns.length === 1, "計画修正を依頼する");
+  await bot.waitFor(() => w.claudeRuns.length === 1, "計画の修正を頼む");
   assert.match(w.claudeRuns[0]!.options!.input!, /ファイル・文書は編集しない/);
   await finishReport(w, bot, reports, ts(2), resultUrl(101), `${PLAN_MARKER}\n警告とエラーを確認する`);
 
   reply(w, "OK って書けば実行されますか？", ts(3));
-  await bot.waitFor(() => w.claudeRuns.length === 2, "曖昧な返信を計画の範囲で扱う");
-  assert.match(w.claudeRuns[1]!.options!.input!, /依頼が曖昧で計画を直せないとき/);
+  await bot.waitFor(() => w.claudeRuns.length === 2, "承認の言葉だけでない返信は計画の修正");
+  assert.match(w.claudeRuns[1]!.options!.input!, /ファイル・文書は編集しない/);
   await finishReport(w, bot, reports, ts(3), resultUrl(102), "対象の警告を指定してください");
 
   reply(w, " OK ", ts(4));
-  await bot.waitFor(() => w.claudeRuns.length === 3, "承認した計画を実行する");
+  await bot.waitFor(() => w.claudeRuns.length === 3, "承認した計画で対応を頼む");
   const run = w.claudeRuns[2]!;
   assert.equal(run.options!.cwd, CH_A.workdir);
-  assert.ok(run.options!.input!.includes(`承認した計画 ${resultUrl(101)}`));
-  assert.ok(run.options!.input!.includes(`前回の報告を参照してください: ${resultUrl(102)}`));
+  assert.ok(run.options!.input!.includes(`承認した計画 ${resultUrl(101)}`), "質問のコメントは今の計画にしない");
   assert.equal(w.postsTo(CHANNEL, THREAD, "課題 #5 の計画で作業を始めます").length, 1);
-  assert.equal(w.issues.length, 0);
+  assert.equal(w.issues.length, 0, "新しい課題を立てない");
   await finishReport(w, bot, reports, ts(4), resultUrl(103), "警告は記録のみとする");
   assert.equal(await bot.stop(), 0);
 });
 
-test("F9-5: 通常返信の承認を再配送しても、作業の起動も承認コメントも 1 回", async (t) => {
-  const { w, bot } = await setup(t);
-  reply(w, "OK", ts(2));
-  reply(w, "OK", ts(2));
-  await bot.waitFor(() => w.claudeRuns.length === 1, "承認した計画を実行する");
-  reply(w, "OK", ts(2));
-  await bot.waitFor(() => bot.output().includes("同じ発言なので何も書かない"), "重複を無視する");
-  assert.deepEqual(w.comments.map((c) => [c.repo, c.number]), [[CH_A.repo, "5"]]);
-  assert.equal(w.claudeRuns.length, 1);
-  assert.equal(await bot.stop(), 0);
-});
-
-test("F9-6: 再起動後は新しい返信だけを実行し、承認した計画と前回の報告を参照する", async (t) => {
+test("F8-54: 承認の作業が結果を返した後に bot を起動し直すと、止めていたあいだの返信の送り直しには何もせず、起動後のメンションの無い返信を続きの依頼として同じ課題とスレッドに積む", async (t) => {
   const { w, bot, reports } = await setup(t);
   reply(w, "OK", ts(2));
-  await bot.waitFor(() => w.claudeRuns.length === 1, "承認した計画を実行する");
+  await bot.waitFor(() => w.claudeRuns.length === 1, "承認した計画で対応を頼む");
   await finishReport(w, bot, reports, ts(2), resultUrl(101), "確定した判断: 警告は記録のみとする");
   assert.equal(await bot.stop(), 0);
 
@@ -85,38 +74,28 @@ test("F9-6: 再起動後は新しい返信だけを実行し、承認した計�
   reply(w, "OK", ts(2));
   const correction = `${Number(ts(2).split(".")[0]) + 1}.000001`;
   reply(w, "記録に実行日時も追加して", correction);
-  await again.waitFor(() => w.claudeRuns.length === 2, "同じ課題で修正を実行する");
+  await again.waitFor(() => w.claudeRuns.length === 2, "続きの依頼で対応を頼む");
   const prompt = w.claudeRuns[1]!.options!.input!;
-  assert.ok(prompt.includes(`承認済みの計画と判断を確認してください: ${ISSUE}`));
-  assert.ok(prompt.includes(`前回の報告を参照してください: ${resultUrl(101)}`));
-  assert.match(prompt, /過去の依頼は履歴として参照し、再実行しない/);
-  assert.deepEqual(w.comments.map((c) => [c.repo, c.number]), [[CH_A.repo, "5"], [CH_A.repo, "5"]]);
+  assert.match(prompt, /続きの依頼のコメント/);
+  assert.ok(!prompt.includes(resultUrl(101)), "前の結果を頼み文に書き足さない（課題の履歴から読む）");
+  assert.deepEqual(w.comments.map((c) => [c.repo, c.number]), [[CH_A.repo, "5"], [CH_A.repo, "5"]], "同じ課題に積む");
   await finishReport(w, again, reports, correction, resultUrl(102), "実行日時を追加した");
   assert.equal(w.postsTo(CHANNEL, ts(2), "**作業結果**").length, 0);
   assert.equal(w.postsTo(CHANNEL, correction, "**作業結果**").length, 0);
   assert.equal(await again.stop(), 0);
 });
 
-test("F9-7: 報告スレッド以外の返信を実行せず、同じ Issue の別スレッドにも紐づけない", async (t) => {
-  const { w, bot, reports } = await setup(t);
+test("F8-51: 課題へのリンクの無いスレッドと、親投稿が bot へのメンションのスレッドへのメンションの無い返信には、何も書かない（start の結線）", async (t) => {
+  const { w, bot } = await setup(t);
   const unrelated = ts(10);
   const mentioned = ts(11);
-  const duplicate = ts(12);
   w.parentTexts.set(`${CHANNEL}:${unrelated}`, "通常の会話");
   w.parentTexts.set(`${CHANNEL}:${mentioned}`, `<@UBOT> ${ISSUE} を調べて`);
-  w.parentTexts.set(`${CHANNEL}:${duplicate}`, `重複した通知 ${ISSUE}`);
   reply(w, "OK", ts(20), unrelated);
   reply(w, "OK", ts(21), mentioned);
   await bot.waitFor(() => bot.output().includes("親投稿が bot へのメンション"), "対象外を判定する");
   assert.equal(w.postsTo(CHANNEL, unrelated).length + w.postsTo(CHANNEL, mentioned).length, 0);
   assert.equal(w.comments.length, 0);
-
-  reply(w, "OK", ts(22));
-  await bot.waitFor(() => w.claudeRuns.length === 1, "元のスレッドで作業を開始する");
-  await finishReport(w, bot, reports, ts(22), resultUrl(101), "完了した");
-  reply(w, "説明を追加して", ts(23), duplicate);
-  await bot.waitFor(() => w.postsTo(CHANNEL, duplicate).some((post) => post.text.includes("別のスレッドで扱っています")), "紐づけ済みのスレッドを案内する");
-  assert.equal(w.comments.length, 1);
-  assert.equal(w.claudeRuns.length, 1);
+  assert.equal(w.claudeRuns.length, 0);
   assert.equal(await bot.stop(), 0);
 });

@@ -45,7 +45,6 @@ export interface WorkItem {
    * 計画の修正は今の計画、承認は承認した計画。followUpCommentUrl はその指示のコメント。
    */
   readonly report?: ReportWork | undefined;
-  readonly reportHistory?: { approvedPlanUrl: string | undefined; lastReportUrl: string | undefined } | undefined;
   /** local の claude -p を止める指定（F5 の時間の上限。src/limit.ts が渡す）。 */
   readonly signal?: AbortSignal | undefined;
   /**
@@ -98,16 +97,6 @@ export function workPrompt(item: WorkItem): string {
           `作業のリポジトリ ${repo} の課題 #${n} に付いた続きの依頼のコメント ${item.followUpCommentUrl} を対応して、結果を課題にコメントしてください。`,
           `対応する範囲は、この続きの依頼のコメントだけです。この後に課題に付いた別の依頼のコメントには対応しないでください。`,
         ];
-  if (item.reportHistory !== undefined) {
-    const { approvedPlanUrl, lastReportUrl } = item.reportHistory;
-    if (approvedPlanUrl !== undefined && approvedPlanUrl !== item.report?.planUrl) {
-      lines.push(`承認済みの計画と判断を確認してください: ${approvedPlanUrl}`);
-    }
-    if (lastReportUrl !== undefined) {
-      lines.push(`同じ報告スレッドの前回の報告を参照してください: ${lastReportUrl}`);
-    }
-    lines.push("過去の依頼は履歴として参照し、再実行しないでください。今回の報告には、後続の作業に必要な確定済みの判断を含めてください。");
-  }
   lines.push(
     "作業フォルダの AGENTS.md が存在する場合は参照し、適用される作業ルールを確認してください。",
     ...resultFormatLines(marker),

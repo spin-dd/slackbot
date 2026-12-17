@@ -36,7 +36,7 @@ export function workItemFromRequest(
 export function resultItemFromRequest(
   request: AcceptedRequest,
   finish: (request: AcceptedRequest, state: RequestState) => void,
-  resultFound?: (request: AcceptedRequest, comment: IssueComment) => void | Promise<void>,
+  resultFound?: (request: AcceptedRequest, comment: IssueComment) => void,
   launchFailed?: (request: AcceptedRequest) => void,
 ): ResultItem {
   const item: ResultItem = { ...workItemFromRequest(request, finish, launchFailed), noticeDelivered: request.createdNoticeDelivered };

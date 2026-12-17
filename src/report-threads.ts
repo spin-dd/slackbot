@@ -51,7 +51,6 @@ export interface ReportThread {
   plans?: string[];
   /** 承認した計画（承認を受け付けた時点の今の計画）。 */
   approved?: Plan;
-  lastReportUrl?: string;
 }
 
 /** 記録のファイルの置き場所: 設定のフォルダ（~/.config/slackbot/）の中。 */
@@ -113,8 +112,7 @@ function isReportThread(x: unknown): x is ReportThread {
     typeof issue["number"] === "number" &&
     typeof issue["url"] === "string" &&
     (e["plans"] === undefined || (Array.isArray(e["plans"]) && e["plans"].every((u) => typeof u === "string"))) &&
-    (e["approved"] === undefined || isPlan(e["approved"])) &&
-    (e["lastReportUrl"] === undefined || typeof e["lastReportUrl"] === "string")
+    (e["approved"] === undefined || isPlan(e["approved"]))
   );
 }
 
@@ -242,15 +240,6 @@ export class ReportThreadIndex {
     if (e === undefined || e.phase === "作業の後") return;
     e.phase = "作業の後";
     this.save();
-  }
-
-  recordResult(channel: string, ts: string, url: string): Promise<void> {
-    const entry = this.entry(channel, ts);
-    if (entry !== undefined && entry.lastReportUrl !== url) {
-      entry.lastReportUrl = url;
-      this.save();
-    }
-    return this.saving;
   }
 
   /**

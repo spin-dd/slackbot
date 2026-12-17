@@ -18,7 +18,6 @@ bot には 2 つの形がある。どちらか、または両方を使う（別�
 | bot の目的、対応範囲、受け入れ条件 | [要求](docs/v1/requirements/requirements.md)・[範囲と原則](docs/v1/spec/scope.md) |
 | CLI のコマンド、設定の検査、終了コード | [CLI の仕様](docs/v1/spec/cli.md) |
 | Slack の依頼受付、Claude Code の実行、結果の返信 | [PC の仕様](docs/v1/spec/request.md)・[クラウドの仕様](docs/v1/spec/cloud.md) |
-| メンションなしで報告スレッドに指示する | [通常返信の仕様](docs/v2/spec/report-replies.md) |
 | 依頼を処理する条件、仕様の質問と回答 | [決定表](docs/v1/shared/decision_table.csv)・[Q&A](docs/v1/shared/qa.csv) |
 
 ## 目次
@@ -36,8 +35,6 @@ bot には 2 つの形がある。どちらか、または両方を使う（別�
 - [危ないことの確かめ](#危ないことの確かめ)
 
 ## 用語
-
-以下は v1 の用語表。報告スレッドの通常返信は [通常返信の仕様](docs/v2/spec/report-replies.md) を参照。
 
 この README の言葉は次の意味で使う（仕様の用語集 `docs/v1/shared/glossary.csv` と同じ）。
 
@@ -163,8 +160,9 @@ npx github:spin-dd/slackbot init
 
 1. <https://api.slack.com/apps> を開き、「Create New App」→「From an app manifest」を選ぶ。
 2. 使うワークスペースを選び、「YAML」のタブにリポジトリの [`slack-manifest.yml`](slack-manifest.yml) の中身を貼って「Next」→「Create」を押す。
-   PC 用アプリは Socket Mode で `app_mention`・`message.channels`・`message.groups` を購読する。`channels:history` と `groups:history` は、公開・非公開チャンネルのメッセージの購読と、報告スレッドの親投稿の取得に必要となる。
-   既存の PC 用アプリでは「App Manifest」で購読イベントを更新し、必要なスコープを追加する。スコープを追加した場合は「Install App」からワークスペースに再インストールする。
+   Socket Mode で `app_mention`（bot へのメンション）と発言の知らせ `message.channels`（公開のチャンネル）・`message.groups`（非公開のチャンネル）を受け、bot の権限が `app_mentions:read`・`chat:write`・`channels:read`・`groups:read`・`channels:history`・`groups:history` だけのアプリができる。
+   発言の知らせは、定期処理の報告スレッドでメンションの無い返信を受けるのに使う。`channels:history`・`groups:history` は、その発言の知らせを受けるのと、報告スレッドの親投稿を読むのに使う（実行の方法が `local` のチャンネルだけ）。
+   前の版の manifest でアプリを作ってあれば、manifest を貼り直してアプリを入れ直す（下の 4 の「Install App」）。
 3. アプリのトークンを取る: 左の「Basic Information」→「App-Level Tokens」→「Generate Token and Scopes」で、名前を付け、スコープに `connections:write` を足して「Generate」を押す。
    出た `xapp-` で始まる値を、`~/.config/slackbot/.env` の `SLACK_APP_TOKEN` に書く。
 4. bot のトークンを取る: 左の「Install App」→「Install to <ワークスペース>」→「許可する」を押す。
@@ -284,10 +282,6 @@ channels:
 - 既存の Issue の報告スレッドを使用する場合は、[PC の形の導入](#pc-の形の導入)の手順に沿って同じ Slack アプリに履歴の権限を追加し、再承認する。
 - クラウドの形では、受付を更新する場合に更新後のパッケージで `spin-slackbot cloud deploy` を実行する。
 
-## 報告スレッドで指示する
-
-登録済みの `local` チャンネルの報告スレッドでは、許可リストの本人がメンションなしで計画の修正を依頼できる。準備ができたら `OK` または `この計画で進めて` と返信する。作業開始後の修正指示も同じスレッドに返信する。結果は元の Issue とスレッドに記録される。 [通常返信の仕様](docs/v2/spec/report-replies.md)
-
 ## ハーネスの書き方の例
 
 作業のしかたと許す操作は、作業のリポジトリに置いたハーネスで決まる。bot は権限を広げる指定を渡さない。
@@ -352,7 +346,7 @@ channels:
 - **チームで使うなら、API キーかチームの契約を使う。**
 - **月額契約のトークン（`CLAUDE_CODE_OAUTH_TOKEN`）を GitHub に登録するときも同じ**で、依頼できる人を本人 1 人にし、本人のために使う範囲にとどめる。
 - **結果の要約で伏せられるのは、bot が知っている値（bot の設定のトークン・鍵など）だけである。** 作業のリポジトリやほかの場所の秘密は、bot が知らないので伏せられない。秘密を課題に書かせないよう、ハーネスで決めておく。
-- **確認事項への返事や続きの依頼は、スレッドで bot にメンションして書く。** メンションの無い発言は何も起こさない。
+- **確認事項への返事や続きの依頼は、bot が依頼から立てた課題のスレッドでは bot にメンションして書く。** そこではメンションの無い発言は何も起こさない（報告スレッドは下の項目）。
 - **bot が止まっている間の依頼は拾わない。** 動かし直した後に、もう一度依頼し直す。
 - **同じチャンネル（クラウドの形では同じ課題）で依頼が動いているあいだの依頼は断られる。** 終わってから依頼し直す。
 - **workflow の時間の上限は 60 分より短くする。** 受付は作業を頼んでから 60 分で作業の終わりを待つのをやめ、失敗にする。
@@ -363,6 +357,9 @@ channels:
 - **報告スレッドの親投稿は、課題の URL（`https://github.com/<owner>/<name>/issues/<番号>`）を本文にちょうど 1 つ書く。** blocks・添付・展開されたプレビューのリンクは数えない。
   本文のリンクは `<URL>` でも `<URL|表示の文字>` でもよく（表示の文字の中の URL は数えない）、URL の後ろの `#…`・`?…` と owner・name の大文字小文字は問わない。親投稿が bot へのメンション（依頼）のスレッドは報告スレッドにならない。
 - **計画の修正のあいだの文書の書き換えは bot が止めない。** bot は頼み文で文書を編集しないよう頼むだけなので、止めたいなら作業のリポジトリのハーネスの権限の設定で拒む。
+- **報告スレッドでは、メンションの無い返信も指示になる。** 許可リストの人の返信は、bot 宛てでないメモやほかの人への返事も指示として扱われる。
+- **報告スレッドのメンションの無い返信を使うには、PC の形の Slack のアプリに発言の知らせ `message.channels`・`message.groups` を足す。** 足していなければ、メンションの付いた返信だけが今までどおり動く。
+- **承認の言葉は「OK」「この計画で進めて」「進めて」「お願いします」の 4 つ。** 前後の空白と句読点は除いて比べ、ほかの文を足すと（「OK、ただしテストも足して」など）計画の修正の依頼になる。
 
 ### 実行の方法ごとの違い
 

@@ -2,7 +2,7 @@
 // 形は Slack の資料（chat.postMessage・Socket Mode の hello・events_api・disconnect）に当てたもの（本物での見え方は未証明。計画の「未証明」）。
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AcceptSettings, MentionEvent } from "../src/accept.js";
+import type { MentionEvent } from "../src/accept.js";
 import type { HttpClient, HttpRequest, HttpResponse } from "../src/check.js";
 import { SlackApiError, isSlackRefusal } from "../src/deps.js";
 import { channel } from "node:diagnostics_channel";
@@ -15,7 +15,6 @@ import {
   watchPings,
   type SocketConnection,
   type SocketHandlers,
-  type ThreadReplyEvent,
 } from "../src/slack-real.js";
 import { ManualClock, settle } from "./limit-fakes.js";
 
@@ -115,7 +114,7 @@ class FakeSockets {
   }
 }
 
-function socketMode(opts: { appReply?: (n: number) => HttpResponse; replySettings?: AcceptSettings } = {}) {
+function socketMode(opts: { appReply?: (n: number) => HttpResponse } = {}) {
   let n = 0;
   const http = new FakeHttp(() => {
     n += 1;
@@ -125,14 +124,8 @@ function socketMode(opts: { appReply?: (n: number) => HttpResponse; replySetting
   const clock = new ManualClock(new Date("2026-01-01T00:00:00Z"));
   const logs: string[] = [];
   const mentions: MentionEvent[] = [];
-  const replies: ThreadReplyEvent[] = [];
-  const mode = new SocketMode(
-    { http, webSocket: sockets.factory, clock, logger: { log: (l) => logs.push(l) } },
-    APP,
-    (e) => mentions.push(e),
-    opts.replySettings && { settings: opts.replySettings, onReply: (e) => replies.push(e) },
-  );
-  return { http, sockets, clock, logs, mentions, replies, mode };
+  const mode = new SocketMode({ http, webSocket: sockets.factory, clock, logger: { log: (l) => logs.push(l) } }, APP, (e) => mentions.push(e));
+  return { http, sockets, clock, logs, mentions, mode };
 }
 
 test("Socket Mode: アプリのトークンで apps.connections.open を呼び、hello でつながる。events_api は受け取りを知らせ、app_mention を渡す", async () => {
@@ -155,16 +148,7 @@ test("Socket Mode: アプリのトークンで apps.connections.open を呼び�
   s.mode.close();
 });
 
-const replySettings: AcceptSettings = {
-  botUserId: "UBOT",
-  allowedUsers: ["u-owner", "UBOT"],
-  channels: [
-    { id: "g-private", mode: "local", repo: "example/private", workdir: "/private-project" },
-    { id: "C-PUBLIC", mode: "local", repo: "example/public", workdir: "/public-project" },
-    { id: "C-CLOUD", mode: "cloud", repo: "example/cloud", workdir: "/cloud-project" },
-  ],
-};
-const privateReply = {
+const threadReply = {
   type: "message",
   channel_type: "group",
   channel: "G-PRIVATE",
@@ -178,52 +162,34 @@ function deliverEvent(sockets: FakeSockets, envelopeId: string, event: object): 
   sockets.last().handlers.message(JSON.stringify({ type: "events_api", envelope_id: envelopeId, payload: { event } }));
 }
 
-test("F9-1: 登録済みの公開・非公開の local チャンネルで本人の通常返信を受信する", async () => {
-  const s = socketMode({ replySettings });
+test("F8-41: Socket Mode は公開・非公開のチャンネルの発言の知らせを受け取りを知らせて受付に渡し、振り分けは受付に任せる（DM は渡さない）", async () => {
+  const s = socketMode();
   assert.equal(await s.mode.connect(), "つながった");
-  deliverEvent(s.sockets, "private", privateReply);
-  deliverEvent(s.sockets, "public", { ...privateReply, channel: "C-PUBLIC", channel_type: "channel" });
-  const reply = { channel: "G-PRIVATE", user: "U-OWNER", text: privateReply.text, ts: privateReply.ts, threadTs: privateReply.thread_ts };
-  assert.deepEqual(s.replies, [reply, { ...reply, channel: "C-PUBLIC" }]);
-  assert.deepEqual(s.mentions, []);
-  assert.deepEqual(s.sockets.last().sent.map((text) => JSON.parse(text)), [{ envelope_id: "private" }, { envelope_id: "public" }]);
+  deliverEvent(s.sockets, "private", threadReply);
+  deliverEvent(s.sockets, "public", { ...threadReply, channel: "C-PUBLIC", channel_type: "channel", subtype: "file_share" });
+  deliverEvent(s.sockets, "changed", { type: "message", channel_type: "channel", channel: "C-PUBLIC", subtype: "message_changed", ts: "1797485000.000002" });
+  deliverEvent(s.sockets, "dm", { ...threadReply, channel_type: "im" });
+  const reply = { channel: "G-PRIVATE", user: "U-OWNER", text: threadReply.text, ts: threadReply.ts, threadTs: threadReply.thread_ts, via: "message", subtype: undefined };
+  assert.deepEqual(s.mentions, [
+    reply,
+    { ...reply, channel: "C-PUBLIC", subtype: "file_share" },
+    { channel: "C-PUBLIC", user: undefined, text: undefined, ts: "1797485000.000002", threadTs: undefined, via: "message", subtype: "message_changed" },
+  ]);
+  assert.deepEqual(
+    s.sockets.last().sent.map((text) => JSON.parse(text)),
+    ["private", "public", "changed", "dm"].map((id) => ({ envelope_id: id })),
+  );
   s.mode.close();
 });
 
-test("F9-2: 指示の対象外のメッセージも ACK し、通常返信としては受け付けない", async () => {
-  const s = socketMode({ replySettings });
+test("F8-46: メンションの付いた返信の発言の知らせと app_mention は、どちらも受付に渡す（同じ発言の 1 回だけの受け付けは受付が決める）", async () => {
+  const s = socketMode();
   assert.equal(await s.mode.connect(), "つながった");
-  const ignored = {
-    topLevel: { thread_ts: undefined },
-    parent: { thread_ts: privateReply.ts },
-    invalidTimestamp: { thread_ts: "bad-timestamp" },
-    unlistedMember: { user: "U-OTHER" },
-    cloudChannel: { channel: "C-CLOUD", channel_type: "channel" },
-    unregisteredChannel: { channel: "G-OTHER" },
-    directMessage: { channel_type: "im" },
-    botWithUser: { bot_id: "B-OTHER" },
-    botSelf: { user: "UBOT" },
-    changed: { subtype: "message_changed" },
-    deleted: { subtype: "message_deleted" },
-    broadcast: { subtype: "thread_broadcast" },
-    missingText: { text: undefined },
-  };
-  for (const [id, change] of Object.entries(ignored)) deliverEvent(s.sockets, id, { ...privateReply, ...change });
-  assert.deepEqual(s.replies, []);
-  assert.deepEqual(s.mentions, []);
-  assert.deepEqual(s.sockets.last().sent.map((text) => JSON.parse(text)), Object.keys(ignored).map((id) => ({ envelope_id: id })));
-  s.mode.close();
-});
-
-test("F9-3: 同じメンション付き返信の message と app_mention は app_mention の経路だけで処理する", async () => {
-  const s = socketMode({ replySettings });
-  assert.equal(await s.mode.connect(), "つながった");
-  const text = "<@UBOT> この計画で進めて";
-  const message = { ...privateReply, text };
-  deliverEvent(s.sockets, "message", message);
-  deliverEvent(s.sockets, "mention", { ...message, type: "app_mention" });
-  assert.deepEqual(s.replies, []);
-  assert.deepEqual(s.mentions, [{ channel: message.channel, user: message.user, text, ts: message.ts, threadTs: message.thread_ts }]);
+  const text = "<@UBOT> OK";
+  deliverEvent(s.sockets, "message", { ...threadReply, text });
+  deliverEvent(s.sockets, "mention", { ...threadReply, text, type: "app_mention" });
+  const base = { channel: threadReply.channel, user: threadReply.user, text, ts: threadReply.ts, threadTs: threadReply.thread_ts };
+  assert.deepEqual(s.mentions, [{ ...base, via: "message", subtype: undefined }, base]);
   s.mode.close();
 });
 
