@@ -118,7 +118,9 @@ BLOCKED: なし（どの受入基準もテストで証明できる。本物の�
   2. 変異「クラウドの形のオフライン診断で `SLACK_APP_TOKEN` を通ったとして名指す」（`src/check.ts` の GITHUB_TOKEN の確かめの後ろに `pass("SLACK_APP_TOKEN")`）をリポジトリの外の写し（`git archive <rev>`）に入れて `npm test`（run-serial 越し）: c06bc2b → C4-30 は緑のまま（落ちたのは C4-22 と仕様に無い C4-36）、0e3db7b → C4-30 が赤（と C4-22）。
 - `npm run verify`（0e3db7b の木。run-serial 越し）: 緑（tests 751・pass 751・fail 0・smoke:pack・smoke:git 緑）。初回は worktree に node_modules が無く受付の型の 4 本が `tsc` を見つけられずに落ちた——`npm ci --ignore-scripts` の後に回し直して緑（環境の不足で、不安定なテストではない）。
 - 文書（受入基準 D）: 9b540b5 の README・docs/INSTALL.md の変更は CLAUDE.md→AGENTS.md の言い換え・用語の表・update の節・manifest の権限で、オフライン診断の書きぶりに触れていない。
-- 当て直し（Verifier 1 回）: 下の「当て直しの結果」に書く。
+- 当て直し（Verifier 1 回。dev-loop:dev-loop-verifier・sonnet）: 起点 c06bc2b → 終点 0e3db7b に当てた。報告: `/private/tmp/claude-503/s/576889961213/scratchpad/gate-216-redo-1-20261217T062134Z.md`（終わりの印つき）。
+  結果: 反証 1 件（下の採否の表の RD-1。直すに入らない）。陽性対照 2 つを走らせ直して同じ結果（c06bc2b で赤・0e3db7b で緑）、0e3db7b の `npm test` 751 pass・0 fail、A1 を満たすと判定。`git status --porcelain` は前後とも空。
+  → absent-lines.md の 3 の条件（陽性対照が起点で赤・終点で緑／当て直しが走らせ直して満たすと判定／直すに入る指摘が 0 件）をすべて満たす。A1 は `満たす`。マージ前の判断には残らない（確認の Issue・フォローアップは立たない）。
 
 ```dev-loop-gates
 周の base: fef53bd9182bd23b4329035a74144e92e217f411
@@ -127,6 +129,7 @@ BLOCKED: なし（どの受入基準もテストで証明できる。本物の�
 関門: Verifier 2 9637f44ddcd9945e3bbacc76e6d7ced23c37cdee 反証=0
 関門: /code-review 2 9637f44ddcd9945e3bbacc76e6d7ced23c37cdee 指摘=3
 関門: 狭いパス 該当なし
+関門: 当て直し c06bc2b8314fc9d8a35f19f92da50d7c06cba8b0 0e3db7ba5a163d33fcabc092e775ec2b7de533d0 反証=1
 受入基準: A1 満たす
 受入基準: A2 満たす
 受入基準: A3 満たす
@@ -173,10 +176,16 @@ BLOCKED: なし（どの受入基準もテストで証明できる。本物の�
 | CR2-2: 計画の交絡の記述「C4-24 の 1 本目は直し方の assert で赤」が誤り（detail の assert） | 示せる（base の check.ts で HEAD のテストの assert の文） | 無し（周の記録） | 残課題（計画の記述は直した） |
 | CR2-3: C4-34 の外のパッケージの数え方が `import "pkg"`・`require(`・src/ の下のフォルダを見ない | 示せない（今の src/ にその形もフォルダも無い。将来の形） | 無し | 残課題 |
 
+### 当て直しの採否（直す線: 既定。振り分けは found-lines.md）
+
+| 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- |
+| RD-1: C4-30 の「アプリのトークンを名指さない」は文字列 `SLACK_APP_TOKEN` の有無だけを見るので、別の呼び名（`Slack アプリのトークン`）で名指す変異 M3 では C4-30 が緑のまま（C4-22 の項目の並びの deep-equal が赤にするのでスイートでは捕まる） | 示せる（Verifier の M3。0e3db7b で C4-22 だけ赤） | 無し（スイートでは赤になる。消した C4-36 の assert と同じ強さで、この周の後退ではない） | 残課題（振り分け: 記録だけ——受入基準を破らない・利用者に見える誤りでない・後退でない） |
 
 ## 経験の還元
 
 - 効いた行: R-04（/code-review 1 パス目が、計画の「順は問わない」をどのテストも走らせないことを当てて示した——CR1）
 - 効いた行: R-05（/code-review 2 パス目が、外に届く git の呼び出しを足す変異が緑のままと示した——CR2-1）
+- 効いた行: なし（当て直しの RD-1 は差し込みの狭いパスの「変異はあなたが設計」から出た——台帳の行に当たるかは確かめていない）
 - この周の起票: 0 件
 - マージ: 子はマージしない（`マージの反映:` の宣言が無く、main へのマージは配布にあたる。手順 7 は親の受け持ち）
