@@ -140,3 +140,10 @@
 - 焼き戻す学びなし。
 - 効いた行: なし
 - この周の起票: 1 件（仕様の穴の確認の Issue #239）
+
+## マージの直前の取り込み
+
+- 2026-12-17: 親（cruise #217）の依頼（印 2026-12-17T06:53:30Z）。origin/main（c8bdcaa。#241 で D1-4 の赤を直した）を merge した（29734b6）。取り込んだのは README.md と .claude/plans/issue-240.md だけで、衝突なし。
+- 番号・名前のぶつかり: qa.csv の Q-D の番号の重複なし（Q-D-108 は 1 行）。テストの名前の重複なし。
+- 当て直した base: c8bdcaa3defe2dc11f6852ee9ef4fbebfda79cbb。
+- 軽い検査（run-serial 越し）: npm run typecheck 緑・npm test 752 件すべて ok（D1-4 も ok）。
