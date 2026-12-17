@@ -781,3 +781,13 @@ test("F3-17: P-S: 任意の本文の要約は、仕様の文のままの参照�
     for (const item of got) assert.ok(item.startsWith("- ") && !/^\p{White_Space}|\p{White_Space}$/u.test(item), JSON.stringify(item));
   }
 });
+
+test("F3-35: `### 結果の要約` の後に「- A」「  - A1」（字下げした入れ子）「* B」の行があれば、要約は「A」「A1」の 2 項目で、「* B」の行で写すのを終える", async () => {
+  const b = body("結果です", SUMMARY_MARK, "- A", "  - A1", "* B", "- C", MARKER);
+  assert.deepEqual(summaryLines(b), ["- A", "- A1"]);
+  const { slack, returner } = setup(() => commentsOut([{ body: b, url: URL1 }]));
+  await returner.poll(makeItem());
+  assert.equal(slack.posted[0]!.text, `${HEAD1}\n\n- A\n- A1`);
+  // `1. ` で始まる行でも終える。
+  assert.deepEqual(summaryLines(body(SUMMARY_MARK, "- A", "1. B", "- C")), ["- A"]);
+});
