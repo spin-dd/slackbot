@@ -380,6 +380,8 @@ test("F8-38: 課題の URL は、owner と name の大文字小文字・後ろ�
   // 表示の文字だけに課題の URL があるリンクは数えない（URL の部分を読む）。
   assert.deepEqual(issueLinks("<https://example.com/a|https://github.com/owner/repo/issues/5>", "owner/repo"), []);
   assert.deepEqual(issueLinks("<https://example.com/a|https://github.com/owner/repo/issues/5> と <https://github.com/owner/repo/issues/6>", "owner/repo"), [6]);
+  // 表示の文字に `|` があっても、最初の `|` までが URL の部分（2 つ目の `|` の後ろの URL は表示の文字で、数えない）。
+  assert.deepEqual(issueLinks("<https://github.com/owner/repo/issues/5|a|https://github.com/owner/repo/issues/6>", "owner/repo"), [5]);
   // 番号の続き・パスの続きは別の URL（数えない）。
   assert.deepEqual(issueLinks("https://github.com/owner/repo/issues/5/x <https://github.com/owner/repo/issues/5a>", "owner/repo"), []);
 });
@@ -430,6 +432,16 @@ test("F8-40: 親投稿が bot へのメンションで依頼文に課題 #5 の 
   assert.equal(again.reportThreads.findByIssue("o/b", N), undefined);
   assert.deepEqual(again.started, []);
   assert.ok(!again.receiver.requests().some((r) => r.state === "失敗した"));
+});
+
+test("F8-40: 親投稿のメンションが bot でない人（<@U2>・bot の ID を接頭辞に持つ <@UBOT2>）だけなら、bot へのメンションと見ず、課題の URL が 1 つなら報告スレッドとして受け付ける", async () => {
+  for (const mention of ["<@U2>", "<@UBOT2>", "<@UBOT2|bot2>"]) {
+    const t = await setup();
+    const threadTs = freshTs();
+    parent(t.slack, threadTs, `${mention} 見て ${LINK_N}`);
+    assert.equal(await t.receiver.handleMention(inThread(threadTs, "<@UBOT> 計画を直して")), "計画の修正を書いた", mention);
+    assert.equal(t.reportThreads.find("C0B", threadTs)?.issue.number, N, mention);
+  }
 });
 
 test("F8-40: 依頼の記録もスレッドの記録も無いスレッドで、親投稿が <@ubot|slackbot> の形（小文字・表示名つき）の bot へのメンションなら、依頼文に課題の URL が 1 つあっても報告スレッドとしない", async () => {

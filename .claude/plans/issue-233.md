@@ -76,11 +76,15 @@ BLOCKED: なし（#227 の probe は偽物の Deps の probe——#227 の本文
 - 陽性対照（著者）: 周の base の `src/accept.ts`・`src/report-threads.ts`・`README.md` に、この周のテストを当てて（リポジトリの外の写し）F8-37・F8-38（例のテスト）・F8-40 の 2 本・D1-4 が赤。F8-40 の 1 本目は「計画の修正を書いた」（#227 の再現）。F8-28・F8-33・F8-39・F8-18（channel_not_found）は base でも緑（既に守られていた振る舞いを固定するテスト）。HEAD 0c79769 で `npm run verify` 緑（テスト 761 件）。
 - 1 パス目: Verifier（`dev-loop:dev-loop-verifier`・sonnet・終点 0c79769・報告のファイル `/private/tmp/claude-503/s/834205925385/scratchpad/gate-233-verifier-1-20261217T071444Z.md`）反証 0 件。`/code-review`（high・終点 0c79769・報告のファイル `/private/tmp/claude-503/s/834205925385/scratchpad/gate-233-code-review-1-20261217T071444Z.md`）指摘 4 件（pre_existing 1・nit 3）。採否は「1 パス目の採否の表」。
 - 割り目（手順 6 の 2 パス目の前）: 割らない（cruise の周）。残っているのは Verifier 2 パス目と `/code-review` 2 パス目の両方。
+- 2 パス目: Verifier（sonnet・終点 f110815・報告のファイル `/private/tmp/claude-503/s/834205925385/scratchpad/gate-233-verifier-2-20261217T072100Z.md`）反証 0 件（テストの穴の弱い指摘 2 件）。`/code-review`（high・対象のブランチを明示・終点 f110815・報告のファイル `/private/tmp/claude-503/s/834205925385/scratchpad/gate-233-code-review-2-20261217T072100Z.md`）指摘 5 件（pre_existing 2・nit 3）。採否は「2 パス目の採否の表」。
+- 狭いパスの起点: f110815（2 パス目の指摘対応を始める直前）。終点は指摘対応のコミット（下の記録）。著者の変異（リポジトリの外の写し）: `mentionsBot` を接頭辞で当てる（`(?:\|…)?>` を外す）→ 新しい F8-40（`<@U2>`・`<@UBOT2>`）が赤。`LINK_LABEL` の表示を `[^<>|]*` に狭める → F8-38 の例のテストが赤。
 
 ```dev-loop-gates
 周の base: 7d074b397abbcd0fccd31a2a5b310bcd726ea3f9
 関門: Verifier 1 0c79769 反証=0
 関門: /code-review 1 0c79769 指摘=4
+関門: Verifier 2 f110815 反証=0
+関門: /code-review 2 f110815 指摘=5
 マージの反映: なし
 ```
 
@@ -98,3 +102,14 @@ BLOCKED: なし（#227 の probe は偽物の Deps の probe——#227 の本文
 | CR1-3 `Number(m[3])` は 2^53 を超える番号を丸める | 示せない（現実の課題の番号では起きない。base からある） | なし | 捨てる |
 | CR1-4 missing_scope のログはメンションのたびに 1 行 | 仕様 F8 の「ログに 1 行残す」はメンションごと（受け付けの順の 4 番目の 1 回の処理）と読む | なし | 捨てる（仕様どおり） |
 | CR1-0 1 回目の起動が main の #229 の差分（7d074b3）を見て出した 4 件 | この周の差分ではない | なし | 記録だけ（#229 の周の関門が見た範囲。この周の指摘に数えない） |
+
+### 2 パス目の採否の表（Verifier 反証 0 件・弱い指摘 2 件・/code-review 指摘 5 件。直す線: 既定）
+
+| 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- |
+| V2-1・CR2-5 bot の ID を接頭辞に持つ ID（`<@UBOT2>`）・ほかの人へのメンションを固定するテストが無い（接頭辞で当てる変異が素通り） | 示せる（変異が素通り。実装は正しい） | A2（メンションの書き方の経路のテストの穴） | 直す（`<@U2>`・`<@UBOT2>`・`<@UBOT2\|bot2>` の親投稿は報告スレッドになる F8-40 のテストを足した） |
+| V2-2 表示の文字に `\|` を含む例が無い（`LINK_LABEL` の表示を狭める変異が素通り） | 示せる | A4（例のテストの入力の空間の穴） | 直す（`<URL5\|a\|URL6>` が [5] の例を足した） |
+| CR2-1 `requestText` は `<@BOT\|名前>` を外さない | CR1-1 と同じ | なし | 記録だけ（CR1-1） |
+| CR2-2 仕様は契約の正に `conversations.replies` を挙げるが、`readMessage` は `conversations.history` を呼ぶ | 示せない（どちらも同じ history の権限で、親投稿を 1 件読む用途で同じ応え。base から在る——F8-15 のテストが history を固定している。後退ではない） | なし（受入基準の外） | 記録だけ（pre_existing。仕様の挙げ方と実装の呼び方の差） |
+| CR2-3 新しい「F8-18: … channel_not_found」は仕様の F8-18 の行の入力でない | base の慣習（「親投稿を読めない」のテストに F8-18 を付ける）に従った | A1（弱い） | 捨てる（base の慣習のまま。F8-18 の名前付けの見直しは別） |
+| CR2-4 missing_scope のログは足りない権限が片方でも両方を出す | 仕様は「権限が無いことをログに 1 行」だけ | なし | 捨てる |
