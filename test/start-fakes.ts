@@ -163,6 +163,8 @@ export class World {
   failPost: (post: Post) => boolean = () => false;
   /** スレッドの親投稿の本文（チャンネルの ID・発言の時刻 → 本文。F8）。無い発言は空の本文として返す（課題へのリンクの無い親投稿）。 */
   readonly parentTexts = new Map<string, string>();
+  /** conversations.history（親投稿を読む）を応える前に待たせる（undefined を返せば待たせない）。報告スレッドの親投稿を読む間に止める場面（#229）。 */
+  slackReadGate: (() => Promise<void> | undefined) | undefined;
   readonly posts: Post[] = [];
   readonly failedPosts: Post[] = [];
   readonly httpCalls: { bot: Bot; req: HttpRequest }[] = [];
@@ -264,6 +266,8 @@ export class World {
         this.nextSocket += 1;
         return json(200, { ok: true, url: `wss://wss-fake.slack.com/link/?ticket=t${this.nextSocket}` });
       case "conversations.history": {
+        const gate = this.slackReadGate?.();
+        if (gate !== undefined) await gate;
         const ts = form.get("latest") ?? "";
         return json(200, { ok: true, messages: [{ ts, text: this.parentTexts.get(`${form.get("channel")}:${ts}`) ?? "" }] });
       }

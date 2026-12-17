@@ -20,6 +20,7 @@ import {
   World,
   channelsYml,
   envWith,
+  ok,
   ts,
   type Bot,
 } from "./start-fakes.js";
@@ -697,6 +698,41 @@ test("F7-22: 続きの依頼を課題に書いている途中に Ctrl-C で止�
   assert.equal(await third.stop(), 0);
   assert.equal(abortedPosts(w, A, 1).length, before.posts + 1, "次の起動でも書き直さない");
   assert.equal(abortedComments(w, "octo/one", 1).length, before.comments + 1);
+});
+
+test("F7-22: （報告スレッド）紐づいていない報告スレッドの最初の指示で親投稿を読む間に Ctrl-C で止めると、読み終えて紐づけ、計画の修正のコメントが付くのを待ってから止まり、スレッドと課題に「打ち切った」が 1 回ずつ（#229・Q-D-108）", async (t) => {
+  const { w, bot } = await startRunning(t);
+  // 定期処理が書いた親投稿（課題 #5 へのリンクが 1 つ）のスレッド。今の計画は課題の本文。
+  w.parentTexts.set(`${A}:${ts(1)}`, "毎朝の点検 https://github.com/octo/one/issues/5");
+  w.ghView = () => ok(JSON.stringify({ body: "計画: 依存を上げる", comments: [] }));
+  let read!: () => void;
+  let gated = false;
+  w.slackReadGate = () => {
+    if (gated) return undefined;
+    gated = true;
+    return new Promise<void>((resolve) => (read = resolve));
+  };
+  w.mention({ channel: A, ts: ts(2), thread_ts: ts(1), text: "<@UBOT> ここを計画に追加して" });
+  await bot.waitFor(() => gated, "親投稿を読みはじめる");
+  bot.terminalSignal("SIGINT");
+  await bot.waitFor(() => /SIGINT を受けたので止める/.test(bot.output()), "止まりはじめる");
+  assert.equal(bot.code, undefined, "読む間の指示を待つ");
+  read();
+  await bot.waitFor(() => bot.code !== undefined, "止まる");
+  assert.equal(bot.code, 0);
+  const planComments = w.comments.filter((c) => c.repo === "octo/one" && c.number === "5" && c.body.includes("ここを計画に追加して"));
+  assert.equal(planComments.length, 1, "読み終えて紐づけ、計画の修正のコメントが 1 件付いた");
+  assert.equal(w.claudeRuns.length, 0, "対応を頼まない（指示は打ち切った）");
+  assert.equal(abortedPosts(w, A, 1).length, 1, "止まる前にスレッドに 1 回書く");
+  assert.equal(abortedComments(w, "octo/one", 5).length, 1, "止まる前に課題に 1 回書く");
+  assert.doesNotMatch(bot.output(), /待っても終わらないので/);
+  // 指示は終わりの状態（打ち切った）: 次の起動でも書き直さない。
+  const again = w.bot();
+  void again.start();
+  await again.untilReady();
+  assert.equal(await again.stop(), 0);
+  assert.equal(abortedPosts(w, A, 1).length, 1);
+  assert.equal(abortedComments(w, "octo/one", 5).length, 1);
 });
 
 test("F7-23: 課題を作っている途中に Ctrl-C で止め、GitHub が応えず課題が立たないと、止まりはじめてから 10 秒で、課題を待たずに止まる", async (t) => {
