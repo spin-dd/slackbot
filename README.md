@@ -159,7 +159,9 @@ npx github:spin-dd/slackbot init
 
 1. <https://api.slack.com/apps> を開き、「Create New App」→「From an app manifest」を選ぶ。
 2. 使うワークスペースを選び、「YAML」のタブにリポジトリの [`slack-manifest.yml`](slack-manifest.yml) の中身を貼って「Next」→「Create」を押す。
-   Socket Mode で `app_mention`（bot へのメンション）を受け、bot の権限が `app_mentions:read`・`chat:write`・`channels:read`・`groups:read` だけのアプリができる。
+   Socket Mode で `app_mention`（bot へのメンション）を受け、bot の権限が `app_mentions:read`・`chat:write`・`channels:read`・`groups:read`・`channels:history`・`groups:history` だけのアプリができる。
+   `channels:history`（公開のチャンネル）・`groups:history`（非公開のチャンネル）は、定期処理の報告スレッドで指示を受けるときに親投稿を読むのに使う（実行の方法が `local` のチャンネルだけ）。
+   前の版の manifest でアプリを作ってあれば、manifest を貼り直してアプリを入れ直す（下の 4 の「Install App」）。
 3. アプリのトークンを取る: 左の「Basic Information」→「App-Level Tokens」→「Generate Token and Scopes」で、名前を付け、スコープに `connections:write` を足して「Generate」を押す。
    出た `xapp-` で始まる値を、`~/.config/slackbot/.env` の `SLACK_APP_TOKEN` に書く。
 4. bot のトークンを取る: 左の「Install App」→「Install to <ワークスペース>」→「許可する」を押す。

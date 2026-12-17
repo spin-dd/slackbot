@@ -338,6 +338,7 @@ function withSignal(item: WorkItem, signal: AbortSignal): WorkItem {
     ts: item.ts,
     threadTs: item.threadTs,
     followUpCommentUrl: item.followUpCommentUrl,
+    report: item.report,
     state: () => item.state(),
     finish: (state) => item.finish(state),
     signal,

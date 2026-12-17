@@ -68,6 +68,21 @@ test("chat.postMessage: ok:false は SlackApiError（断った）、429 は混�
   assert.ok(!e3.message.includes(TOKEN), e3.message);
 });
 
+test("F8-15: conversations.history: スレッドの親投稿 1 件をその時刻で読み、その時刻の発言が無ければ投げる（F8）", async () => {
+  const http = new FakeHttp(() => json({ ok: true, messages: [{ ts: "1.000100", text: "<https://github.com/o/b/issues/5>" }] }));
+  const slack = createSlackWebClient(http, TOKEN);
+  assert.deepEqual(await slack.readMessage("C1", "1.000100"), { text: "<https://github.com/o/b/issues/5>" });
+  assert.ok(http.calls[0]!.url.endsWith("conversations.history"));
+  assert.deepEqual(
+    new URLSearchParams(http.calls[0]!.body),
+    new URLSearchParams({ channel: "C1", latest: "1.000100", oldest: "1.000100", inclusive: "true", limit: "1" }),
+  );
+  const none = createSlackWebClient(new FakeHttp(() => json({ ok: true, messages: [] })), TOKEN);
+  await assert.rejects(none.readMessage("C1", "1.000100"));
+  const denied = createSlackWebClient(new FakeHttp(() => json({ ok: false, error: "missing_scope" })), TOKEN);
+  await assert.rejects(denied.readMessage("C1", "1.000100"), SlackApiError);
+});
+
 test("chat.getPermalink と auth.test: 発言へのリンクと bot のメンバー ID を返す", async () => {
   const http = new FakeHttp((req) =>
     req.url.endsWith("chat.getPermalink") ? json({ ok: true, permalink: "https://x.slack.com/archives/C1/p1" }) : json({ ok: true, user_id: "UBOT", user: "bot" }),
