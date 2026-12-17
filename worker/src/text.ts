@@ -82,6 +82,7 @@ export function workComment(issueNumber: number, marker: string, followUpComment
         ];
   return [
     ...scope,
+    "作業フォルダの AGENTS.md が存在する場合は参照し、適用される作業ルールを確認してください。",
     `結果のコメントには、この依頼の印 ${marker} をそのまま書いてください。`,
     `結果のコメントには、前後の空白を除くと ${SUMMARY_MARK} だけの行を書き、その次の行から結果の要約を 3 行で書いてください。`,
     "",

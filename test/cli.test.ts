@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { EXIT_USAGE, USAGE, main } from "../src/cli.js";
+import { FakeProcessRunner } from "./fakes.js";
 
 function run(argv: string[]) {
   let stdout = "";
@@ -16,6 +17,23 @@ test("--help と -h は使い方を標準出力に出して 0 で終わる", () 
   for (const flag of ["--help", "-h"]) {
     assert.deepEqual(run([flag]), { code: 0, stdout: USAGE, stderr: "" });
   }
+});
+
+test("update は指定した公開タグを npm でインストールする", async () => {
+  const update = new FakeProcessRunner();
+  const io = { stdout: () => {}, stderr: () => {} };
+  assert.equal(await main(["update", "v0.2.0"], io, { update }), 0);
+  assert.deepEqual(update.calls.map(({ command, args }) => [command, ...args]), [
+    ["npm", "install", "--global", "github:spin-dd/slackbot#v0.2.0"],
+  ]);
+});
+
+test("update は無効なタグや追加引数で npm を実行しない", async () => {
+  const update = new FakeProcessRunner();
+  const io = { stdout: () => {}, stderr: () => {} };
+  assert.equal(await main(["update", "main"], io, { update }), EXIT_USAGE);
+  assert.equal(await main(["update", "v0.2.0", "--force"], io, { update }), EXIT_USAGE);
+  assert.deepEqual(update.calls, []);
 });
 
 test("引数が無ければ、使い方を出して 0 以外で終わる", () => {
