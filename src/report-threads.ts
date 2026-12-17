@@ -1,5 +1,6 @@
 // 報告スレッドと課題の紐づけの記録（docs/v1/spec/request.md の「F8 報告スレッドの指示を受け付ける」）。
-// 報告スレッドは、依頼の記録の無いスレッドのうち、親投稿にチャンネルの作業のリポジトリの課題へのリンクがちょうど 1 つあるもの（Q-R-044）。
+// 報告スレッドは、依頼の記録の無いスレッドのうち、親投稿の本文にチャンネルの作業のリポジトリの課題へのリンクがちょうど 1 つあるもの（Q-R-044・Q-S-075）。
+// 親投稿が bot へのメンション（依頼のスレッド）なら報告スレッドにしない（Q-S-076）。
 // 1 件の課題には最初に指示を受け付けた 1 本のスレッドだけを紐づけ（Q-R-045）、bot を起動し直しても保つよう、設定のフォルダに残す。
 // 書き方はスレッドの記録（src/threads.ts）と同じファイルの口を使う。
 import { join } from "node:path";
@@ -54,15 +55,20 @@ export function reportThreadsPath(configDir: string): string {
 
 const ISSUE_URL = /https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/issues\/(\d+)(?![0-9A-Za-z_/-])/gi;
 
+/** Slack の本文のリンク `<URL|表示の文字>` の表示の文字（`|` から `>` の手前まで）。Slack は本文の `>` を `&gt;` にするので、表示の文字に `>` は無い。 */
+const LINK_LABEL = /<([^<>|]*)\|[^<>]*>/g;
+
 /**
- * 親投稿の本文の中の、作業のリポジトリ（owner/name）の課題へのリンクの番号（重ねない・現れた順）。
+ * 親投稿の本文（Slack の `text`）の中の、作業のリポジトリ（owner/name）の課題へのリンクの番号（重ねない・現れた順）。
  * 同じ課題を指すリンクは何度出ても 1 つと数え、ほかのリポジトリへのリンクは数えない（F8 の入出力）。
- * リンクは Issue の URL（https://github.com/<owner>/<name>/issues/<番号>）で、owner と name は大文字と小文字を区別しない。
+ * リンクは Issue の URL（https://github.com/<owner>/<name>/issues/<番号>）で、後ろに `#…`・`?…` が付いても同じ課題と数え、
+ * owner と name は大文字と小文字を区別しない（Q-S-075）。
+ * Slack の書き方 `<URL>`・`<URL|表示の文字>` は URL の部分だけを読み、表示の文字の中の URL は数えない（Q-S-075）。
  */
 export function issueLinks(text: string, repo: string): number[] {
   const want = repo.toLowerCase();
   const found: number[] = [];
-  for (const m of text.matchAll(ISSUE_URL)) {
+  for (const m of text.replace(LINK_LABEL, "<$1>").matchAll(ISSUE_URL)) {
     if (`${m[1]}/${m[2]}`.toLowerCase() !== want) continue;
     const n = Number(m[3]);
     if (!found.includes(n)) found.push(n);
