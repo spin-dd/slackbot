@@ -476,6 +476,8 @@ export class Receiver {
    *   報告スレッドでないと分かったら（リンクが 0 個・2 個以上、cloud、別のスレッド、指示文が空）仮の依頼を外す。
    *   動いている依頼があったなら、報告スレッドと分かった後に、課題に書かず紐づけずに断る（紐づけは受け付けたときに記録する）。
    * - 紐づける前に今の計画（課題の本文とコメント）を読み、親投稿・課題を読めなければ紐づけずに `失敗した` にして、スレッドにだけ返す（F8 の「エラー」）。
+   * - 読む間に bot が止まりはじめても、読み終えて受け付ける（課題に書く）。止める処理は課題に書くのを待ち、書けた指示を `打ち切った` にする
+   *   ——続きの依頼を課題に書いている途中で止めたとき（F7-22）と同じ形（Q-D-108・#229）。仮の依頼は課題を持たないので、止める処理が読む間に打ち切ることは無い。
    * 紐づけ（同じ課題を先に紐づけたスレッドに決まる）は await を挟まずに決める。
    */
   private async acceptReportThread(
@@ -566,23 +568,12 @@ export class Receiver {
       await this.reply(slackChannel, threadTs, REPLIES.reportFailed);
       return "報告スレッドを読めなかった";
     };
-    /** 読む間に仮の依頼が終わりの状態に進んだ（bot が止まりはじめて打ち切った、など）。紐づけず、課題に書かない。 */
-    const ended = (): boolean => {
-      if (slot === undefined || slot.state === "受け付けた") return false;
-      this.seen.set(key, slot);
-      this.log(`報告スレッドの指示を受け付けない（仮の依頼は既に ${slot.state}）: ${where}`);
-      slot = undefined;
-      return true;
-    };
-
     let parentText: string;
     try {
       parentText = (await this.deps.slack.readMessage(channel.id, threadTs)).text;
     } catch (error) {
-      if (ended()) return "断った";
       return fail(`親投稿を読めない。${errorText(error)}`);
     }
-    if (ended()) return "断った";
     const links = issueLinks(parentText, channel.repo);
     if (links.length !== 1) return noIssue(`親投稿の ${channel.repo} の課題へのリンクが ${links.length} 個`);
     const n = links[0] as number;
@@ -627,7 +618,6 @@ export class Receiver {
 
     // 紐づける前に今の計画を読む（まだ計画のコメントは無いので課題の本文）。読めなければ紐づけない（F8 の「エラー」）。
     const plan = await this.readPlan(channel.id, threadTs, target.repo, target.issue);
-    if (ended()) return "断った";
     if (typeof plan === "string") return fail(`課題 ${target.repo}#${target.issue.number} を読めない。${plan}`);
     // 読む間に、ほかのスレッドが同じ課題に紐づいたかもしれない。紐づけの判定と記録は await を挟まない。
     const result = this.reportThreads.bind({ channel: channel.id, ts: threadTs, repo: target.repo, issue: target.issue });
