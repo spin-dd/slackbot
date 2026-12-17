@@ -120,6 +120,7 @@ BLOCKED: なし（どの受入基準もテストで証明できる。本物の�
 - 文書（受入基準 D）: 9b540b5 の README・docs/INSTALL.md の変更は CLAUDE.md→AGENTS.md の言い換え・用語の表・update の節・manifest の権限で、オフライン診断の書きぶりに触れていない。
 - 当て直し（Verifier 1 回。dev-loop:dev-loop-verifier・sonnet）: 起点 c06bc2b → 終点 0e3db7b に当てた。報告: `/private/tmp/claude-503/s/576889961213/scratchpad/gate-216-redo-1-20261217T062134Z.md`（終わりの印つき）。
   結果: 反証 1 件（下の採否の表の RD-1。直すに入らない）。陽性対照 2 つを走らせ直して同じ結果（c06bc2b で赤・0e3db7b で緑）、0e3db7b の `npm test` 751 pass・0 fail、A1 を満たすと判定。`git status --porcelain` は前後とも空。
+  外部レビュー: 該当なし（`.claude/dev-loop.md` に `外部レビュー:` の宣言が無い。external-reviews.py の 3）。PR 側の CI（65b4f7d）: verify（Node.js 22・lts）とも緑。PR コメント: issuecomment-7797298464。
   → absent-lines.md の 3 の条件（陽性対照が起点で赤・終点で緑／当て直しが走らせ直して満たすと判定／直すに入る指摘が 0 件）をすべて満たす。A1 は `満たす`。マージ前の判断には残らない（確認の Issue・フォローアップは立たない）。
 
 ```dev-loop-gates
