@@ -177,6 +177,13 @@ BLOCKED: なし（どの受入基準もテストで証明できる。本物の�
 | CR2-2: 計画の交絡の記述「C4-24 の 1 本目は直し方の assert で赤」が誤り（detail の assert） | 示せる（base の check.ts で HEAD のテストの assert の文） | 無し（周の記録） | 残課題（計画の記述は直した） |
 | CR2-3: C4-34 の外のパッケージの数え方が `import "pkg"`・`require(`・src/ の下のフォルダを見ない | 示せない（今の src/ にその形もフォルダも無い。将来の形） | 無し | 残課題 |
 
+### マージの直前の取り込み（2026-12-17T06:45Z の依頼）
+
+- 取り込む前の先端 f1b2db6。origin/main 4874151（#231 spec-review 回 29）を merge commit 480b99c で取り込んだ（衝突なし）。取り込みの後の merge-base は 4874151。
+- main の変更（9b540b5..4874151）は docs・spec-review だけで `src/`・`test/` は 0 ファイル。`docs/v1/spec/cli.md` の 2 行は manifest の bot の権限（F8 の history）と D1-2 で、C4 のテストケースに効かない。仕様の C4 の番号と test/ の C4 の番号は一致（`c4-numbers.sh HEAD` rc=0）。
+- 同じ名前のぶつかり: main はテストの番号・名前を足していない——なし。
+- 軽い検査（run-serial 越し、480b99c の木）: `npm run typecheck && npm test` 緑（tests 751・pass 751・fail 0）。
+
 ### 当て直しの採否（直す線: 既定。振り分けは found-lines.md）
 
 | 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
