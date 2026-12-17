@@ -279,6 +279,7 @@ channels:
 - 手動で起動中の場合は、依頼の完了後に Ctrl-C で停止し、`spin-slackbot start` で起動する。
 - macOS の常駐版にその場で反映する場合は、依頼の完了後に `spin-slackbot service uninstall` と `spin-slackbot service install` を順に実行する。
 - 既存の Issue の報告スレッドを使用する場合は、[PC の形の導入](#pc-の形の導入)の手順に沿って同じ Slack アプリに履歴の権限を追加し、再承認する。
+- クラウドの形では、受付を更新する場合に更新後のパッケージで `spin-slackbot cloud deploy` を実行する。
 
 ## ハーネスの書き方の例
 

@@ -1,5 +1,6 @@
 // slackbot のコマンドの入口。サブコマンド（init・start など）は機能の Issue が足す。
 import { homedir, tmpdir } from "node:os";
+import { basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { realpath } from "node:fs/promises";
 import type { CheckDeps, CheckForm } from "./check.js";
@@ -29,7 +30,7 @@ export interface CliEnv {
   service?: CliServiceEnv;
   /** cloud deploy（C5）が使う口（設定のフォルダを読む口はホームのフォルダから作る）。省けば本物。 */
   cloud?: Partial<Omit<CloudDeployDeps, "store">>;
-  update?: ProcessRunner;
+  update?: { proc: ProcessRunner; prefix: string };
 }
 
 /** service（C3）の install・uninstall・見張り役（run）・常駐の bot（bot）が使う口。省けば本物。 */
@@ -97,8 +98,13 @@ async function update(args: readonly string[], io: CliIo, env: CliEnv): Promise<
     return EXIT_USAGE;
   }
   try {
-    const npm = env.update ?? createRealProcessRunner();
-    const result = await npm.run("npm", ["install", "--global", `github:spin-dd/slackbot#${tag}`]);
+    const prefix = env.update?.prefix ?? installedNpmPrefix(await realpath(fileURLToPath(import.meta.url)));
+    if (prefix === undefined) {
+      io.stderr("npm でグローバルにインストールした Slackbot から update を実行してください。\n");
+      return EXIT_FAILURE;
+    }
+    const npm = env.update?.proc ?? createRealProcessRunner();
+    const result = await npm.run("npm", ["install", "--global", "--prefix", prefix, `github:spin-dd/slackbot#${tag}`]);
     if (result.code !== 0) {
       io.stderr(`Slackbot ${tag} に更新できませんでした。公開タグと npm の設定を確認してください。\n`);
       return EXIT_FAILURE;
@@ -109,6 +115,16 @@ async function update(args: readonly string[], io: CliIo, env: CliEnv): Promise<
   }
   io.stdout(`Slackbot ${tag} に更新しました。動作中のボットは再起動すると反映されます。\n`);
   return 0;
+}
+
+function installedNpmPrefix(script: string): string | undefined {
+  const dist = dirname(script);
+  const pkg = dirname(dist);
+  const modules = dirname(pkg);
+  if (basename(dist) !== "dist" || basename(pkg) !== "slackbot" || basename(modules) !== "node_modules") return undefined;
+  const dir = dirname(modules);
+  if (process.platform === "win32") return dir;
+  return basename(dir) === "lib" ? dirname(dir) : undefined;
 }
 
 function init(args: readonly string[], io: CliIo, env: CliEnv): number {

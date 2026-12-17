@@ -20,20 +20,22 @@ test("--help と -h は使い方を標準出力に出して 0 で終わる", () 
 });
 
 test("update は指定した公開タグを npm でインストールする", async () => {
-  const update = new FakeProcessRunner();
+  const proc = new FakeProcessRunner();
+  const update = { proc, prefix: "/custom/npm" };
   const io = { stdout: () => {}, stderr: () => {} };
   assert.equal(await main(["update", "v0.2.0"], io, { update }), 0);
-  assert.deepEqual(update.calls.map(({ command, args }) => [command, ...args]), [
-    ["npm", "install", "--global", "github:spin-dd/slackbot#v0.2.0"],
+  assert.deepEqual(proc.calls.map(({ command, args }) => [command, ...args]), [
+    ["npm", "install", "--global", "--prefix", "/custom/npm", "github:spin-dd/slackbot#v0.2.0"],
   ]);
 });
 
 test("update は無効なタグや追加引数で npm を実行しない", async () => {
-  const update = new FakeProcessRunner();
+  const proc = new FakeProcessRunner();
+  const update = { proc, prefix: "/custom/npm" };
   const io = { stdout: () => {}, stderr: () => {} };
   assert.equal(await main(["update", "main"], io, { update }), EXIT_USAGE);
   assert.equal(await main(["update", "v0.2.0", "--force"], io, { update }), EXIT_USAGE);
-  assert.deepEqual(update.calls, []);
+  assert.deepEqual(proc.calls, []);
 });
 
 test("引数が無ければ、使い方を出して 0 以外で終わる", () => {
