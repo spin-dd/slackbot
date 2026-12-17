@@ -89,16 +89,39 @@ BLOCKED: なし（どの受入基準もテストで証明できる。本物の�
 - 1 パス目: Verifier（dev-loop:dev-loop-verifier・sonnet）と /code-review を 48710e7 に当てる。1 パス目の指摘対応の起点: 48710e7e8dd0bc1e944fe0bb4548f5933583989a。報告: `/private/tmp/claude-503/s/152575004559/scratchpad/gate-216-verifier-1-20261217T002603Z.md`・`/private/tmp/claude-503/s/152575004559/scratchpad/gate-216-code-review-1-20261217T002603Z.md`
 - 交絡: 実験は陽性対照の 1 つ（上）。主張「新しいテストは変更した振る舞いを判別する」を、旧い実装で赤になることで確かめた。
   ただし /code-review 1 パス目（CR3）のとおり、9 本のうち C4-22 の 2 回目・C4-29・C4-30・C4-36 は共通の試料（`CLOUD_ENV_OK` の `github_pat_secret-token` の `-` を旧い正規表現が拒む）で赤になったもので、
-  それぞれのケースの振る舞い（Wrangler 4.74.0・gh と claude が無い・アプリのトークンが無い）は旧い実装でも仕様どおりだった。C4-24 の 1 本目は直し方の文言の assert で赤になった。
+  それぞれのケースの振る舞い（Wrangler 4.74.0・gh と claude が無い・アプリのトークンが無い）は旧い実装でも仕様どおりだった。C4-24 の 1 本目は誤りの説明（detail）の文言の assert で赤になった（/code-review 2 パス目の CR2-2 で直した記述）。
   変えた振る舞いを判別しているのは C4-23・C4-24 の 2 本目・C4-25・C4-37（と試料を通じて GITHUB_TOKEN の形）。主張をこの範囲に弱める。
 - 1 パス目の結果: Verifier 反証 0 件（所見 2 件。/code-review の CR1・CR4 と同じもの）。/code-review 指摘 7 件（直す 1・残課題 5・捨てる 1）。
 - 1 パス目の指摘対応: CR1——C4-22 の 2 回目を `check --offline --cloud` の順にした（base の C4-22 にあった順。経路 C の証明を戻す）。
   陽性対照: `src/cli.ts` の check の `--cloud` を `!offline` のときだけ読む変異（`--offline` を先に書くと使い方の誤りになる）で `npm test` → fail 1（C4-22 だけ）。戻して緑。
   `npm run verify` 緑（pass 716・smoke:pack・smoke:git 緑）。成果物の差分は 0 行でない → 2 パス目を回す。
 - 割り目（2 パス目の前）: 割らない（cruise の周）。残っているのは手順 5 の当て直しと /code-review 2 パス目の両方。
+- 1 パス目の指摘対応のコミット: 9637f44。0 行の判定: `git diff 48710e7 -- ':(top)' ':(top,exclude).claude/plans/issue-216.md'` は test/check.test.ts の 2 行（0 行でない）。
+- 2 パス目: Verifier（dev-loop:dev-loop-verifier・sonnet）と /code-review を 9637f44 に当てる。報告: `/private/tmp/claude-503/s/152575004559/scratchpad/gate-216-verifier-2-20261217T003503Z.md`・`/private/tmp/claude-503/s/152575004559/scratchpad/gate-216-code-review-2-20261217T003503Z.md`。2 パス目の指摘対応の起点: 9637f44ddcd9945e3bbacc76e6d7ced23c37cdee
+- 2 パス目の結果: Verifier 反証 0 件（変異 8 本すべて赤・素通り 0。1 パス目の採否の「捨てる」の理由も正しいと判定）。/code-review 指摘 3 件（直す 0・残課題 3）。
+- 2 パス目の指摘対応: 成果物の変更なし（直す行が 0 件）。計画の記述 1 か所（CR2-2）だけ直した。
+- 狭いパス: 該当なし（2 パス目で直した成果物の行が 0 件）。
 
 ```dev-loop-gates
 周の base: fef53bd9182bd23b4329035a74144e92e217f411
+関門: Verifier 1 48710e7e8dd0bc1e944fe0bb4548f5933583989a 反証=0
+関門: /code-review 1 48710e7e8dd0bc1e944fe0bb4548f5933583989a 指摘=7
+関門: Verifier 2 9637f44ddcd9945e3bbacc76e6d7ced23c37cdee 反証=0
+関門: /code-review 2 9637f44ddcd9945e3bbacc76e6d7ced23c37cdee 指摘=3
+関門: 狭いパス 該当なし
+受入基準: A1 満たす
+受入基準: A2 満たす
+受入基準: A3 満たす
+受入基準: A4 満たす
+受入基準: A5 満たす
+受入基準: A6 満たす
+受入基準: A7 満たす
+受入基準: A8 満たす
+受入基準: A9 満たす
+受入基準: B 満たす
+受入基準: D 満たす
+受入基準: E 満たす
+マージの反映: なし
 ```
 
 ## 既知の限界・決着済みの論点
@@ -123,3 +146,12 @@ BLOCKED: なし（どの受入基準もテストで証明できる。本物の�
 | CR5: オフライン診断の作業フォルダの誤りの分岐（origin が違う・label）を見るテストが無くなった | 示せる（48710e7 で offline の作業フォルダの誤りを出すテストが 0 件） | 無し（文言の分岐。受入基準に無い） | 残課題 |
 | CR6: 2 本目の `C4-24:` のテストの番号 | 示せない（C4-24 の境目の反対側。上の決着） | 無し | 捨てる（決着済みの論点に足した） |
 | CR7: 新しいトークンの値（`github_pat_secret-token`・`xoxb-秘密 _!` など）が SECRETS に無い | 示せない（漏れていない。漏れたときに気づけないという試料の穴） | 無し | 残課題 |
+
+### 2 パス目の採否（直す線: 既定）
+
+| 指摘 | 実物で失敗を示せるか | 破る受入基準 | 採否 |
+| --- | --- | --- | --- |
+| CR2-1: `assertNoQueries` が `git -C <wd> remote <何でも>`・`<何でも> --version` を通すので、外に届く git の呼び出し（`remote update`）を足す変異が素通りする | 示せる（/code-review が外の複製で `git remote update` を足して check.test 52 pass） | 無し（実装は `rev-parse --show-toplevel` と `remote get-url origin` だけを呼ぶ——A6 は満たす。テストの述語の広さ＝試料の穴） | 残課題 |
+| CR2-2: 計画の交絡の記述「C4-24 の 1 本目は直し方の assert で赤」が誤り（detail の assert） | 示せる（base の check.ts で HEAD のテストの assert の文） | 無し（周の記録） | 残課題（計画の記述は直した） |
+| CR2-3: C4-34 の外のパッケージの数え方が `import "pkg"`・`require(`・src/ の下のフォルダを見ない | 示せない（今の src/ にその形もフォルダも無い。将来の形） | 無し | 残課題 |
+
