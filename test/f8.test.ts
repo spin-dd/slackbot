@@ -1247,3 +1247,46 @@ test("F8-34: 承認の対応を頼む口が投げたら（Claude Code を起動�
   assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前");
   assert.ok(t.logs.some((l) => l.includes("対応を頼む口が投げた")));
 });
+
+test("F8-34: 承認が時間の上限で打ち切られた後に同じスレッドの続きの依頼を受け付けていたら、承認の起動できなかったことが後から分かっても作業の前に戻さない", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
+  const approval = t.started.at(-1) as AcceptedRequest;
+  // F2 が結果のコメントを読む gh issue view を、門で止める（その間に上限で打ち切り、続きの依頼を受け付ける）。
+  let viewing!: () => void;
+  const viewStarted = new Promise<void>((resolve) => (viewing = resolve));
+  let open!: () => void;
+  const gate = new Promise<void>((resolve) => (open = resolve));
+  const gated: ProcessRunner = {
+    run: async (command, args, options) => {
+      if (args[1] === "view") {
+        viewing();
+        await gate;
+      }
+      return t.proc.run(command, args, options);
+    },
+  };
+  const claude: ProcessRunner = { run: async () => NOT_LOGGED_IN };
+  const worker = new Worker({ ...t.deps, github: createGitHub(gated), claude: createClaude(claude) }, t.logger);
+  const running = worker.start(workItemFromRequest(approval, (r, st) => t.receiver.finish(r, st), (r) => t.receiver.launchFailed(r)));
+  await viewStarted;
+  t.receiver.finish(approval, "打ち切った"); // F5 の時間の上限
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここも直して")), "続きの依頼を書いた", "作業の後なので続きの依頼");
+  open();
+  assert.equal(await running, "終わっていた");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の後", "続きの依頼を受け付けた後なので戻さない");
+});
+
+test("F8-34: 作業の後の続きの依頼の claude -p が 0 以外で終わり結果のコメントが無くても、作業の後のまま", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
+  const approval = t.started.at(-1) as AcceptedRequest;
+  t.proc.addComment(resultBody(approval, false, "作業"));
+  assert.equal((await launch(t, approval, { code: 0, stdout: "", stderr: "" })).outcome, "結果のコメントがある");
+  t.receiver.finish(approval, "結果を返した");
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここも直して")), "続きの依頼を書いた");
+  const followUp = t.started.at(-1) as AcceptedRequest;
+  assert.equal(followUp.report, undefined);
+  assert.equal((await launch(t, followUp, NOT_LOGGED_IN)).outcome, "失敗した");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の後");
+});

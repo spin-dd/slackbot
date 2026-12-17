@@ -244,7 +244,7 @@ export class ReportThreadIndex {
 
   /**
    * 承認が Claude Code を起動できなかった（`失敗した`）とき、startWork で進めた作業の後を作業の前に戻して保存する（F8 の入出力・F8-34）。
-   * 起動を頼んだ承認の依頼が終わりの状態に入る前にだけ呼ぶ——その間は同じチャンネルの依頼が動いているので、ほかの指示は断られ、作業の前か後かを読まない。
+   * 呼ぶかは受付（`Receiver.launchFailed`）が決める——承認の後に同じスレッドの指示を受け付けていたら呼ばない。
    * 紐づいていなければ何もしない。
    */
   launchFailed(channel: string, ts: string): void {
