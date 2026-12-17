@@ -9,7 +9,8 @@ import { resultItemFromRequest, workItemFromRequest } from "../src/followup.js";
 import { PLAN_MARKER, ReportThreadIndex, hasPlanMarker, issueLinks, reportThreadsPath } from "../src/report-threads.js";
 import { ResultReturner } from "../src/result.js";
 import { SUMMARY_MARK, Worker, resultMarker, workPrompt } from "../src/work.js";
-import { mentionFromEnvelope } from "../src/slack-real.js";
+import { createSlackWebClient, mentionFromEnvelope } from "../src/slack-real.js";
+import type { HttpClient, HttpRequest, HttpResponse } from "../src/check.js";
 import { ThreadIndex } from "../src/threads.js";
 import { FakeClock, FakeProcessRunner, FakeSlack } from "./fakes.js";
 
@@ -81,6 +82,8 @@ interface SetupOptions {
   reportFile?: MemoryFile;
   threadsFile?: MemoryFile;
   slack?: FakeSlack;
+  /** 受付の設定（既定は SETTINGS。起動し直してチャンネルの設定を変えた場面に使う）。 */
+  settings?: AcceptSettings;
 }
 
 async function setup(options: SetupOptions = {}) {
@@ -95,7 +98,7 @@ async function setup(options: SetupOptions = {}) {
   const threads = await ThreadIndex.open(options.threadsFile ?? new MemoryFile(), logger);
   const started: AcceptedRequest[] = [];
   const finished: { request: AcceptedRequest; state: RequestState }[] = [];
-  const receiver = new Receiver(deps, SETTINGS, START, logger, {
+  const receiver = new Receiver(deps, options.settings ?? SETTINGS, START, logger, {
     threads,
     reportThreads,
     startWork: (r) => {
@@ -252,6 +255,204 @@ test("F8-22: 実行の方法が cloud のチャンネルで、親投稿に課題
   ]);
   assert.equal(t.proc.calls.length, 0);
   assert.equal(t.reportThreads.find("C0A", THREAD_A), undefined);
+});
+
+// ---- 回 29 の仕様（#233・Q-S-074〜076）: 権限の無いアプリ・数えるリンク・依頼のスレッド・設定を変えた後の紐づけ ----
+
+/** 本物の Slack の口（src/slack-real.ts）に渡す偽の HTTP。本物の Slack には繋がない。 */
+class FakeHttp implements HttpClient {
+  readonly calls: HttpRequest[] = [];
+  constructor(private readonly respond: (req: HttpRequest) => HttpResponse) {}
+  async request(req: HttpRequest): Promise<HttpResponse> {
+    this.calls.push(req);
+    return this.respond(req);
+  }
+}
+
+/** 親投稿の読みを、本物の Slack の口（conversations.history）に偽の HTTP の応えを与えたものに差し替えた偽の Slack。 */
+function slackReadingThrough(respond: (req: HttpRequest) => HttpResponse): { slack: FakeSlack; http: FakeHttp } {
+  const http = new FakeHttp(respond);
+  const real = createSlackWebClient(http, "xoxb-f8-test");
+  const slack = new FakeSlack();
+  slack.readMessage = (channel: string, ts: string) => real.readMessage(channel, ts);
+  return { slack, http };
+}
+
+const json = (body: unknown): HttpResponse => ({ status: 200, body: JSON.stringify(body) });
+
+test("F8-28: 報告スレッド A を紐づけた後、チャンネルの実行の方法を cloud に変えたら、A のメンションでは課題に書かず「報告スレッドを受けないチャンネル」を返す", async () => {
+  const reportFile = new MemoryFile();
+  const first = await setup({ reportFile });
+  parent(first.slack, THREAD_A, LINK_N);
+  assert.equal(await first.receiver.handleMention(inThread(THREAD_A, "<@UBOT> 計画を直して")), "計画の修正を書いた");
+  await first.reportThreads.saved();
+
+  // channels.yml の C0B の実行の方法を cloud に変えて起動し直した。
+  const toCloud: AcceptSettings = { ...SETTINGS, channels: SETTINGS.channels.map((c) => (c.id === "C0B" ? { ...c, mode: "cloud" as const } : c)) };
+  const slack = new FakeSlack();
+  const again = await setup({ reportFile, slack, settings: toCloud });
+  assert.equal(again.reportThreads.find("C0B", THREAD_A)?.issue.number, N, "紐づけは残っている");
+  assert.equal(await again.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "報告スレッドを受けないチャンネル");
+  assert.deepEqual(slack.posted, [{ channel: "C0B", threadTs: THREAD_A, text: REPLIES.noReportChannel }]);
+  assert.equal(REPLIES.noReportChannel, "このチャンネルでは報告スレッドの指示を受けません。実行の方法が local のチャンネルで使えます");
+  assert.deepEqual(again.proc.calls, [], "課題を読みも書きもしない");
+  assert.deepEqual(again.started, [], "作業を頼まない");
+});
+
+test("F8-33: 報告スレッド A を課題 #N に紐づけた後、チャンネルの作業のリポジトリを別のリポジトリに変えたら、A のメンションでは課題に書かず「課題の無いスレッド」を返す", async () => {
+  const reportFile = new MemoryFile();
+  const first = await setup({ reportFile });
+  parent(first.slack, THREAD_A, LINK_N);
+  assert.equal(await first.receiver.handleMention(inThread(THREAD_A, "<@UBOT> 計画を直して")), "計画の修正を書いた");
+  await first.reportThreads.saved();
+
+  // channels.yml の C0B の作業のリポジトリを o/c に変えて起動し直した。
+  const moved: AcceptSettings = { ...SETTINGS, channels: SETTINGS.channels.map((c) => (c.id === "C0B" ? { ...c, repo: "o/c" } : c)) };
+  const slack = new FakeSlack();
+  const again = await setup({ reportFile, slack, settings: moved });
+  assert.equal(await again.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "課題の無いスレッド");
+  assert.deepEqual(slack.posted, [{ channel: "C0B", threadTs: THREAD_A, text: REPLIES.noIssueThread }]);
+  assert.deepEqual(again.proc.calls, [], "課題を読みも書きもしない");
+  assert.deepEqual(slack.reads, [], "紐づいたスレッドの親投稿は読み直さない");
+  assert.deepEqual(again.started, []);
+});
+
+test("F8-37: Slack のアプリに channels:history が無く親投稿を読めない（missing_scope）なら、課題に書かず紐づけず「課題の無いスレッド」を返し、権限が無いことをログに 1 行残す（失敗にしない）", async () => {
+  // 本物の Slack の口が conversations.history の ok:false, error:missing_scope を受けた形（契約の正の Slack の資料の応え）。
+  const { slack, http } = slackReadingThrough(() => json({ ok: false, error: "missing_scope", needed: "channels:history", provided: "app_mentions:read,chat:write" }));
+  const t = await setup({ slack });
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> 計画を直して")), "課題の無いスレッド");
+  assert.ok(http.calls[0]?.url.endsWith("conversations.history"), "親投稿を読みに行った");
+  assert.deepEqual(slack.posted, [{ channel: "C0B", threadTs: THREAD_A, text: REPLIES.noIssueThread }]);
+  assert.deepEqual(t.proc.calls, [], "課題を読みも書きもしない");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A), undefined, "紐づけない");
+  assert.ok(!t.receiver.requests().some((r) => r.state === "失敗した"), "依頼は失敗したにならない");
+  const scopeLines = t.logs.filter((l) => l.includes("権限が無い"));
+  assert.equal(scopeLines.length, 1, t.logs.join("\n"));
+  assert.ok(scopeLines[0]!.includes("channels:history") && scopeLines[0]!.includes("groups:history"), scopeLines[0]);
+  // 仮の依頼を外したので、同じチャンネルの次の依頼は断られない。
+  assert.equal(await t.receiver.handleMention({ channel: "C0B", user: "U1", text: "<@UBOT> README を直して", ts: freshTs() }), "課題を立てた");
+});
+
+test("F8-18: 親投稿を読んで Slack が missing_scope でない理由で断ったら（channel_not_found）、今までどおり紐づけずに失敗したことを返す", async () => {
+  const { slack } = slackReadingThrough(() => json({ ok: false, error: "channel_not_found" }));
+  const t = await setup({ slack });
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> 計画を直して")), "報告スレッドを読めなかった");
+  assert.deepEqual(slack.posted, [{ channel: "C0B", threadTs: THREAD_A, text: REPLIES.reportFailed }]);
+  assert.equal(t.receiver.requests().at(-1)?.state, "失敗した");
+  assert.deepEqual(t.proc.calls, []);
+});
+
+test("F8-38: 親投稿の本文に <https://github.com/OWNER/Repo/issues/5#issuecomment-1|進捗> が 1 つ・作業のリポジトリが owner/repo なら、課題 #5 の報告スレッドとして受け付ける", async () => {
+  const settings: AcceptSettings = { ...SETTINGS, channels: [{ id: "C0C", repo: "owner/repo", mode: "local", workdir: "/w/c" }] };
+  const slack = new FakeSlack();
+  parent(slack, THREAD_A, "定期処理 <https://github.com/OWNER/Repo/issues/5#issuecomment-1|進捗>", "C0C");
+  const t = await setup({ slack, settings });
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> 計画を直して", { channel: "C0C" })), "計画の修正を書いた");
+  assert.deepEqual(t.reportThreads.find("C0C", THREAD_A)?.issue, { number: 5, url: "https://github.com/owner/repo/issues/5" });
+  const comment = t.proc.writes().find((c) => c.args[1] === "comment");
+  assert.deepEqual(comment?.args.slice(0, 5), ["issue", "comment", "5", "--repo", "owner/repo"]);
+});
+
+test("F8-38: 課題の URL は、owner と name の大文字小文字・後ろの #…・?…・<URL> と <URL|表示> の包み方を変えても同じ課題と数え、表示の文字の中の URL は数えない（A4。全部の組み合わせを並べた例のテスト）", () => {
+  const owners = ["owner/repo", "OWNER/REPO", "Owner/Repo", "oWnEr/rEpO"];
+  const tails = ["", "#issuecomment-1", "?q=1", "?q=1#x", "#", "?"];
+  const wraps: ((url: string) => string)[] = [
+    (u) => u,
+    (u) => `<${u}>`,
+    (u) => `<${u}|進捗>`,
+    (u) => `<${u}|https://github.com/owner/repo/issues/9>`,
+    (u) => `<${u}|&lt;https://github.com/owner/repo/issues/9&gt;>`,
+  ];
+  let cases = 0;
+  for (const owner of owners) {
+    for (const tail of tails) {
+      for (const wrap of wraps) {
+        const link = wrap(`https://github.com/${owner}/issues/5${tail}`);
+        assert.deepEqual(issueLinks(`定期処理 ${link} おわり`, "owner/repo"), [5], link);
+        assert.deepEqual(issueLinks(`${link} 再掲 ${link}`, "Owner/Repo"), [5], `同じ課題は 1 つ: ${link}`);
+        assert.deepEqual(issueLinks(link, "owner/other"), [], `ほかのリポジトリは数えない: ${link}`);
+        cases += 1;
+      }
+    }
+  }
+  assert.equal(cases, owners.length * tails.length * wraps.length);
+  // 表示の文字だけに課題の URL があるリンクは数えない（URL の部分を読む）。
+  assert.deepEqual(issueLinks("<https://example.com/a|https://github.com/owner/repo/issues/5>", "owner/repo"), []);
+  assert.deepEqual(issueLinks("<https://example.com/a|https://github.com/owner/repo/issues/5> と <https://github.com/owner/repo/issues/6>", "owner/repo"), [6]);
+  // 表示の文字に `|` があっても、最初の `|` までが URL の部分（2 つ目の `|` の後ろの URL は表示の文字で、数えない）。
+  assert.deepEqual(issueLinks("<https://github.com/owner/repo/issues/5|a|https://github.com/owner/repo/issues/6>", "owner/repo"), [5]);
+  // 番号の続き・パスの続きは別の URL（数えない）。
+  assert.deepEqual(issueLinks("https://github.com/owner/repo/issues/5/x <https://github.com/owner/repo/issues/5a>", "owner/repo"), []);
+});
+
+test("F8-39: 親投稿の本文に課題へのリンクが無く、添付（展開されたプレビュー）と blocks にだけ課題 #N へのリンクがあれば、報告スレッドとせず「課題の無いスレッド」を返す", async () => {
+  const url = `https://github.com/o/b/issues/${N}`;
+  const { slack } = slackReadingThrough(() =>
+    json({
+      ok: true,
+      messages: [
+        {
+          ts: THREAD_A,
+          text: "今日の定期処理の結果です",
+          attachments: [{ from_url: url, original_url: url, title: `o/b#${N}`, title_link: url, text: url }],
+          blocks: [{ type: "section", text: { type: "mrkdwn", text: `<${url}|課題 #${N}>` } }],
+        },
+      ],
+    }),
+  );
+  const t = await setup({ slack });
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> 計画を直して")), "課題の無いスレッド");
+  assert.deepEqual(slack.posted, [{ channel: "C0B", threadTs: THREAD_A, text: REPLIES.noIssueThread }]);
+  assert.deepEqual(t.proc.calls, [], "課題を読みも書きもしない");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A), undefined);
+});
+
+test("F8-40: 親投稿が bot へのメンションで依頼文に課題 #5 の URL が 1 つ・その依頼は同じチャンネルの依頼が対応中で断られた・bot を起動し直した後に同じスレッドでメンションしても、報告スレッドとせず課題 #5 に書かず「課題の無いスレッド」を返す（Issue #227 の probe）", async () => {
+  const threadsFile = new MemoryFile();
+  const reportFile = new MemoryFile();
+  const first = await setup({ threadsFile, reportFile });
+  // 同じチャンネルの依頼を対応中にしておく（課題 #7）。
+  assert.equal(await first.receiver.handleMention({ channel: "C0B", user: "U1", text: "<@UBOT> README を直して", ts: freshTs() }), "課題を立てた");
+  const requestTs = freshTs();
+  const asked = `<@UBOT> この課題を進めて <https://github.com/o/b/issues/${N}>`;
+  assert.equal(await first.receiver.handleMention({ channel: "C0B", user: "U1", text: asked, ts: requestTs }), "断った");
+  // 同じ起動の中では、依頼の記録のあるスレッドとして受ける。
+  assert.equal(await first.receiver.handleMention(inThread(requestTs, "<@UBOT> ここを計画に追加して")), "課題の無いスレッド");
+  await first.reportThreads.saved();
+
+  // bot を起動し直した（メモリの記録は消え、スレッドの記録と報告スレッドの記録のファイルは残る）。親投稿は Slack に残っている。
+  const slack = new FakeSlack();
+  parent(slack, requestTs, asked);
+  const again = await setup({ threadsFile, reportFile, slack });
+  assert.equal(await again.receiver.handleMention(inThread(requestTs, "<@UBOT> ここを計画に追加して")), "課題の無いスレッド");
+  assert.deepEqual(slack.posted, [{ channel: "C0B", threadTs: requestTs, text: REPLIES.noIssueThread }]);
+  assert.deepEqual(again.proc.writes(), [], "課題 #5 にコメントを付けない");
+  assert.equal(again.reportThreads.find("C0B", requestTs), undefined, "紐づけない");
+  assert.equal(again.reportThreads.findByIssue("o/b", N), undefined);
+  assert.deepEqual(again.started, []);
+  assert.ok(!again.receiver.requests().some((r) => r.state === "失敗した"));
+});
+
+test("F8-40: 親投稿のメンションが bot でない人（<@U2>・bot の ID を接頭辞に持つ <@UBOT2>）だけなら、bot へのメンションと見ず、課題の URL が 1 つなら報告スレッドとして受け付ける", async () => {
+  for (const mention of ["<@U2>", "<@UBOT2>", "<@UBOT2|bot2>"]) {
+    const t = await setup();
+    const threadTs = freshTs();
+    parent(t.slack, threadTs, `${mention} 見て ${LINK_N}`);
+    assert.equal(await t.receiver.handleMention(inThread(threadTs, "<@UBOT> 計画を直して")), "計画の修正を書いた", mention);
+    assert.equal(t.reportThreads.find("C0B", threadTs)?.issue.number, N, mention);
+  }
+});
+
+test("F8-40: 依頼の記録もスレッドの記録も無いスレッドで、親投稿が <@ubot|slackbot> の形（小文字・表示名つき）の bot へのメンションなら、依頼文に課題の URL が 1 つあっても報告スレッドとしない", async () => {
+  const t = await setup();
+  parent(t.slack, THREAD_A, `<@ubot|slackbot> 見て ${LINK_N}`);
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> 計画を直して")), "課題の無いスレッド");
+  assert.deepEqual(t.slack.reads, [{ channel: "C0B", ts: THREAD_A }]);
+  assert.deepEqual(t.proc.calls, []);
+  assert.equal(t.reportThreads.find("C0B", THREAD_A), undefined);
+  // 仮の依頼を外したので、同じチャンネルの次の依頼は断られない。
+  assert.equal(await t.receiver.handleMention({ channel: "C0B", user: "U1", text: "<@UBOT> README を直して", ts: freshTs() }), "課題を立てた");
 });
 
 test("F8-20: 報告スレッドの記録: 紐づけは bot を起動し直しても保ち、紐づいたスレッドでは親投稿を読み直さない（設定のフォルダの report-threads.json）", async () => {
