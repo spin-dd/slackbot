@@ -306,6 +306,9 @@ function lower(s: string): string {
   return s.toLowerCase();
 }
 
+/** 入れ替え（rotation）を有効にした Slack のアプリのトークンの接頭辞（cli.md C4 オフライン診断・Q-S-071）。 */
+const ROTATED_APP_TOKEN = "xoxe.xapp-";
+
 /** runCheck の任意の指定。 */
 export interface CheckOptions {
   offline?: { nodeVersion: string };
@@ -355,6 +358,8 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
   const recheck = `ネットワークがつながってから、もう一度 ${checkCommand(form)} を走らせる`;
   const where = (name: string) => `${deps.store.dir}/${name}`;
 
+  // git が無いとして誤りにしたら、git に依る作業フォルダは確かめず名指さない（cli.md C4 オフライン診断・C4-37）。
+  let gitMissing = false;
   if (offline !== undefined) {
     if (Number(offline.nodeVersion.split(".")[0]) >= 22) pass("Node.js");
     else fail("Node.js", "22 以上が必要", "Node.js 22 以上をインストールする");
@@ -365,6 +370,7 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
       return undefined;
     };
     if (await checkVersion("git", "git をインストールして PATH に追加する")) pass("git");
+    else gitMissing = true;
     if (form === "pc") {
       if (await checkVersion("gh", "GitHub CLI をインストールして PATH に追加する")) pass("gh");
       if (await checkVersion("claude", "Claude Code をインストールして PATH に追加する")) pass("claude");
@@ -443,16 +449,25 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
   // 2. .env の項目
   if (env !== undefined) {
     if (offline !== undefined) {
-      const checkToken = (name: string, pattern: RegExp, fix: string): void => {
+      // トークンの形は C1 の読み方の後の値で、接頭辞（大文字小文字を区別する）の後ろに 1 文字以上続くかだけを見る。
+      // 後ろの文字の種類は見ない（cli.md C4 オフライン診断・Q-S-070）。値は出さない（原則 P-1）。
+      const checkToken = (name: string, prefix: string, fix: string): void => {
         const value = envValue(name);
-        if (value !== undefined && !SPACE.test(value) && pattern.test(value)) pass(name);
-        else fail(name, `${names.env} の ${name} が未入力か形式が違う`, fix);
+        if (value !== undefined && value.startsWith(prefix) && value.length > prefix.length) pass(name);
+        else fail(name, `${names.env} の ${name} が無いか空か、${prefix} で始まり後ろに 1 文字以上続く値でない`, fix);
       };
-      checkToken("SLACK_BOT_TOKEN", /^xoxb-[A-Za-z0-9][A-Za-z0-9-]*$/, "Slack アプリの OAuth & Permissions で発行した xoxb- で始まる値を入力する");
+      checkToken("SLACK_BOT_TOKEN", "xoxb-", "Slack アプリの OAuth & Permissions で発行した xoxb- で始まる bot のトークンを入力する");
       if (form === "pc") {
-        checkToken("SLACK_APP_TOKEN", /^xapp-[A-Za-z0-9][A-Za-z0-9-]*$/, "Slack アプリの Basic Information で発行した xapp- で始まる値を入力する");
+        if (envValue("SLACK_APP_TOKEN")?.startsWith(ROTATED_APP_TOKEN) === true) {
+          // 入れ替え（rotation）を有効にしたアプリのトークンは誤りにし、Q-S-072 の直し方を添える（Q-S-071・Q-S-072）。
+          fail(
+            "SLACK_APP_TOKEN",
+            `${names.env} の SLACK_APP_TOKEN が、入れ替え（rotation）を有効にしたアプリのトークン（${ROTATED_APP_TOKEN} で始まる）`,
+            "入れ替えを有効にする前に作った xapp- で始まるアプリのトークンがあれば、それを書く。無ければ、入れ替えを有効にしていない Slack のアプリを配る manifest からアプリを作り直し、bot のトークン（SLACK_BOT_TOKEN）とアプリのトークン（SLACK_APP_TOKEN）を書き直して、bot をチャンネルに招き直す",
+          );
+        } else checkToken("SLACK_APP_TOKEN", "xapp-", "Slack アプリの Basic Information の App-Level Tokens で発行した xapp- で始まるアプリのトークンを入力する");
       } else {
-        checkToken("GITHUB_TOKEN", /^github_pat_[A-Za-z0-9_]+$/, "GitHub で発行した github_pat_ で始まる fine-grained personal access token を入力する");
+        checkToken("GITHUB_TOKEN", "github_pat_", "GitHub で発行した github_pat_ で始まる fine-grained personal access token を入力する");
         if (envValue("SLACK_SIGNING_SECRET") === undefined) {
           fail("SLACK_SIGNING_SECRET", `${names.env} の SLACK_SIGNING_SECRET が無いか空`, "Slack アプリの Basic Information にある Signing Secret を入力する");
         } else pass("SLACK_SIGNING_SECRET");
@@ -493,10 +508,9 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
     if (au === undefined || au.length === 0) fail("許可リスト", `${names.channels} の allowed_users が書いていないか空`, "allowed_users に依頼できる人のメンバー ID を並びで書く（例: [U0123456789]）");
     else {
       const bad = au.filter((v): v is string | undefined => !isWrong(v)).filter((v) => v === undefined || v === "" || v.startsWith("@") || SPACE.test(v));
+      // 表の誤りの条件のほかに形（先頭の文字）を見ない。オフライン診断でも同じ（cli.md C4 オフライン診断・Q-S-070）。
       if (bad.length > 0) fail("許可リスト", `${names.channels} の allowed_users に、空の値か、@ で始まるか空白を含む値（名前の書き間違い）がある`, "名前ではなくメンバー ID を書く");
-      else if (offline !== undefined && au.some((v) => typeof v === "string" && !/^[UW][A-Z0-9]+$/i.test(v))) {
-        fail("許可リスト", `${names.channels} の allowed_users にメンバー ID の形式と異なる値がある`, "U または W で始まるメンバー ID を Slack からコピーする");
-      } else pass("許可リスト");
+      else pass("許可リスト");
     }
   }
   if (chList !== undefined) {
@@ -508,7 +522,6 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
       const id = str(c.id);
       if (id === undefined) idErrors.push(`${c.index} 番目のチャンネルの id が書いていない`);
       else if (id.startsWith("#") || SPACE.test(id)) idErrors.push(`${c.index} 番目のチャンネルの id が # で始まるか空白を含む（チャンネルの名前の書き間違い）`);
-      else if (offline !== undefined && !/^[CG][A-Z0-9]+$/i.test(id)) idErrors.push(`${c.index} 番目のチャンネルの id が C または G で始まるチャンネル ID の形式と違う`);
       else {
         const key = lower(id);
         const first = seen.get(key);
@@ -575,6 +588,7 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
         continue;
       }
       resolved.push({ c, real });
+      if (gitMissing) continue; // git に依る作業フォルダは確かめない（下で項目ごと出さない）
       const top = await runTool(deps.proc, "git", ["-C", wd, "rev-parse", "--show-toplevel"]);
       if ("notFound" in top) {
         const detail = offline === undefined ? `（${top.notFound}）` : "";
@@ -606,8 +620,11 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
         wdErrors.push(`${label(c)} の workdir の origin が ${target} を指していない（別のリポジトリの clone）`);
       }
     }
-    if (wdErrors.length > 0) fail("作業フォルダ", wdErrors.join("。"), "workdir に、作業のリポジトリを github.com から clone したフォルダの絶対パスを書く");
-    else pass("作業フォルダ");
+    // git が無い（オフライン診断で git を誤りにした）ときは、作業フォルダの項目を確かめず、重ねて名指さない（cli.md C4 オフライン診断・C4-37）。
+    if (!gitMissing) {
+      if (wdErrors.length > 0) fail("作業フォルダ", wdErrors.join("。"), "workdir に、作業のリポジトリを github.com から clone したフォルダの絶対パスを書く");
+      else pass("作業フォルダ");
+    }
 
     const byPath = new Map<string, ChannelEntry[]>();
     for (const r of resolved) byPath.set(r.real, [...(byPath.get(r.real) ?? []), r.c]);
