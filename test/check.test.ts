@@ -294,7 +294,8 @@ test("C4-22: クラウドの形で Wrangler が 4.73.9・GITHUB_TOKEN が ghp_ �
   assertNoQueries(r);
 
   world.wranglerVersion = "4.74.0";
-  const fixed = await check(tempHome(t, cloudFiles()), world, ["check", "--cloud", "--offline"]);
+  // 指定の順は問わない（--offline を先に書いてもクラウドの形を確かめる）。
+  const fixed = await check(tempHome(t, cloudFiles()), world, ["check", "--offline", "--cloud"]);
   assert.equal(fixed.code, 0, fixed.stderr + fixed.stdout);
   assert.deepEqual(items(fixed), CLOUD_OFFLINE_ITEMS);
   assert.match(fixed.stdout, /認証・疎通は未確認。.*spin-slackbot check --cloud を実行する/);
