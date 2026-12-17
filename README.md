@@ -18,6 +18,7 @@ bot には 2 つの形がある。どちらか、または両方を使う（別�
 | bot の目的、対応範囲、受け入れ条件 | [要求](docs/v1/requirements/requirements.md)・[範囲と原則](docs/v1/spec/scope.md) |
 | CLI のコマンド、設定の検査、終了コード | [CLI の仕様](docs/v1/spec/cli.md) |
 | Slack の依頼受付、Claude Code の実行、結果の返信 | [PC の仕様](docs/v1/spec/request.md)・[クラウドの仕様](docs/v1/spec/cloud.md) |
+| メンションなしで報告スレッドに指示する | [通常返信の仕様](docs/v2/spec/report-replies.md) |
 | 依頼を処理する条件、仕様の質問と回答 | [決定表](docs/v1/shared/decision_table.csv)・[Q&A](docs/v1/shared/qa.csv) |
 
 ## 目次
@@ -35,6 +36,8 @@ bot には 2 つの形がある。どちらか、または両方を使う（別�
 - [危ないことの確かめ](#危ないことの確かめ)
 
 ## 用語
+
+以下は v1 の用語表。報告スレッドの通常返信は [通常返信の仕様](docs/v2/spec/report-replies.md) を参照。
 
 この README の言葉は次の意味で使う（仕様の用語集 `docs/v1/shared/glossary.csv` と同じ）。
 
@@ -159,9 +162,8 @@ npx github:spin-dd/slackbot init
 
 1. <https://api.slack.com/apps> を開き、「Create New App」→「From an app manifest」を選ぶ。
 2. 使うワークスペースを選び、「YAML」のタブにリポジトリの [`slack-manifest.yml`](slack-manifest.yml) の中身を貼って「Next」→「Create」を押す。
-   Socket Mode で `app_mention`（bot へのメンション）を受け、bot の権限が `app_mentions:read`・`chat:write`・`channels:read`・`groups:read`・`channels:history`・`groups:history` だけのアプリができる。
-   `channels:history`（公開のチャンネル）・`groups:history`（非公開のチャンネル）は、定期処理の報告スレッドで指示を受けるときに親投稿を読むのに使う（実行の方法が `local` のチャンネルだけ）。
-   前の版の manifest でアプリを作ってあれば、manifest を貼り直してアプリを入れ直す（下の 4 の「Install App」）。
+   PC 用アプリは Socket Mode で `app_mention`・`message.channels`・`message.groups` を購読する。`channels:history` と `groups:history` は、公開・非公開チャンネルのメッセージの購読と、報告スレッドの親投稿の取得に必要となる。
+   既存の PC 用アプリでは「App Manifest」で購読イベントを更新し、必要なスコープを追加する。スコープを追加した場合は「Install App」からワークスペースに再インストールする。
 3. アプリのトークンを取る: 左の「Basic Information」→「App-Level Tokens」→「Generate Token and Scopes」で、名前を付け、スコープに `connections:write` を足して「Generate」を押す。
    出た `xapp-` で始まる値を、`~/.config/slackbot/.env` の `SLACK_APP_TOKEN` に書く。
 4. bot のトークンを取る: 左の「Install App」→「Install to <ワークスペース>」→「許可する」を押す。
@@ -280,6 +282,10 @@ channels:
 - macOS の常駐版にその場で反映する場合は、依頼の完了後に `spin-slackbot service uninstall` と `spin-slackbot service install` を順に実行する。
 - 既存の Issue の報告スレッドを使用する場合は、[PC の形の導入](#pc-の形の導入)の手順に沿って同じ Slack アプリに履歴の権限を追加し、再承認する。
 - クラウドの形では、受付を更新する場合に更新後のパッケージで `spin-slackbot cloud deploy` を実行する。
+
+## 報告スレッドで指示する
+
+登録済みの `local` チャンネルの報告スレッドでは、許可リストの本人がメンションなしで計画の修正を依頼できる。準備ができたら `OK` または `この計画で進めて` と返信する。作業開始後の修正指示も同じスレッドに返信する。結果は元の Issue とスレッドに記録される。 [通常返信の仕様](docs/v2/spec/report-replies.md)
 
 ## ハーネスの書き方の例
 

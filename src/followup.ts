@@ -31,7 +31,7 @@ export function workItemFromRequest(
 export function resultItemFromRequest(
   request: AcceptedRequest,
   finish: (request: AcceptedRequest, state: RequestState) => void,
-  resultFound?: (request: AcceptedRequest, comment: IssueComment) => void,
+  resultFound?: (request: AcceptedRequest, comment: IssueComment) => void | Promise<void>,
 ): ResultItem {
   const item: ResultItem = { ...workItemFromRequest(request, finish), noticeDelivered: request.createdNoticeDelivered };
   return resultFound === undefined ? item : { ...item, resultFound: (comment) => resultFound(request, comment) };

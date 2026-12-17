@@ -72,12 +72,12 @@ function urlKeys(value: unknown, path = ""): string[] {
   ]);
 }
 
-function assertMentionAndScopes(m: ReturnType<typeof manifest>, scopes: string[]): void {
+function assertManifest(m: ReturnType<typeof manifest>, scopes: string[], events: string[]): void {
   // manifest の鍵の並びをまるごと比べ、ほかの受け口（functions・outgoing_domains・function_runtime など）を足しても通らないようにする。
   assert.deepEqual(Object.keys(m.raw).sort(), ["_metadata", "display_information", "features", "oauth_config", "settings"]);
   assert.deepEqual(Object.keys(obj(m.raw["oauth_config"], "oauth_config")), ["scopes"], "oauth_config は bot の権限だけ");
   assert.deepEqual(Object.keys(m.settings).sort(), ["event_subscriptions", "interactivity", "org_deploy_enabled", "socket_mode_enabled", "token_rotation_enabled"]);
-  assert.deepEqual(m.events["bot_events"], ["app_mention"], "受ける知らせは app_mention だけ");
+  assert.deepEqual(m.events["bot_events"], events);
   assert.equal(m.events["user_events"], undefined, "人のイベントを受けない");
   assert.deepEqual(m.settings["interactivity"], { is_enabled: false }, "ボタンなどの操作を受けない");
   assert.deepEqual(Object.keys(m.features), ["bot_user"], "bot のほかの機能（slash コマンドなど）を持たない");
@@ -97,11 +97,11 @@ test("D1-1: .env.example（PC の形とクラウドの形）は欄の名前が�
   }
 });
 
-test("D1-2: PC の形の manifest は Socket Mode で app_mention を受け、bot の権限は 4 つと会話の履歴を読む 2 つだけである", () => {
+test("D1-2: PC 用マニフェストは Socket Mode でメンションと公開・非公開のメッセージを購読する", () => {
   const m = manifest(PC_MANIFEST);
   assert.equal(m.settings["socket_mode_enabled"], true, "Socket Mode でつなぐ");
   assert.deepEqual(urlKeys(m.raw), [], "送信先の URL を持たない（どこにも URL の鍵が無い）");
-  assertMentionAndScopes(m, PC_BOT_SCOPES);
+  assertManifest(m, PC_BOT_SCOPES, ["app_mention", "message.channels", "message.groups"]);
 });
 
 test("D1-11: クラウドの形の manifest は送信先の URL で app_mention を受け、bot の権限は 4 つだけである", () => {
@@ -109,7 +109,7 @@ test("D1-11: クラウドの形の manifest は送信先の URL で app_mention 
   assert.equal(m.settings["socket_mode_enabled"], false, "Socket Mode を使わない");
   assert.match(String(m.events["request_url"]), /^https:\/\/\S+$/, "送信先の URL（https）");
   assert.deepEqual(urlKeys(m.raw), ["settings.event_subscriptions.request_url"], "URL は Events API の送信先だけ");
-  assertMentionAndScopes(m, BOT_SCOPES);
+  assertManifest(m, BOT_SCOPES, ["app_mention"]);
   // PC の形とは別のアプリ（別の名前の bot）にする（Q-R-019）。
   const pc = manifest(PC_MANIFEST);
   assert.notEqual(m.name, pc.name);

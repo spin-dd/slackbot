@@ -42,6 +42,7 @@ export interface MentionEvent {
   ts: string;
   /** スレッドの親の時刻（スレッドの中の発言のとき）。 */
   threadTs?: string | undefined;
+  source?: "threadReply";
 }
 
 export interface Logger {
@@ -109,6 +110,7 @@ export const APPROVE_PHRASE = "この計画で進めて";
 
 /** handleMention が何をしたか（テストとログのため）。 */
 export type MentionOutcome =
+  | "通常返信の対象外"
   | "古い発言"
   | "入力が欠けた"
   | "同じ発言"
@@ -344,6 +346,13 @@ export class Receiver {
       return "許可リストに無い";
     }
 
+    if (event.source === "threadReply") {
+      if (channel.mode !== "local" || event.threadTs === undefined || event.threadTs === event.ts || this.hasRequestRecord(channel, event.threadTs)) {
+        return "通常返信の対象外";
+      }
+      return this.acceptReportThread(event, event.channel, event.user, key, channel, event.threadTs);
+    }
+
     const raw = event.text ?? "";
     if (event.threadTs !== undefined && event.threadTs !== event.ts) {
       const parent = this.threadIssue(channel, event.threadTs);
@@ -552,6 +561,7 @@ export class Receiver {
     const noIssue = async (why: string): Promise<MentionOutcome> => {
       release();
       this.log(`課題の無いスレッド（${why}）: ${where}`);
+      if (event.source === "threadReply") return "通常返信の対象外";
       await this.reply(slackChannel, threadTs, REPLIES.noIssueThread);
       return "課題の無いスレッド";
     };
@@ -584,6 +594,12 @@ export class Receiver {
       if (error instanceof SlackApiError && error.error === "missing_scope") {
         // 権限を足していないアプリでは報告スレッドでないとし、失敗にしない（Q-S-074）。
         return noIssue("親投稿を読む権限が無い（missing_scope）。報告スレッドを使うなら Slack のアプリに channels:history・groups:history を足す");
+      }
+      if (event.source === "threadReply") {
+        release();
+        this.log(`通常返信の親投稿を取得できない: ${where}（${errorText(error)}）`);
+        this.seen.delete(key);
+        return "通常返信の対象外";
       }
       return fail(`親投稿を読めない。${errorText(error)}`);
     }
@@ -663,11 +679,16 @@ export class Receiver {
     first?: FirstInstruction,
   ): Promise<MentionOutcome> {
     const parent = { repo: binding.repo, issue: { number: binding.issue.number, url: binding.issue.url } };
+    const ordinaryReply = event.source === "threadReply";
+    const instruction = text.trim();
+    const explicitApproval = instruction.toUpperCase() === "OK" || instruction === APPROVE_PHRASE;
     if (binding.phase === "作業の後") {
+      if (ordinaryReply && explicitApproval) return "通常返信の対象外";
       this.log(`報告スレッドの作業の後の指示なので、続きの依頼として受ける: channel=${slackChannel} thread=${binding.ts} ts=${event.ts}`);
       return this.acceptFollowUp(event, slackChannel, user, key, channel, binding.ts, parent);
     }
-    const kind = text.includes(APPROVE_PHRASE) ? "承認" : "計画の修正";
+    const approve = ordinaryReply ? explicitApproval : text.includes(APPROVE_PHRASE);
+    const kind = approve ? "承認" : "計画の修正";
     return this.acceptFollowUp(event, slackChannel, user, key, channel, binding.ts, parent, kind, first);
   }
 
