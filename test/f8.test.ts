@@ -1,14 +1,17 @@
-// F8 報告スレッドの指示を受け付ける（docs/v1/spec/request.md の F8 のテストケース）のうち、報告スレッドの判定と課題への紐づけ。
+// F8 報告スレッドの指示を受け付ける（docs/v1/spec/request.md の F8 のテストケース）（報告スレッドの判定と課題への紐づけ・計画の修正・承認・作業の後の続きの依頼）。
 // Slack・GitHub は偽物の口で差し替える。
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { REPLIES, Receiver, type AcceptSettings, type MentionEvent } from "../src/accept.js";
+import { REPLIES, Receiver, approvalBody, followUpBody, type AcceptSettings, type AcceptedRequest, type MentionEvent, type RequestState } from "../src/accept.js";
 import { createClaude, createGitHub, type Deps, type ProcessRunner, type RunOptions, type RunResult } from "../src/deps.js";
 import type { JournalFile } from "../src/journal.js";
-import { PLAN_MARKER, ReportThreadIndex, issueLinks, reportThreadsPath } from "../src/report-threads.js";
+import { resultItemFromRequest, workItemFromRequest } from "../src/followup.js";
+import { PLAN_MARKER, ReportThreadIndex, hasPlanMarker, issueLinks, reportThreadsPath } from "../src/report-threads.js";
+import { ResultReturner } from "../src/result.js";
+import { SUMMARY_MARK, Worker, resultMarker, workPrompt } from "../src/work.js";
 import { mentionFromEnvelope } from "../src/slack-real.js";
 import { ThreadIndex } from "../src/threads.js";
-import { FakeClock, FakeSlack } from "./fakes.js";
+import { FakeClock, FakeProcessRunner, FakeSlack } from "./fakes.js";
 
 const START = new Date(1700000000123);
 /** 報告スレッド A・B の親投稿の時刻（定期処理が書いた。bot の起動より前でもよい）。 */
@@ -30,10 +33,22 @@ interface Call {
   options: RunOptions | undefined;
 }
 
-/** gh の呼び出しを受ける偽物。既定: 課題を立てると #7、課題を読むと読める。 */
+/** gh の呼び出しを受ける偽物。既定: 課題を立てると #7、課題を読むと本文とコメントが読め、コメントを付けると課題に足してその URL を返す。 */
 class Gh implements ProcessRunner {
   readonly calls: Call[] = [];
+  /** 課題の本文（計画の元）。 */
+  body = "計画の本文";
+  /** 課題のコメント。 */
+  readonly comments: { url: string; body: string }[] = [];
+  private nextComment = 100;
   constructor(private readonly respond?: (call: Call) => RunResult | undefined) {}
+  /** 課題にコメントを足す（Claude Code や人が書いた）。URL を返す。 */
+  addComment(body: string, repo = "o/b", n = N): string {
+    this.nextComment += 1;
+    const url = `https://github.com/${repo}/issues/${n}#issuecomment-${this.nextComment}`;
+    this.comments.push({ url, body });
+    return url;
+  }
   async run(command: string, args: readonly string[], options?: RunOptions): Promise<RunResult> {
     assert.equal(command, "gh");
     const call = { args: [...args], options };
@@ -42,7 +57,8 @@ class Gh implements ProcessRunner {
     if (r !== undefined) return r;
     const repo = args[args.indexOf("--repo") + 1] ?? "";
     if (args[1] === "create") return { code: 0, stdout: `https://github.com/${repo}/issues/7\n`, stderr: "" };
-    if (args[1] === "view") return { code: 0, stdout: JSON.stringify({ number: Number(args[2]) }), stderr: "" };
+    if (args[1] === "view") return { code: 0, stdout: JSON.stringify({ number: Number(args[2]), body: this.body, comments: this.comments }), stderr: "" };
+    if (args[1] === "comment") return { code: 0, stdout: `${this.addComment(call.options?.input ?? "", repo, Number(args[2]))}\n`, stderr: "" };
     return { code: 0, stdout: "", stderr: "" };
   }
   writes(): Call[] {
@@ -77,15 +93,19 @@ async function setup(options: SetupOptions = {}) {
   const reportFile = options.reportFile ?? new MemoryFile();
   const reportThreads = await ReportThreadIndex.open(reportFile, logger);
   const threads = await ThreadIndex.open(options.threadsFile ?? new MemoryFile(), logger);
-  const started: unknown[] = [];
+  const started: AcceptedRequest[] = [];
+  const finished: { request: AcceptedRequest; state: RequestState }[] = [];
   const receiver = new Receiver(deps, SETTINGS, START, logger, {
     threads,
     reportThreads,
     startWork: (r) => {
       started.push(r);
     },
+    finished: (request, state) => {
+      finished.push({ request, state });
+    },
   });
-  return { receiver, proc, slack, logs, reportThreads, reportFile, threads, started };
+  return { receiver, proc, slack, logs, reportThreads, reportFile, threads, started, finished, deps, logger };
 }
 
 let nextTs = 0;
@@ -123,7 +143,7 @@ test("F8-10: 課題 #N に報告スレッド A が紐づいていれば、同じ
   const t = await setup();
   parent(t.slack, THREAD_A, `課題 ${LINK_N}`);
   parent(t.slack, THREAD_B, `同じ課題 ${LINK_N}`);
-  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここを計画に追加して")), "報告スレッドの指示");
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここを計画に追加して")), "計画の修正を書いた");
   const before = t.proc.calls.length;
 
   assert.equal(await t.receiver.handleMention(inThread(THREAD_B, "<@UBOT> こちらでも直して")), "別のスレッドで扱っている");
@@ -162,7 +182,7 @@ test("F8-13: 親投稿に作業のリポジトリの課題 #N へのリンクが
   const t = await setup();
   parent(t.slack, THREAD_A, `${LINK_N} 再掲 <https://github.com/O/B/issues/${N}|#${N}> 参考 <https://github.com/x/y/issues/9>`);
   assert.deepEqual(issueLinks(`${LINK_N} <https://github.com/x/y/issues/9>`, "o/b"), [N]);
-  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> 計画を直して")), "報告スレッドの指示");
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> 計画を直して")), "計画の修正を書いた");
   const bound = t.reportThreads.find("C0B", THREAD_A);
   assert.equal(bound?.issue.number, N);
   assert.equal(bound?.repo, "o/b");
@@ -180,9 +200,9 @@ test("F8-14: 親投稿に課題へのリンクが無ければ「課題の無い�
 test("F8-15: 親投稿を人が書いても、課題 #N へのリンクが 1 つなら、許可リストの人のメンションを課題 #N の報告スレッドとして受け付ける", async () => {
   const t = await setup();
   parent(t.slack, THREAD_A, `この課題を進めたい <https://github.com/o/b/issues/${N}|こちら>`);
-  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> 計画を直して")), "報告スレッドの指示");
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> 計画を直して")), "計画の修正を書いた");
   assert.deepEqual(t.slack.reads, [{ channel: "C0B", ts: THREAD_A }]);
-  assert.deepEqual(t.proc.calls.map((c) => c.args.slice(0, 5)), [["issue", "view", String(N), "--repo", "o/b"]], "紐づける前に課題を読む");
+  assert.deepEqual(t.proc.calls[0]?.args.slice(0, 7), ["issue", "view", String(N), "--repo", "o/b", "--json", "number"], "紐づける前に課題を読む");
   assert.deepEqual(t.reportThreads.find("C0B", THREAD_A)?.issue, { number: N, url: `https://github.com/o/b/issues/${N}` });
   await t.reportThreads.saved();
   assert.ok(t.reportFile.text?.includes(THREAD_A), "紐づけをファイルに残す");
@@ -239,13 +259,13 @@ test("報告スレッドの記録: 紐づけは bot を起動し直しても保�
   const reportFile = new MemoryFile();
   const first = await setup({ reportFile });
   parent(first.slack, THREAD_A, LINK_N);
-  assert.equal(await first.receiver.handleMention(inThread(THREAD_A, "<@UBOT> 計画を直して")), "報告スレッドの指示");
+  assert.equal(await first.receiver.handleMention(inThread(THREAD_A, "<@UBOT> 計画を直して")), "計画の修正を書いた");
   await first.reportThreads.saved();
 
   const slack = new FakeSlack();
   const again = await setup({ reportFile, slack });
   assert.equal(again.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前");
-  assert.equal(await again.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "報告スレッドの指示");
+  assert.equal(await again.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
   assert.deepEqual(slack.reads, [], "紐づいたスレッドの親投稿は読まない");
   // 起動し直しても、同じ課題をリンクする別のスレッドは紐づかない。
   parent(slack, THREAD_B, LINK_N);
@@ -274,4 +294,241 @@ test("報告スレッドの紐づけ: 紐づけた課題のリポジトリがチ
 
 test("計画の目印は [slackbot-plan] である（D-D-001）", () => {
   assert.equal(PLAN_MARKER, "[slackbot-plan]");
+});
+
+// ---- 計画の修正・承認・作業の後（F8-2〜9・F8-19〜21） ----
+
+type Setup = Awaited<ReturnType<typeof setup>>;
+
+const ISSUE_URL = `https://github.com/o/b/issues/${N}`;
+
+/** 課題 #N にリンクする報告スレッド A を用意する（親投稿を置くだけ。紐づけは最初の指示で起きる）。 */
+async function reportThread(options: SetupOptions = {}): Promise<Setup> {
+  const t = await setup(options);
+  parent(t.slack, THREAD_A, `定期処理の結果 ${LINK_N}`);
+  return t;
+}
+
+/** gh issue comment の呼び出し（課題に書いたコメント）。 */
+function commentCalls(t: Setup) {
+  return t.proc.calls.filter((c) => c.args[1] === "comment");
+}
+
+/** 受付が対応を頼んだ依頼を、本物の F3 に渡し、結果のコメントを読ませる（計画の修正の結果は受付が計画のコメントとして記録する）。 */
+async function returnResult(t: Setup, request: AcceptedRequest) {
+  const returner = new ResultReturner(t.deps, { limitSeconds: 60, secrets: [] }, t.logger);
+  const item = resultItemFromRequest(request, (r, st) => t.receiver.finish(r, st), (r, c) => t.receiver.reportResult(r, c));
+  return returner.poll(item);
+}
+
+/** Claude Code が書く結果のコメント（その依頼の印・要約の目印つき）。plan なら計画の目印の行を足す。 */
+function resultBody(request: AcceptedRequest, plan: boolean, title: string): string {
+  return [resultMarker(request.channel.id, request.ts), plan ? `  ${PLAN_MARKER}  ` : "", `${title}の本文`, SUMMARY_MARK, `${title} 1`, `${title} 2`, `${title} 3`].join("\n");
+}
+
+/** 計画の修正を受け付けさせ、Claude Code が計画のコメント C を書いて F3 が返すまで進める。C の URL を返す。 */
+async function revisePlan(t: Setup): Promise<string> {
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここを計画に追加して")), "計画の修正を書いた");
+  const request = t.started.at(-1) as AcceptedRequest;
+  const c = t.proc.addComment(resultBody(request, true, "計画 C"));
+  assert.equal(await returnResult(t, request), "返した");
+  return c;
+}
+
+test("F8-2: 報告スレッドで作業の前に「ここを計画に追加して」とメンションすると、課題に計画の修正の依頼のコメントが付き、「計画の修正を受け付けた」が返り、計画の修正だけを頼む", async () => {
+  const t = await reportThread();
+  const event = inThread(THREAD_A, "<@UBOT> ここを計画に追加して");
+  assert.equal(await t.receiver.handleMention(event), "計画の修正を書いた");
+  const comments = commentCalls(t);
+  assert.equal(comments.length, 1);
+  assert.deepEqual(comments[0]?.args.slice(0, 4), ["issue", "comment", String(N), "--repo"]);
+  const link = await t.slack.permalink("C0B", event.ts);
+  assert.equal(comments[0]?.options?.input, followUpBody(" ここを計画に追加して", link), "指示文と発言へのリンク（F4 と同じ形）");
+  const commentUrl = t.proc.comments[0]?.url as string;
+  assert.deepEqual(t.slack.posted, [{ channel: "C0B", threadTs: THREAD_A, text: REPLIES.planWritten(N, commentUrl) }]);
+  assert.equal(REPLIES.planWritten(N, commentUrl), `課題 #${N} に計画の修正の依頼を書きました <${commentUrl}>`);
+  assert.equal(t.started.length, 1);
+  const request = t.started[0] as AcceptedRequest;
+  assert.equal(request.state, "対応中");
+  assert.deepEqual(request.report, { kind: "計画の修正", planUrl: ISSUE_URL });
+  const prompt = workPrompt(workItemFromRequest(request, () => {}));
+  assert.ok(prompt.includes(commentUrl), "計画の修正の依頼のコメントを指す");
+  assert.ok(prompt.includes(`今の計画 ${ISSUE_URL}`), "今の計画を読ませる");
+  assert.ok(prompt.includes(`前後の空白を除くと ${PLAN_MARKER} だけの行`), "計画の目印を付けさせる");
+  assert.ok(prompt.includes("直した計画の全文を、課題に 1 件のコメントとして書くことだけ"), "計画の全文を 1 件書くことだけを頼む");
+  assert.ok(prompt.includes("ファイル・文書は編集しないでください"), "文書の編集を頼まない");
+  assert.ok(prompt.includes("質問を課題に 1 件のコメントとして書いてください"), "曖昧なら質問を頼む");
+  assert.ok(prompt.includes(resultMarker("C0B", event.ts)), "結果のコメントの印");
+  assert.ok(!prompt.includes("ここを計画に追加して"), "依頼文を含めない");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前", "計画の修正では作業の後に進まない");
+});
+
+test("F8-3: 計画の修正の後に Claude Code が計画の目印つきの結果のコメントを書くと、結果のリンクと 3 行の要約が返り、そのコメントが今の計画になる", async () => {
+  const t = await reportThread();
+  const c = await revisePlan(t);
+  const result = t.slack.posted.at(-1);
+  assert.ok(result?.text.includes(c), "結果のリンク");
+  assert.ok(result?.text.includes("計画 C 1") && result.text.includes("計画 C 3"), "3 行の要約");
+  assert.equal(result?.threadTs, THREAD_A);
+  assert.deepEqual(t.reportThreads.find("C0B", THREAD_A)?.plans, [c]);
+  assert.equal(t.started[0]?.state, "結果を返した");
+  // 今の計画は C: 承認すると C を承認した計画にする。
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
+  assert.equal(t.started.at(-1)?.report?.planUrl, c);
+});
+
+test("F8-4: 作業の前・今の計画が計画のコメント C のとき「この計画で進めて」を含むメンションをすると、課題に承認と C へのリンクが書かれ、「承認を受け付けた」が返り、チャンネルの作業フォルダで C に沿って対応を頼む", async () => {
+  const t = await reportThread();
+  const c = await revisePlan(t);
+  const event = inThread(THREAD_A, "<@UBOT> よさそう。この計画で進めてください");
+  const before = commentCalls(t).length;
+  assert.equal(await t.receiver.handleMention(event), "承認を書いた");
+  const comments = commentCalls(t).slice(before);
+  assert.equal(comments.length, 1);
+  const link = await t.slack.permalink("C0B", event.ts);
+  assert.equal(comments[0]?.options?.input, approvalBody(" よさそう。この計画で進めてください", c, link), "承認と承認した計画へのリンク");
+  assert.deepEqual(t.slack.posted.at(-1), { channel: "C0B", threadTs: THREAD_A, text: REPLIES.approved(N, c) });
+  assert.equal(REPLIES.approved(N, c), `課題 #${N} の計画で作業を始めます <${c}>`);
+  const request = t.started.at(-1) as AcceptedRequest;
+  assert.equal(request.state, "対応中");
+  assert.deepEqual(request.report, { kind: "承認", planUrl: c });
+  const bound = t.reportThreads.find("C0B", THREAD_A);
+  assert.equal(bound?.phase, "作業の後");
+  assert.equal(bound?.approved?.url, c);
+  // チャンネルの作業フォルダで、C に沿って対応を頼む（F2 の本物の Worker に渡す）。
+  const claude = new FakeProcessRunner();
+  const worker = new Worker({ ...t.deps, proc: claude, claude: createClaude(claude), github: createGitHub(claude) }, t.logger);
+  await worker.start(workItemFromRequest(request, (r, st) => t.receiver.finish(r, st)));
+  const run = claude.calls.find((x) => x.command === "claude");
+  assert.equal(run?.options?.cwd, "/w/b");
+  assert.ok(run?.options?.input?.includes(`承認した計画 ${c} に沿って対応して`), "承認した計画へのリンクを含め、その計画に沿って対応するよう頼む");
+  assert.ok(!run?.options?.input?.includes("この計画で進めて"), "依頼文を含めない");
+});
+
+test("F8-5: 作業の前・計画のコメントが無いとき「この計画で進めて」を含むメンションをすると、課題の本文の計画を承認した計画として対応を頼む", async () => {
+  const t = await reportThread();
+  t.proc.body = "本文の計画";
+  t.proc.addComment(`人のコメント\n${PLAN_MARKER}`); // bot が計画のコメントと見分けていないコメントは計画にならない
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
+  assert.deepEqual(t.started.at(-1)?.report, { kind: "承認", planUrl: ISSUE_URL });
+  assert.deepEqual(t.reportThreads.find("C0B", THREAD_A)?.approved, { url: ISSUE_URL, body: "本文の計画" });
+  assert.deepEqual(t.slack.posted.at(-1), { channel: "C0B", threadTs: THREAD_A, text: REPLIES.approved(N, ISSUE_URL) });
+});
+
+test("F8-6: 承認を受け付けた後、起動の直前に課題の本文が書き換えられていたら、起動せず「計画が変わった」を返し、指示は断ったで終わる", async () => {
+  const t = await reportThread();
+  // 「承認を受け付けた」を返す間（起動の前）に、課題の本文が書き換えられる。
+  t.slack.failPost = (m) => {
+    if (m.text.startsWith(`課題 #${N} の計画で作業を始めます`)) t.proc.body = "書き換えた本文";
+    return false;
+  };
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "計画が変わった");
+  assert.deepEqual(t.started, [], "Claude Code を起動しない");
+  assert.deepEqual(t.slack.posted.at(-1), { channel: "C0B", threadTs: THREAD_A, text: REPLIES.planChanged(ISSUE_URL) });
+  assert.equal(
+    REPLIES.planChanged(ISSUE_URL),
+    `承認の後に計画が変わりました。計画を確かめて、もう一度「この計画で進めて」とメンションしてください <${ISSUE_URL}>`,
+  );
+  const request = t.receiver.requests().at(-1);
+  assert.equal(request?.state, "断った");
+  assert.deepEqual(t.finished.map((f) => f.state), ["断った"], "依頼の記録から外す");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前", "起動していないので作業の前のまま");
+  assert.equal(t.receiver.busy("C0B"), false);
+});
+
+test("F8-7: 承認の作業が結果を返した後に「ここも直して」とメンションすると、F4 の続きの依頼として課題にコメントが付き、承認を待たずに対応を頼む", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
+  const approval = t.started.at(-1) as AcceptedRequest;
+  t.proc.addComment(resultBody(approval, false, "作業"));
+  assert.equal(await returnResult(t, approval), "返した");
+  const event = inThread(THREAD_A, "<@UBOT> ここも直して");
+  assert.equal(await t.receiver.handleMention(event), "続きの依頼を書いた");
+  const comment = commentCalls(t).at(-1);
+  assert.equal(comment?.options?.input, followUpBody(" ここも直して", await t.slack.permalink("C0B", event.ts)));
+  const commentUrl = t.proc.comments.at(-1)?.url as string;
+  assert.deepEqual(t.slack.posted.at(-1), { channel: "C0B", threadTs: THREAD_A, text: REPLIES.followUpWritten(N, commentUrl) });
+  const request = t.started.at(-1) as AcceptedRequest;
+  assert.equal(request.state, "対応中");
+  assert.equal(request.report, undefined, "計画の修正でも承認でもない");
+  assert.equal(request.followUpCommentUrl, commentUrl);
+});
+
+test("F8-8: 承認の作業が時間の上限で打ち切られた後に「この計画で進めて」を含むメンションをすると、作業の後なので続きの依頼として受ける", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
+  t.receiver.finish(t.started.at(-1) as AcceptedRequest, "打ち切った");
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> もう一度この計画で進めて")), "続きの依頼を書いた");
+  assert.equal(t.started.at(-1)?.report, undefined);
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の後", "打ち切っても戻らない");
+});
+
+test("F8-9: 同じチャンネルの依頼が対応中のとき報告スレッドで計画の修正を頼むと、課題に書かず「断った」を返す", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention({ channel: "C0B", user: "U1", text: "<@UBOT> 別の依頼", ts: freshTs() }), "課題を立てた");
+  assert.equal(t.receiver.busy("C0B"), true);
+  const before = commentCalls(t).length;
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここを計画に追加して")), "断った");
+  assert.equal(commentCalls(t).length, before, "課題に書かない");
+  assert.deepEqual(t.slack.posted.at(-1), { channel: "C0B", threadTs: THREAD_A, text: REPLIES.refused });
+  assert.equal(t.started.length, 1, "計画の修正を頼まない");
+  assert.equal(t.receiver.requests().at(-1)?.state, "断った");
+});
+
+test("F8-19: 作業の前に承認の発言が 2 回届いても、課題の承認のコメントは 1 件で、作業は 1 回だけ頼む", async () => {
+  const t = await reportThread();
+  const event = inThread(THREAD_A, "<@UBOT> この計画で進めて");
+  const [first, second] = await Promise.all([t.receiver.handleMention(event), t.receiver.handleMention({ ...event })]);
+  assert.deepEqual([first, second], ["承認を書いた", "同じ発言"]);
+  assert.equal(await t.receiver.handleMention({ ...event }), "同じ発言", "作業を始めた後の再送");
+  assert.equal(commentCalls(t).length, 1);
+  assert.equal(t.started.length, 1);
+  assert.equal(t.slack.posted.filter((m) => m.text === REPLIES.approved(N, ISSUE_URL)).length, 1);
+});
+
+test("F8-20: 報告スレッドを紐づけ、作業の前・計画のコメント C がある状態で bot を再起動し「この計画で進めて」とメンションすると、紐づけと作業の前が保たれ、C に沿って対応を頼む", async () => {
+  const reportFile = new MemoryFile();
+  const first = await reportThread({ reportFile });
+  const c = await revisePlan(first);
+  const cBody = first.proc.comments.find((x) => x.url === c)?.body as string;
+  await first.reportThreads.saved();
+
+  const slack = new FakeSlack();
+  const again = await setup({ reportFile, slack });
+  again.proc.comments.push({ url: c, body: cBody });
+  assert.equal(again.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前");
+  assert.equal(await again.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
+  assert.deepEqual(slack.reads, [], "紐づけを保ち、親投稿を読み直さない");
+  assert.deepEqual(again.started.at(-1)?.report, { kind: "承認", planUrl: c });
+  assert.ok(workPrompt(workItemFromRequest(again.started.at(-1) as AcceptedRequest, () => {})).includes(`承認した計画 ${c}`));
+});
+
+test("F8-21: 計画の修正の依頼で Claude Code が計画の目印の無い質問のコメントを書くと、質問のリンクと要約が返り、今の計画は変わらない", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> いい感じにして")), "計画の修正を書いた");
+  const request = t.started.at(-1) as AcceptedRequest;
+  const q = t.proc.addComment(resultBody(request, false, "質問"));
+  assert.equal(await returnResult(t, request), "返した");
+  const result = t.slack.posted.at(-1);
+  assert.ok(result?.text.includes(q) && result.text.includes("質問 1"), "質問のリンクと要約");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.plans, undefined, "計画のコメントにしない");
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
+  assert.equal(t.started.at(-1)?.report?.planUrl, ISSUE_URL, "今の計画は課題の本文のまま");
+});
+
+test("報告スレッドの記録: 作業の後に進んだことと承認した計画は、bot を起動し直しても保つ", async () => {
+  const reportFile = new MemoryFile();
+  const first = await reportThread({ reportFile });
+  assert.equal(await first.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
+  await first.reportThreads.saved();
+  const reopened = await ReportThreadIndex.open(reportFile, { log: () => {} });
+  const bound = reopened.find("C0B", THREAD_A);
+  assert.equal(bound?.phase, "作業の後");
+  assert.deepEqual(bound?.approved, { url: ISSUE_URL, body: "計画の本文" });
+});
+
+test("計画の目印の行: 前後の空白を除くと [slackbot-plan] だけの行があるときだけ計画のコメントとする（D-D-001）", () => {
+  assert.equal(hasPlanMarker(`計画\n \t${PLAN_MARKER}\u3000\n本文`), true);
+  assert.equal(hasPlanMarker(`計画 ${PLAN_MARKER} 本文`), false);
+  assert.equal(hasPlanMarker("計画"), false);
 });

@@ -5,8 +5,9 @@
 // 依頼の記録の無いスレッドへのメンションは、親投稿を読み、報告スレッドなら F8（docs/v1/spec/request.md の「F8 報告スレッドの指示を受け付ける」）として課題に紐づける。
 // Slack との接続（Socket Mode）は C2 の周が入れ、ここの handleMention を呼ぶ。
 import type { Deps } from "./deps.js";
-import { ReportThreadIndex, issueLinks, issueUrl, type ReportThread } from "./report-threads.js";
+import { ReportThreadIndex, hasPlanMarker, issueLinks, issueUrl, type Plan, type ReportThread } from "./report-threads.js";
 import type { ThreadIndex } from "./threads.js";
+import type { ReportWork } from "./work.js";
 
 /** 依頼の状態（共通「依頼の状態」）。 */
 export type RequestState = "受け付けた" | "課題に書いた" | "対応中" | "結果を返した" | "打ち切った" | "失敗した" | "断った";
@@ -66,6 +67,8 @@ export interface AcceptedRequest {
   readonly threadTs?: string | undefined;
   /** 続きの依頼なら、bot が課題に付けた続きの依頼のコメントへのリンク（付けた後）。 */
   readonly followUpCommentUrl?: string | undefined;
+  /** 報告スレッドの作業の前の指示（F8 の計画の修正・承認）なら、その頼み方（今の計画・承認した計画へのリンク）。 */
+  readonly report?: ReportWork | undefined;
 }
 
 export interface AcceptHooks {
@@ -78,7 +81,7 @@ export interface AcceptHooks {
    * F8: 報告スレッドと課題の紐づけの記録（src/report-threads.ts）。bot を再起動した後も紐づけを保つ。
    * 無ければ、紐づけをメモリにだけ持つ（起動し直すと消える）。
    */
-  reportThreads?: Pick<ReportThreadIndex, "find" | "findByIssue" | "bind">;
+  reportThreads?: ReportThreadsPort;
   /**
    * F2: 課題に書いた依頼（続きの依頼を含む）の対応を頼む。呼ぶ前に依頼は `対応中` になっている。
    * F2・F3 に渡すときは src/followup.ts の workItemFromRequest・resultItemFromRequest で写す（続きの依頼はスレッドの親に返す）。
@@ -91,7 +94,18 @@ export interface AcceptHooks {
    * await を挟まずに答える（断る判定を同時に届いた発言の順で決めるため）。src/limit.ts の Limiter.refusal が答える。
    */
   refusal?(channel: ChannelSetting): string | undefined;
+  /**
+   * 受付が、課題に書いた後の依頼を自分で終わりの状態に進めたとき（F8 の承認が「計画が変わった」で `断った`、計画を読み直せずに `失敗した`）。
+   * 依頼の記録（F7・src/journal.ts）から外すのに使う。
+   */
+  finished?(request: AcceptedRequest, state: RequestState): void;
 }
+
+/** 受付が使う、報告スレッドの紐づけの記録の口（src/report-threads.ts の ReportThreadIndex）。 */
+export type ReportThreadsPort = Pick<ReportThreadIndex, "find" | "findByIssue" | "bind" | "addPlan" | "approve" | "startWork">;
+
+/** 報告スレッドで、作業の前に承認とする文字列（指示文の中にそのまま現れれば承認。Q-R-043）。 */
+export const APPROVE_PHRASE = "この計画で進めて";
 
 /** handleMention が何をしたか（テストとログのため）。 */
 export type MentionOutcome =
@@ -104,7 +118,9 @@ export type MentionOutcome =
   | "報告スレッドを受けないチャンネル"
   | "別のスレッドで扱っている"
   | "報告スレッドを読めなかった"
-  | "報告スレッドの指示"
+  | "計画の修正を書いた"
+  | "承認を書いた"
+  | "計画が変わった"
   | "続きの依頼を書いた"
   | "続きの依頼を書けなかった"
   | "依頼文が空"
@@ -133,6 +149,13 @@ export const REPLIES = {
   /** F8: 親投稿・課題を読めなかったとき（P-2・Q-S-059）。パス・トークンを含めない。 */
   reportFailed:
     "報告スレッドの指示を受け付けられませんでした。`spin-slackbot check` で設定を確かめ、親投稿の課題を確かめてから、もう一度メンションしてください",
+  /** F8: 計画の修正を受け付けた（決定表 18 行目）。 */
+  planWritten: (n: number, commentUrl: string) => `課題 #${n} に計画の修正の依頼を書きました <${commentUrl}>`,
+  /** F8: 承認を受け付けた（決定表 19 行目）。 */
+  approved: (n: number, planUrl: string) => `課題 #${n} の計画で作業を始めます <${planUrl}>`,
+  /** F8: 承認の後に計画が変わった（決定表 21 行目）。 */
+  planChanged: (planUrl: string) =>
+    `承認の後に計画が変わりました。計画を確かめて、もう一度「この計画で進めて」とメンションしてください <${planUrl}>`,
 } as const;
 
 export const TITLE_PREFIX = "Slack からの依頼: ";
@@ -190,6 +213,11 @@ export function followUpBody(text: string, messageLink: string): string {
   return `${text}\n\nSlack の発言: ${messageLink}\n`;
 }
 
+/** F8 の承認のコメントの本文: 指示文と、承認した計画へのリンクと、その発言へのリンク（F8 の入出力）。 */
+export function approvalBody(text: string, planUrl: string, messageLink: string): string {
+  return `${text}\n\n承認した計画: ${planUrl}\n\nSlack の発言: ${messageLink}\n`;
+}
+
 /** Slack の発言の時刻（"1700000000.122999"）をマイクロ秒の整数にする。形が違えば undefined。 */
 export function slackTsMicros(ts: string): bigint | undefined {
   const m = /^(\d+)(?:\.(\d{1,6}))?$/.exec(ts);
@@ -209,6 +237,7 @@ interface MutableRequest {
   createFailed: boolean;
   threadTs?: string | undefined;
   followUpCommentUrl?: string | undefined;
+  report?: ReportWork | undefined;
 }
 
 /**
@@ -221,7 +250,7 @@ export class Receiver {
   private readonly seen = new Map<string, MutableRequest | null>();
   private readonly all: MutableRequest[] = [];
   /** F8: 報告スレッドと課題の紐づけ。 */
-  private readonly reportThreads: Pick<ReportThreadIndex, "find" | "findByIssue" | "bind">;
+  private readonly reportThreads: ReportThreadsPort;
 
   constructor(
     private readonly deps: Deps,
@@ -510,22 +539,70 @@ export class Receiver {
 
   /**
    * F8: 紐づいた報告スレッドの指示（指示文は空でない）。作業の前は計画の修正か承認、作業の後は続きの依頼（決定表 18〜22 行目）。
-   * TODO(#220 の B): 計画の修正・承認・作業の後の振り分け（F8-2〜9・F8-19〜21）をここに入れる。
-   * 今は仮の処理で、ログに残すだけで課題にもスレッドにも書かない（依頼を登録しないので、同じチャンネルの動いている依頼にも数えない）。
+   * どれも F4 の続きの依頼と同じ状態を進み、同じチャンネルの動いている依頼に数える（Q-R-036）。
    */
   private async acceptReportInstruction(
     event: MentionEvent,
     slackChannel: string,
     user: string,
-    _key: string,
-    _channel: ChannelSetting,
+    key: string,
+    channel: ChannelSetting,
     binding: ReportThread,
-    _text: string,
+    text: string,
   ): Promise<MentionOutcome> {
-    this.log(
-      `報告スレッドの指示（計画の修正・承認はまだ扱わない）: channel=${slackChannel} thread=${binding.ts} ts=${event.ts} user=${user} repo=${binding.repo} issue=#${binding.issue.number} phase=${binding.phase}`,
+    const parent = { repo: binding.repo, issue: { number: binding.issue.number, url: binding.issue.url } };
+    if (binding.phase === "作業の後") {
+      this.log(`報告スレッドの作業の後の指示なので、続きの依頼として受ける: channel=${slackChannel} thread=${binding.ts} ts=${event.ts}`);
+      return this.acceptFollowUp(event, slackChannel, user, key, channel, binding.ts, parent);
+    }
+    const kind = text.includes(APPROVE_PHRASE) ? "承認" : "計画の修正";
+    return this.acceptFollowUp(event, slackChannel, user, key, channel, binding.ts, parent, kind);
+  }
+
+  /**
+   * F8: 結果のコメントを見つけたとき（F3 が `結果を返した` にしたとき）。計画の修正の依頼の結果のコメントが計画の目印を含めば、
+   * 計画のコメントとして紐づけの記録に足す（今の計画になる）。質問のコメント（目印なし）は今の計画を変えない。
+   */
+  reportResult(request: AcceptedRequest, comment: { url: string; body: string }): void {
+    if (request.report?.kind !== "計画の修正" || request.threadTs === undefined) return;
+    const where = `channel=${request.channel.id} thread=${request.threadTs} ts=${request.ts} comment=${comment.url}`;
+    if (!hasPlanMarker(comment.body)) {
+      this.log(`計画の修正の結果に計画の目印が無いので、今の計画を変えない: ${where}`);
+      return;
+    }
+    this.reportThreads.addPlan(request.channel.id, request.threadTs, comment.url);
+    this.log(`計画のコメントを今の計画にした: ${where}`);
+  }
+
+  /**
+   * F8: 今の計画を読む（計画の目印つきの最も新しい計画のコメント、無ければ課題の本文。Q-R-031）。
+   * 計画のコメントは紐づけの記録に足したもののうち、課題にまだあるもの。読めなければ理由を返す。
+   */
+  private async readPlan(channelId: string, threadTs: string, repo: string, issue: { number: number; url: string }): Promise<Plan | string> {
+    let result;
+    try {
+      result = await this.deps.github.gh(["issue", "view", String(issue.number), "--repo", repo, "--json", "body,comments"]);
+    } catch (error) {
+      return `gh を走らせられない（${errorText(error)}）`;
+    }
+    if (result.code !== 0) return `gh が ${result.code} で終わった（${oneLine(result.stderr)}）`;
+    let parsed: { body?: unknown; comments?: unknown };
+    try {
+      parsed = JSON.parse(result.stdout) as { body?: unknown; comments?: unknown };
+    } catch {
+      return "gh の出力の形が違う";
+    }
+    if (typeof parsed !== "object" || parsed === null || typeof parsed.body !== "string" || !Array.isArray(parsed.comments)) return "gh の出力の形が違う";
+    const comments = parsed.comments.filter(
+      (c: unknown): c is { url: string; body: string } =>
+        typeof c === "object" && c !== null && typeof (c as { url?: unknown }).url === "string" && typeof (c as { body?: unknown }).body === "string",
     );
-    return "報告スレッドの指示";
+    const plans = this.reportThreads.find(channelId, threadTs)?.plans ?? [];
+    for (const url of [...plans].reverse()) {
+      const c = comments.find((x) => x.url === url);
+      if (c !== undefined) return { url, body: c.body };
+    }
+    return { url: issue.url, body: parsed.body };
   }
 
   /**
@@ -583,8 +660,10 @@ export class Receiver {
     channel: ChannelSetting,
     threadTs: string,
     parent: { repo: string; issue: { number: number; url: string } },
+    /** F8: 報告スレッドの作業の前の指示なら、計画の修正か承認。 */
+    report?: ReportWork["kind"],
   ): Promise<MentionOutcome> {
-    const where = `channel=${slackChannel} thread=${threadTs} ts=${event.ts}`;
+    const where = `channel=${slackChannel} thread=${threadTs} ts=${event.ts}${report === undefined ? "" : ` 報告スレッドの${report}`}`;
     const text = requestText(event.text ?? "", this.settings.botUserId);
     if (isBlank(text)) {
       this.log(`依頼文が空（続きの依頼）: ${where}`);
@@ -626,7 +705,23 @@ export class Receiver {
     this.seen.set(key, request);
     this.log(`続きの依頼を受け付けた: ${where} user=${user} repo=${parent.repo} issue=#${parent.issue.number}`);
 
-    const commentUrl = await this.commentFollowUp(request, parent.repo);
+    let plan: Plan | undefined;
+    if (report !== undefined) {
+      // 受け付けた時点の今の計画（計画の修正は直す元、承認は承認した計画）。読めなければ課題に書かず、スレッドにだけ返す（F8 の「エラー」）。
+      const read = await this.readPlan(channel.id, threadTs, parent.repo, parent.issue);
+      if (typeof read === "string") {
+        request.state = "失敗した";
+        request.createFailed = true;
+        this.log(`今の計画を読めない: ${where}（${read}）`);
+        await this.reply(slackChannel, threadTs, REPLIES.reportFailed);
+        return "報告スレッドを読めなかった";
+      }
+      plan = read;
+      request.report = { kind: report, planUrl: plan.url };
+      if (report === "承認") this.reportThreads.approve(channel.id, threadTs, plan);
+    }
+
+    const commentUrl = await this.commentFollowUp(request, parent.repo, plan !== undefined && report === "承認" ? plan.url : undefined);
     if (commentUrl === undefined) {
       request.state = "失敗した";
       request.createFailed = true;
@@ -644,11 +739,41 @@ export class Receiver {
         this.log(`課題に書いた口が投げた: ${where}（${errorText(error)}）`);
       }
     }
-    request.createdNoticeDelivered = await this.reply(slackChannel, threadTs, REPLIES.followUpWritten(parent.issue.number, commentUrl));
+    const done: MentionOutcome = report === undefined ? "続きの依頼を書いた" : report === "承認" ? "承認を書いた" : "計画の修正を書いた";
+    const notice =
+      report === undefined
+        ? REPLIES.followUpWritten(parent.issue.number, commentUrl)
+        : report === "承認"
+          ? REPLIES.approved(parent.issue.number, plan?.url ?? parent.issue.url)
+          : REPLIES.planWritten(parent.issue.number, commentUrl);
+    request.createdNoticeDelivered = await this.reply(slackChannel, threadTs, notice);
     if ((request.state as RequestState) !== "課題に書いた") {
       // 返信を待つ間に終わりの状態に入った（bot が止まりはじめて打ち切った、など）。対応を頼まない。
       this.log(`対応を頼まない（続きの依頼は既に ${request.state}）: ${where}`);
-      return "続きの依頼を書いた";
+      return done;
+    }
+    if (report === "承認" && plan !== undefined) {
+      // 起動の直前に今の計画を読み直し、承認した計画と違えば起動せずに「計画が変わった」を返して `断った` で終わる（決定表 21 行目）。
+      const now = await this.readPlan(channel.id, threadTs, parent.repo, parent.issue);
+      if ((request.state as RequestState) !== "課題に書いた") {
+        this.log(`対応を頼まない（続きの依頼は既に ${request.state}）: ${where}`);
+        return done;
+      }
+      if (typeof now === "string") {
+        // 課題を読めない: 失敗はスレッドにだけ返す（F8 の「エラー」）。課題に書いた後なので、同じ発言が届き直しても受け付け直さない。
+        this.endWritten(request, "失敗した");
+        this.log(`起動の直前に今の計画を読めない: ${where}（${now}）`);
+        await this.reply(slackChannel, threadTs, REPLIES.reportFailed);
+        return "報告スレッドを読めなかった";
+      }
+      if (now.url !== plan.url || now.body !== plan.body) {
+        this.endWritten(request, "断った");
+        this.log(`承認の後に計画が変わったので起動しない: ${where} approved=${plan.url} now=${now.url}`);
+        await this.reply(slackChannel, threadTs, REPLIES.planChanged(now.url));
+        return "計画が変わった";
+      }
+      // 承認で Claude Code の実行を始める: 作業の後に進め、戻さない（F8 の状態遷移）。
+      this.reportThreads.startWork(channel.id, threadTs);
     }
     request.state = "対応中";
     try {
@@ -656,11 +781,21 @@ export class Receiver {
     } catch (error) {
       this.log(`対応を頼む口が投げた: ${where}（${errorText(error)}）`);
     }
-    return "続きの依頼を書いた";
+    return done;
+  }
+
+  /** 課題に書いた後の依頼を、受付が終わりの状態に進める（依頼の記録にも知らせる）。 */
+  private endWritten(request: MutableRequest, state: RequestState): void {
+    request.state = state;
+    try {
+      this.hooks.finished?.(request, state);
+    } catch (error) {
+      this.log(`終わりを知らせる口が投げた: channel=${request.channel.id} ts=${request.ts}（${errorText(error)}）`);
+    }
   }
 
   /** 課題に続きの依頼のコメントを付ける。付けられなければ理由をログに残して undefined。本文の長さは bot で比べない（F1 の「境界の細部」と同じ）。 */
-  private async commentFollowUp(request: MutableRequest, repo: string): Promise<string | undefined> {
+  private async commentFollowUp(request: MutableRequest, repo: string, approvedPlanUrl?: string): Promise<string | undefined> {
     const n = request.issue?.number ?? 0;
     const where = `channel=${request.channel.id} ts=${request.ts} repo=${repo} issue=#${n}`;
     let link: string;
@@ -673,7 +808,7 @@ export class Receiver {
     let result;
     try {
       result = await this.deps.github.gh(["issue", "comment", String(n), "--repo", repo, "--body-file", "-"], {
-        input: followUpBody(request.text, link),
+        input: approvedPlanUrl === undefined ? followUpBody(request.text, link) : approvalBody(request.text, approvedPlanUrl, link),
       });
     } catch (error) {
       this.log(`続きの依頼を課題に書けなかった（gh を走らせられない）: ${where}（${errorText(error)}）`);

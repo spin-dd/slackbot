@@ -231,13 +231,16 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
       startWork: (request) => {
         // F1・F4 の返信の後なので、課題へのリンクは返信が届かなかったときだけ結果の返信に付く。
         // 続きの依頼もスレッドの親に返すよう、F4 の写し（src/followup.ts）を使う。
-        const item = resultItemFromRequest(request, finish);
+        // F8: 計画の修正の結果のコメントが計画のコメントなら、受付が紐づけの記録に足す（今の計画になる）。
+        const item = resultItemFromRequest(request, finish, (r, comment) => receiver?.reportResult(r, comment));
         resultItems.set(itemKey(item.channel.id, item.ts), item);
         void journal.working(request);
         limiter.start(worker, item);
         returner.watch(item).catch((error: unknown) => logger.log(`結果を見張れなかった: channel=${item.channel.id} ts=${item.ts}（${errorText(error)}）`));
       },
       refusal: (channel) => limiter.refusal(channel) ?? leftovers.refusal(channel),
+      // F8: 承認が「計画が変わった」で `断った`（計画を読み直せずに `失敗した`）とき、依頼の記録から外す。
+      finished: (request, state) => finish(request, state),
     });
     receiver = rx;
 

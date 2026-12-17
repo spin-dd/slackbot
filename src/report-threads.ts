@@ -15,6 +15,19 @@ export const PLAN_MARKER = "[slackbot-plan]";
 /** 報告スレッドの段（F8 の状態遷移）。紐づいていない → 作業の前 → 作業の後 の順に進み、戻らない。 */
 export type ReportPhase = "作業の前" | "作業の後";
 
+/** 計画（F8 の入出力の「今の計画」）: 計画のコメントか課題の本文の、リンクと中身。 */
+export interface Plan {
+  /** 計画のコメントへのリンク。課題の本文なら課題へのリンク。 */
+  url: string;
+  /** 読んだときの中身（承認の後に変わったかを比べる）。 */
+  body: string;
+}
+
+/** 計画の目印の行（前後の空白を除くと PLAN_MARKER だけの行）を含むか（D-D-001）。 */
+export function hasPlanMarker(body: string): boolean {
+  return body.split(/\r\n|\n|\r/).some((line) => line.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "") === PLAN_MARKER);
+}
+
 /** 課題に紐づけた報告スレッド 1 件。 */
 export interface ReportThread {
   /** チャンネルの ID。 */
@@ -25,6 +38,13 @@ export interface ReportThread {
   repo: string;
   issue: { number: number; url: string };
   phase: ReportPhase;
+  /**
+   * 計画のコメント（計画の修正の依頼の結果のコメントのうち、計画の目印を含むもの）へのリンク。足した順。
+   * 結果のコメントの印はプロセスごとの鍵で作るので、起動し直した後に課題から見分けられない——見分けたときにここへ残す。
+   */
+  plans?: string[];
+  /** 承認した計画（承認を受け付けた時点の今の計画）。 */
+  approved?: Plan;
 }
 
 /** 記録のファイルの置き場所: 設定のフォルダ（~/.config/slackbot/）の中。 */
@@ -79,12 +99,23 @@ function isReportThread(x: unknown): x is ReportThread {
     typeof issue === "object" &&
     issue !== null &&
     typeof issue["number"] === "number" &&
-    typeof issue["url"] === "string"
+    typeof issue["url"] === "string" &&
+    (e["plans"] === undefined || (Array.isArray(e["plans"]) && e["plans"].every((u) => typeof u === "string"))) &&
+    (e["approved"] === undefined || isPlan(e["approved"]))
   );
 }
 
+function isPlan(x: unknown): x is Plan {
+  if (typeof x !== "object" || x === null) return false;
+  const p = x as Record<string, unknown>;
+  return typeof p["url"] === "string" && typeof p["body"] === "string";
+}
+
 function copy(e: ReportThread): ReportThread {
-  return { ...e, issue: { ...e.issue } };
+  const out: ReportThread = { ...e, issue: { ...e.issue } };
+  if (e.plans !== undefined) out.plans = [...e.plans];
+  if (e.approved !== undefined) out.approved = { ...e.approved };
+  return out;
 }
 
 /**
@@ -166,6 +197,35 @@ export class ReportThreadIndex {
     this.list.push({ channel: entry.channel, ts: entry.ts, repo: entry.repo, issue: { number: entry.issue.number, url: entry.issue.url }, phase: "作業の前" });
     this.save();
     return { bound: true };
+  }
+
+  /** 計画のコメントを足して保存する（計画の修正の依頼の結果のコメントが計画の目印を含んだとき）。紐づいていなければ何もしない。 */
+  addPlan(channel: string, ts: string, url: string): void {
+    const e = this.entry(channel, ts);
+    if (e === undefined) return;
+    e.plans = [...(e.plans ?? []).filter((u) => u !== url), url];
+    this.save();
+  }
+
+  /** 承認した計画を記録して保存する（承認を受け付けたとき）。紐づいていなければ何もしない。 */
+  approve(channel: string, ts: string, plan: Plan): void {
+    const e = this.entry(channel, ts);
+    if (e === undefined) return;
+    e.approved = { url: plan.url, body: plan.body };
+    this.save();
+  }
+
+  /** 作業の後に進めて保存する（承認で Claude Code の実行を始めたとき）。戻さない。紐づいていなければ何もしない。 */
+  startWork(channel: string, ts: string): void {
+    const e = this.entry(channel, ts);
+    if (e === undefined || e.phase === "作業の後") return;
+    e.phase = "作業の後";
+    this.save();
+  }
+
+  private entry(channel: string, ts: string): ReportThread | undefined {
+    const key = keyOf(channel, ts);
+    return this.list.find((e) => keyOf(e.channel, e.ts) === key);
   }
 
   /** 書き終わるのを待つ（テストと止めるとき）。 */
