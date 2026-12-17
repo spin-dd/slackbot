@@ -36,6 +36,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | チャンネルの数 | `channels.yml` にチャンネルが 1 つも無い | ○ | C2 |
 | 時間の上限（PC の形） | 書いていない・下の「境界の細部」の形でない | ○ | Q-R-003・Q-S-006 |
 | 許可リスト | 書いていない・空・`@` で始まる値か空白を含む値（名前の書き間違い）がある | ○ | Q-S-010 |
+| GitHub のユーザーの許可リスト（PC の形） | 書いてあるのに並びでない・`@` で始まる値か空白を含む値がある（書いていない・空は誤りとせず、課題のコメントの指示を使わない） | ○ | Q-R-056 |
 | チャンネルの ID | 書いていない・`#` で始まる値か空白を含む値（チャンネルの名前の書き間違い）・同じ ID が 2 回ある | ○ | 要求「チャンネルの設定」 |
 | 作業のリポジトリ | 書いていない・`owner/name` の形でない | ○ | 要求「チャンネルの設定」 |
 | 実行の方法（PC の形） | 書いていない・`cloud`・`local` のどちらでもない | ○ | Q-R-002 |
@@ -87,6 +88,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 - PC の形の `.env` の雛形には `SLACK_BOT_TOKEN`・`SLACK_APP_TOKEN` と時間の上限の欄を置き、時間の上限には 30 分と書いておく（要求「入れ方とコマンド」・Q-R-003・Q-S-006）。
 - クラウドの形の `.env` の雛形には、Slack のトークンと署名の鍵・GitHub のトークン・GitHub の webhook の鍵の欄を置く（要求「クラウドの形」）。
 - `channels.yml` の雛形には、先頭に許可リストの欄を置き（Q-S-010）、続けてチャンネルの ID・作業のリポジトリと、PC の形なら実行の方法・作業フォルダの欄を、用語の説明つきで置く（要求「設定のわかりやすさ」）。
+- PC の形の `channels.yml` の雛形には、許可リストの次に、課題のコメントで指示できる GitHub のユーザー名の許可リストの欄を、空の並びと説明つきで置く（Slack の許可リストとは別の欄。`request.md` の F8・Q-R-056）。
 - 雛形の実行の方法の欄は、書き漏れに気づけるよう、書き方の例とともに置く（Q-R-002）。
 - 欄の名前（要求で決まった `SLACK_BOT_TOKEN`・`SLACK_APP_TOKEN` を除く）は実装で決め、仕様は欄の意味と検査の条件だけを決める（Q-S-037）。
 - 実装で決めた欄の名前は、雛形・`.env.example`・README の 3 つで同じにする（Q-S-037）。
@@ -140,6 +142,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | C1-6 | 雛形を作った | `channels.yml` を開く | 先頭に許可リストの欄と、その説明がある | Q-S-010 |
 | C1-7 | `spin-slackbot init`・`spin-slackbot init --cloud` で雛形を作った | 雛形の欄の名前を、リポジトリの `.env.example` と README の欄の名前と比べる | PC の形とクラウドの形のそれぞれで、3 つの欄の名前が同じである | Q-S-037 |
 | C1-8 | `~/.config/` に書き込めない（フォルダを作れない） | `spin-slackbot init` | 書けないことを知らせて 0 以外で終わり、ファイルもフォルダも作られない | C1 エラー |
+| C1-9 | PC の形の雛形を作った | `channels.yml` を開く | 許可リストの次に、GitHub のユーザーの許可リストの欄が空の並びと説明つきである | Q-R-056 |
 
 ## C2 spin-slackbot start
 
@@ -234,6 +237,8 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | C2-31 | `channels.yml` が YAML として読めない・`.env` の時間の上限が書いていない | `spin-slackbot start` | `channels.yml` と時間の上限を名指しし、許可リスト・チャンネルの ID などの `channels.yml` の項目は名指さずに 0 以外で終わる | 設定の検査の項目 |
 | C2-32 | `.env` だけがあり `channels.yml` が無い・`.env` は正しい | `spin-slackbot start` | `channels.yml` が無いことと `spin-slackbot init` を走らせるよう知らせて 0 以外で終わり、チャンネルの数・許可リストなど `channels.yml` の項目は名指さず、Slack につながない | 設定の検査の項目 |
 | C2-33 | `channels.yml` にチャンネルの ID `C012ABCDEF` と `c012abcdef` の 2 つのチャンネルがある | `spin-slackbot start` | 同じ ID が 2 回あるとしてチャンネルの ID を名指しして 0 以外で終わる | 設定の検査の項目・Q-S-045 |
+| C2-34 | PC の形・GitHub のユーザーの許可リストを書いていない | `spin-slackbot start` | その項目では止まらずに起動し、課題のコメントの指示は使わない | 設定の検査の項目・Q-R-056 |
+| C2-35 | PC の形・GitHub のユーザーの許可リストに `@alice` と書いてある | `spin-slackbot start` | GitHub のユーザーの許可リストの項目を名指しして 0 以外で終わる | 設定の検査の項目・Q-R-056 |
 
 ## C3 spin-slackbot service install・uninstall
 
@@ -625,11 +630,12 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 - README: 導入・要求・仕様を目的別に参照できるドキュメント一覧、用語の説明・Slack の画面ごとの手順（どの画面で何を取り、どこに書くか）・導入の手順・チャンネルの設定・ハーネスの書き方の例（要求「設定のわかりやすさ」「README の注意」）。
 - README の入れ方: `npm install -g github:spin-dd/slackbot#<タグ>` で入れる手順と `npx github:spin-dd/slackbot` で動かす手順と、前提（Node.js・git・PC の形では `gh`）（要求「入れ方とコマンド」）。
 - `docs/INSTALL.md`: README と AGENTS.md から参照する導入ガイド。PC とクラウドの手順ごとに、実行コマンドと期待する結果、ログインや秘密の入力など利用者が操作する段階、`check --offline` での診断を記載する（要求「入れ方とコマンド」）。
-- README の注意: 作業のリポジトリを private にする・Pro・Max のログインでは依頼できる人を本人 1 人にし本人のために使う・チームなら API キーかチームの契約を使う・月額契約のトークンを GitHub に登録するときも同じ・結果の要約で伏せられるのは bot が知っている値だけである・確認事項への返事や続きの依頼は、スレッドで bot にメンションして書く（メンションの無い発言は何も起こさない。Q-S-054）・止まっている間の依頼は拾わないので依頼し直す・同じチャンネル（クラウドの形では同じ課題）で依頼が動いているあいだの依頼は断られるので、終わってから依頼し直す（Q-S-058）・workflow の時間の上限は 60 分より短くする・PC の形では受け付けた依頼を途中で止める手段は無く、止めたいときは bot を止めるか時間の上限まで待つ（クラウドの形では GitHub の画面で作業を取り消せる。G5・Q-S-021）・実行の方法 `cloud` のセッションは bot から止められず、打ち切った後に付いた結果は課題にだけ残る・報告スレッドを使うには PC の形の Slack のアプリに `channels:history`・`groups:history` を足す（足していなければ報告スレッドのメンションには「課題の無いスレッド」が返る。Q-S-074）・報告スレッドの親投稿は、課題の URL を本文にちょうど 1 つ書く（blocks・添付・展開されたプレビューのリンクは数えない。Q-S-075）・計画の修正のあいだの文書の書き換えは bot が止めないので、止めたいなら作業のリポジトリのハーネスの権限の設定で拒む（Q-S-075）（要求「README の注意」・Q-S-003・Q-S-026・Q-S-032・Q-S-038）。
+- README の注意: 作業のリポジトリを private にする・Pro・Max のログインでは依頼できる人を本人 1 人にし本人のために使う・チームなら API キーかチームの契約を使う・月額契約のトークンを GitHub に登録するときも同じ・結果の要約で伏せられるのは bot が知っている値だけである・確認事項への返事や続きの依頼は、bot が依頼から立てた課題のスレッドでは bot にメンションして書く（そこではメンションの無い発言は何も起こさない。Q-S-054・Q-R-050。報告スレッドは下の項目）・止まっている間の依頼は拾わないので依頼し直す・同じチャンネル（クラウドの形では同じ課題）で依頼が動いているあいだの依頼は断られるので、終わってから依頼し直す（Q-S-058）・workflow の時間の上限は 60 分より短くする・PC の形では受け付けた依頼を途中で止める手段は無く、止めたいときは bot を止めるか時間の上限まで待つ（クラウドの形では GitHub の画面で作業を取り消せる。G5・Q-S-021）・実行の方法 `cloud` のセッションは bot から止められず、打ち切った後に付いた結果は課題にだけ残る・報告スレッドを使うには PC の形の Slack のアプリに `channels:history`・`groups:history` を足す（足していなければ報告スレッドのメンションには「課題の無いスレッド」が返る。Q-S-074）・報告スレッドの親投稿は、課題の URL を本文にちょうど 1 つ書く（blocks・添付・展開されたプレビューのリンクは数えない。Q-S-075）・計画の修正のあいだの文書の書き換えは bot が止めないので、止めたいなら作業のリポジトリのハーネスの権限の設定で拒む（Q-S-075）・報告スレッドではメンションの無い返信も指示になり、許可リストの人の返信は bot 宛てでないメモも指示として扱われる（Q-R-053）・報告スレッドのメンションの無い返信を使うには PC の形の Slack のアプリに発言の知らせ `message.channels`・`message.groups` を足す（足していなければメンションの付いた返信だけが動く。Q-R-052）・承認の言葉は「OK」「この計画で進めて」「進めて」「お願いします」で、ほかの文を足すと計画の修正の依頼になる（Q-R-051）・課題のコメントで指示するには、設定の GitHub のユーザーの許可リストに名前を書き、報告スレッドに紐づけた課題に行頭の `/slackbot` で始まるコメントを付ける（bot は 1 分ごとに読む。Q-R-055〜057）・課題のコメントの承認は、bot が読んだ時点の今の計画を承認し、受け付けた返信に承認した計画へのリンクを見せる（Q-S-079）（要求「README の注意」・Q-S-003・Q-S-026・Q-S-032・Q-S-038）。
 - README の注意の、実行の方法ごとの違い（`request.md` の「共通」の「許す操作」・Q-S-030）: `local` ではハーネスが課題へのコメント（`gh` での書き込み）を許している必要がある。`cloud` では（Anthropic が用意する環境のとき。契約の正の Claude Code の資料の cloud-environments のページの条件）、作業のリポジトリの権限の設定の「許す」の決まりが効かない・コメントを付けられるかはクラウドのセッションの GitHub へのつなぎ方で決まる・Claude の GitHub アプリを入れた作業のリポジトリでは、セッションは作業フォルダの今のブランチの push 済みの内容から始まる（手元の push していない変更は使われない）・アプリを入れていない作業のリポジトリでは、Claude Code が手元のリポジトリを束ねて送ることがあり、そのときはコミットしていない変更も送られる・claude.ai のアカウントのログインが要り、API キーのログインでは使えない・確かめずに実行される操作がありうる（契約の正の Claude Code の資料の claude-code-on-the-web のページ）・セッションの中では `gh issue`・`gh pr` が拒まれる（GraphQL を使うサブコマンドは GitHub のつなぎ役が拒む。課題へのコメントはセッションに組み込みの GitHub の道具か `gh api` で付く。契約の正の Claude Code の資料の cloud-environments のページ）。
 - README のクラウドの形: 導入の手順（`spin-slackbot init --cloud`・`spin-slackbot cloud deploy`・Slack のアプリの送信先の URL・GitHub の webhook（知らせの種類は `workflow_run`）・作業のリポジトリへの workflow とトークンの登録（workflow は作業のリポジトリの既定のブランチに置く。`issue_comment` で動くのは既定のブランチの workflow だけ）・workflow の雛形に利用者本人の GitHub のユーザー名を書くこと（Q-S-025）・Claude の GitHub アプリを作業のリポジトリに入れること（Q-S-024））・GitHub の個人のアクセストークンの作り方・PC の形との違い（要求「クラウドの形」・Q-R-024・Q-S-020）。
 - `.env.example`（PC の形とクラウドの形）: 欄の名前だけを書き、値は書かない（要求「入れ方とコマンド」）。
 - Slack のアプリの manifest（PC の形とクラウドの形の 2 つ）: PC の形は Socket Mode、クラウドの形は送信先の URL で、どちらも `app_mention` を受ける（Q-R-019）。
+- PC の形の manifest だけは、報告スレッドのメンションの無い返信を受ける発言の知らせ `message.channels`・`message.groups` も受ける（`request.md` の F8・Issue #225。契約の正: 連携先の文書 docs.slack.dev:/reference/events/message.channels・/reference/events/message.groups）。
 - manifest の bot の権限は、`app_mention` を受ける `app_mentions:read`・スレッドに返す `chat:write`・チャンネルへの参加を確かめる `channels:read`・`groups:read` だけにする。PC の形だけは、報告スレッドの親投稿を読む `channels:history`・`groups:history` を足す（`request.md` の F8。契約の正: 連携先の文書 docs.slack.dev:/reference/methods/conversations.replies）（契約の正: 連携先の文書 docs.slack.dev:/reference/app-manifest・/reference/events/app_mention・/reference/methods/chat.postMessage。Q-R-009）。
 - 作業のリポジトリに置く workflow の雛形: `@claude` を付けたコメントで起動し、時間の上限を 30 分にし、許す道具を足す指定を書かない（Q-R-021・Q-R-025）。
 - workflow の雛形は、権限の設定に無い操作を拒みファイルの編集だけを許す指定を書き（Q-S-023）、利用者本人が付けたコメントのときだけ起動し（Q-S-025）、claude-code-action に `github_token` を渡さず（作業のコメントを `claude[bot]` が書くため。`cloud.md` の「結果のコメントの印」・Q-S-067）、作業の終わりの知らせからどの課題のどの依頼の作業かを引けるようにする。
@@ -670,7 +676,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | テストケース | 前提 | 操作・入力 | 期待結果 | 根拠 |
 | --- | --- | --- | --- | --- |
 | D1-1 | リポジトリ | `.env.example` を開く | 欄の名前があり、値が書かれていない | 要求「入れ方とコマンド」 |
-| D1-2 | リポジトリ | PC の形の manifest で Slack のアプリを作る | Socket Mode で `app_mention` を受けるアプリができ、bot の権限は `app_mentions:read`・`chat:write`・`channels:read`・`groups:read`・`channels:history`・`groups:history` だけである | Q-R-019・D1 入出力・F8 |
+| D1-2 | リポジトリ | PC の形の manifest で Slack のアプリを作る | Socket Mode で `app_mention`・`message.channels`・`message.groups` を受けるアプリができ、bot の権限は `app_mentions:read`・`chat:write`・`channels:read`・`groups:read`・`channels:history`・`groups:history` だけである | Q-R-019・D1 入出力・F8 |
 | D1-3 | リポジトリ | workflow の雛形を開く | `@claude` で起動し、上限が 30 分で、許す道具を足す指定が無く、権限の設定に無い操作を拒む指定と、利用者本人のコメントだけで起動する条件があり、claude-code-action に `github_token` を渡す指定が無く、作業の終わりの知らせに課題と依頼を引ける値が入る | Q-R-021・Q-R-025・Q-S-023・Q-S-025・Q-S-067 |
 | D1-4 | リポジトリ | README を開く | 用語の説明と、Slack の画面ごとの手順と、注意の項目（D1 の入出力の「README の注意」の全部。PC の形では受け付けた依頼を途中で止める手段が無いこと（クラウドの形の取り消しの手段と分けて）と、`cloud` のセッションを打ち切った後の結果は課題にだけ残ることを含む）がすべてある | 要求「README の注意」・Q-S-038 |
 | D1-5 | リポジトリ | `safety/` を開く | 要求「安全」の項目ごとに、試した結果と、防げなかったものの理由と対応がある | 要求「安全」 |
