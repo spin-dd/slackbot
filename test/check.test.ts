@@ -35,6 +35,12 @@ interface World {
   /** gh が GitHub に届かない（本物の gh の通信の失敗の文で 1 で終わる）。"repo" は repo view だけが届かない。 */
   ghDown: boolean | "repo";
   wranglerVersion?: string;
+  /** 走らせられない（ENOENT で投げる）コマンド。 */
+  missing: Set<string>;
+  /** `--version` が 0 以外で終わるコマンド。 */
+  versionFails: Set<string>;
+  /** オフライン診断に渡す Node.js の版。 */
+  nodeVersion: string;
   /** 作られた課題とコメントの数（増えてはならない）。 */
   created: number;
 }
@@ -55,6 +61,9 @@ function newWorld(): World {
     githubThrowsWithToken: new Set(),
     ghStaleOtherAccount: false,
     ghDown: false,
+    missing: new Set(),
+    versionFails: new Set(),
+    nodeVersion: "22.12.0",
     created: 0,
   };
 }
@@ -104,6 +113,8 @@ function fakeProc(world: World): FakeProcessRunner {
     const ok = (stdout: string): RunResult => ({ code: 0, stdout, stderr: "" });
     const ng = (stderr: string, code = 1): RunResult => ({ code, stdout: "", stderr });
     const a = call.args;
+    if (world.missing.has(call.command)) throw Object.assign(new Error(`spawn ${call.command} ENOENT`), { code: "ENOENT" });
+    if (a.length === 1 && a[0] === "--version" && world.versionFails.has(call.command)) return ng(`${call.command}: broken`, 1);
     if (a.length === 1 && a[0] === "--version") {
       if (call.command === "wrangler" && world.wranglerVersion !== undefined) return ok(world.wranglerVersion);
       if (call.command === "git" || call.command === "gh") return ok("2.0.0");
@@ -190,7 +201,7 @@ async function check(home: string, world: World, argv: string[] = ["check"]): Pr
   };
   let stdout = "";
   let stderr = "";
-  const code = await main(argv, { stdout: (s) => (stdout += s), stderr: (s) => (stderr += s) }, { home, check: { http, proc, realpath } });
+  const code = await main(argv, { stdout: (s) => (stdout += s), stderr: (s) => (stderr += s) }, { home, check: { http, proc, realpath, nodeVersion: world.nodeVersion } });
   for (const s of SECRETS) assert.ok(!stdout.includes(s) && !stderr.includes(s), `トークンの値が出た: ${s}\n${stdout}${stderr}`);
   const lines = stdout
     .split("\n")
@@ -211,52 +222,256 @@ const lastLine = (r: Run) => {
 };
 const errorItems = (r: Run) => r.lines.filter((l) => l.status !== "通った").map((l) => l.item).sort();
 
-test("C4-20: PC のオフライン診断は設定と CLI を検査し、外部サービスへ問い合わせない", async (t) => {
-  const channels = PC_CHANNELS.replace("U0123456789", "W0123456789").replace("C0000000002", "G0000000002");
-  const r = await check(tempHome(t, { ".env": PC_ENV, "channels.yml": channels }), newWorld(), ["check", "--offline"]);
+// ---- オフライン診断（docs/v1/spec/cli.md の C4「オフライン診断」・C4-20〜C4-38）----
+
+/** PC の形のオフライン診断で、設定と前提のコマンドが正しいときに出る項目（表の順）。 */
+const PC_OFFLINE_ITEMS = [
+  "Node.js", "git", "gh", "claude", "設定のファイル", "設定のファイルの読み方", "SLACK_BOT_TOKEN", "SLACK_APP_TOKEN",
+  "チャンネルの数", "時間の上限", "許可リスト", "チャンネルの ID", "作業のリポジトリ", "実行の方法", "作業フォルダ", "同じ作業フォルダ",
+];
+/** クラウドの形のオフライン診断で、設定と前提のコマンドが正しいときに出る項目（表の順）。 */
+const CLOUD_OFFLINE_ITEMS = [
+  "Node.js", "git", "wrangler", "設定のファイル", "設定のファイルの読み方", "SLACK_BOT_TOKEN", "GITHUB_TOKEN", "SLACK_SIGNING_SECRET",
+  "GitHub の webhook の鍵", "チャンネルの数", "許可リスト", "チャンネルの ID", "作業のリポジトリ", "実行の方法と作業フォルダ",
+];
+/** 認証と疎通の項目（オフライン診断では確かめない）。 */
+const AUTH_ITEMS = ["Slack への接続", "チャンネルへの参加", "GitHub のログイン", "Claude Code のログイン", "Claude Code のログインの種類", "GitHub のトークン"];
+const CLOUD_ENV_OK = CLOUD_ENV.replace("ghp-secret-token", "github_pat_secret-token");
+
+function cloudWorld(): World {
+  const world = newWorld();
+  world.wranglerVersion = "4.74.0";
+  return world;
+}
+const pcFiles = (env = PC_ENV, channels = PC_CHANNELS) => ({ ".env": env, "channels.yml": channels });
+const cloudFiles = (env = CLOUD_ENV_OK, channels = CLOUD_CHANNELS) => ({ "cloud/.env": env, "cloud/channels.yml": channels });
+const items = (r: Run) => r.lines.map((l) => l.item);
+
+/** 外のサービスに問い合わせていない: HTTP を呼ばず、走らせたのは --version と作業フォルダを見る git だけ。 */
+function assertNoQueries(r: Run): void {
+  assert.deepEqual(r.http.calls, []);
+  for (const c of r.proc.calls) {
+    const local = (c.args.length === 1 && c.args[0] === "--version") || (c.command === "git" && c.args[0] === "-C" && (c.args[2] === "rev-parse" || c.args[2] === "remote"));
+    assert.ok(local, `外に問い合わせうるコマンドを走らせた: ${c.command} ${c.args.join(" ")}`);
+  }
+}
+
+test("C4-20: PC の形で前提のコマンドと手元の設定が正しければ、項目ごとに通ったと出し、認証と疎通を確かめていないことと spin-slackbot check を出して 0 で終わり、外に問い合わせない", async (t) => {
+  const r = await check(tempHome(t, pcFiles()), newWorld(), ["check", "--offline"]);
   assert.equal(r.code, 0, r.stderr + r.stdout);
-  assert.deepEqual(r.http.calls, []);
-  assert.deepEqual(r.proc.calls.filter((c) => c.command !== "git").map((c) => [c.command, ...c.args]), [
-    ["gh", "--version"], ["claude", "--version"],
-  ]);
-  assert.match(r.stdout, /認証・疎通は未確認/);
+  assert.deepEqual(items(r), PC_OFFLINE_ITEMS);
+  assert.ok(r.lines.every((l) => l.status === "通った"), r.stdout);
+  assert.match(r.stdout, /認証・疎通は未確認。.*spin-slackbot check を実行する/);
+  assert.doesNotMatch(r.stdout, /spin-slackbot check --cloud/);
+  assertNoQueries(r);
+  assert.deepEqual(r.proc.calls.filter((c) => c.command !== "git").map((c) => [c.command, ...c.args]), [["gh", "--version"], ["claude", "--version"]]);
 });
 
-test("C4-21: PC のオフライン診断はトークンの形式・チャンネルの設定・CLI の誤りをまとめて通知する", async (t) => {
-  const env = PC_ENV.replace("xoxb-secret-bot", "INVALID_BOT_TOKEN").replace("xapp-secret-app", "xapp-");
-  const channels = PC_CHANNELS.replace("U0123456789", "display-name").replace("C0000000001", "INVALID_BOT_TOKEN");
+test("C4-21: PC の形で SLACK_BOT_TOKEN が xoxp-・gh が無い・チャンネルの ID が #general なら、その 3 つを名指して直し方を添え、トークンの値を出さず、0 以外で終わる", async (t) => {
+  const env = PC_ENV.replace("xoxb-secret-bot", "xoxp-secret-user");
+  const channels = PC_CHANNELS.replace("id: C0000000001", 'id: "#general"');
   const world = newWorld();
-  world.claude = "missing";
-  world.git.set("/work/two", "https://github.com/octo/%ZZ");
-  const r = await check(tempHome(t, { ".env": env, "channels.yml": channels }), world, ["check", "--offline"]);
-  assert.equal(r.code, 1, r.stderr + r.stdout);
-  assert.match(r.stdout, /SLACK_BOT_TOKEN.*xoxb-/);
-  assert.match(r.stdout, /SLACK_APP_TOKEN.*xapp-/);
-  assert.match(r.stdout, /allowed_users/);
-  assert.match(r.stdout, /チャンネルの ID/);
-  assert.match(r.stdout, /\[誤り\] claude/);
-  assert.match(r.stdout, /\[誤り\] 作業フォルダ.*origin/);
-  assert.doesNotMatch(r.stdout + r.stderr, /INVALID_BOT_TOKEN/);
+  world.missing.add("gh");
+  const r = await check(tempHome(t, pcFiles(env, channels)), world, ["check", "--offline"]);
+  assert.notEqual(r.code, 0);
+  assert.deepEqual(errorItems(r), ["SLACK_BOT_TOKEN", "gh", "チャンネルの ID"].sort());
+  for (const l of r.lines.filter((x) => x.status !== "通った")) assert.match(l.text, /直し方: \S/, l.text);
+  assert.match(line(r, "SLACK_BOT_TOKEN")!.text, /xoxb-/);
+  assert.ok(!(r.stdout + r.stderr).includes("xoxp-secret-user"), r.stdout);
   assert.match(lastLine(r), /spin-slackbot check --offline/);
-  assert.deepEqual(r.http.calls, []);
+  assertNoQueries(r);
 });
 
-test("C4-22: クラウドのオフライン診断は Wrangler の下限と GitHub のトークンの形式を検査する", async (t) => {
-  const world = newWorld();
-  const files = { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": CLOUD_CHANNELS };
+test("C4-22: クラウドの形で Wrangler が 4.73.9・GITHUB_TOKEN が ghp_ なら 2 つを誤りとして 0 以外で終わり、直すと外に問い合わせずに 0 で終わる", async (t) => {
+  const world = cloudWorld();
   world.wranglerVersion = "4.73.9";
-  const r = await check(tempHome(t, files), world, ["check", "--cloud", "--offline"]);
-  assert.equal(r.code, 1, r.stderr + r.stdout);
-  assert.match(r.stdout, /\[誤り\] wrangler.*4\.74\.0/);
-  assert.match(r.stdout, /GITHUB_TOKEN.*github_pat_/);
-  assert.deepEqual(r.http.calls, []);
+  const r = await check(tempHome(t, cloudFiles(CLOUD_ENV.replace("ghp-secret-token", "ghp_secrettoken"))), world, ["check", "--cloud", "--offline"]);
+  assert.notEqual(r.code, 0);
+  assert.deepEqual(errorItems(r), ["GITHUB_TOKEN", "wrangler"].sort());
+  assert.match(line(r, "wrangler")!.text, /4\.74\.0/);
+  assert.match(line(r, "GITHUB_TOKEN")!.text, /github_pat_/);
+  assert.ok(!(r.stdout + r.stderr).includes("ghp_secrettoken"), r.stdout);
+  assertNoQueries(r);
 
   world.wranglerVersion = "4.74.0";
-  files["cloud/.env"] = CLOUD_ENV.replace("ghp-secret-token", "github_pat_PLACEHOLDER");
-  const valid = await check(tempHome(t, files), world, ["check", "--offline", "--cloud"]);
-  assert.equal(valid.code, 0, valid.stderr + valid.stdout);
-  assert.deepEqual(valid.http.calls, []);
-  assert.deepEqual(valid.proc.calls.map((c) => [c.command, ...c.args]), [["git", "--version"], ["wrangler", "--version"]]);
+  // 指定の順は問わない（--offline を先に書いてもクラウドの形を確かめる）。
+  const fixed = await check(tempHome(t, cloudFiles()), world, ["check", "--offline", "--cloud"]);
+  assert.equal(fixed.code, 0, fixed.stderr + fixed.stdout);
+  assert.deepEqual(items(fixed), CLOUD_OFFLINE_ITEMS);
+  assert.match(fixed.stdout, /認証・疎通は未確認。.*spin-slackbot check --cloud を実行する/);
+  assertNoQueries(fixed);
+  assert.deepEqual(fixed.proc.calls.map((c) => [c.command, ...c.args]), [["git", "--version"], ["wrangler", "--version"]]);
+});
+
+test("C4-23: PC の形で SLACK_APP_TOKEN が xoxe.xapp- で始まれば、アプリのトークンを名指し、入れ替え前の xapp- か manifest から作り直して書き直し・招き直すよう添え、0 以外で終わる", async (t) => {
+  const env = PC_ENV.replace("xapp-secret-app", "xoxe.xapp-1-abc");
+  const r = await check(tempHome(t, pcFiles(env)), newWorld(), ["check", "--offline"]);
+  assert.notEqual(r.code, 0);
+  assert.deepEqual(errorItems(r), ["SLACK_APP_TOKEN"]);
+  const text = line(r, "SLACK_APP_TOKEN")!.text;
+  assert.match(text, /入れ替えを有効にする前に作った xapp- で始まるアプリのトークンがあれば、それを書く/);
+  assert.match(text, /入れ替えを有効にしていない Slack のアプリを配る manifest からアプリを作り直し/);
+  assert.match(text, /bot のトークン（SLACK_BOT_TOKEN）とアプリのトークン（SLACK_APP_TOKEN）を書き直して/);
+  assert.match(text, /bot をチャンネルに招き直す/);
+  assert.ok(!(r.stdout + r.stderr).includes("xoxe.xapp-1-abc"), r.stdout);
+  assertNoQueries(r);
+});
+
+test("C4-24: PC の形で SLACK_APP_TOKEN が xapp-（接頭辞だけ）なら、アプリのトークンを名指して 0 以外で終わる", async (t) => {
+  const r = await check(tempHome(t, pcFiles(PC_ENV.replace("xapp-secret-app", "xapp-"))), newWorld(), ["check", "--offline"]);
+  assert.notEqual(r.code, 0);
+  assert.deepEqual(errorItems(r), ["SLACK_APP_TOKEN"]);
+  assert.match(line(r, "SLACK_APP_TOKEN")!.text, /xapp- で始まり後ろに 1 文字以上続く/);
+});
+
+test("C4-24: 接頭辞の後ろに 1 文字でも続けば、文字の種類（記号・空白・大文字）に依らずトークンの項目は通る", async (t) => {
+  const env = PC_ENV.replace("xoxb-secret-bot", "xoxb-秘密 _!").replace("xapp-secret-app", "xapp-X");
+  const r = await check(tempHome(t, pcFiles(env)), newWorld(), ["check", "--offline"]);
+  assert.equal(r.code, 0, r.stdout);
+  assert.equal(line(r, "SLACK_BOT_TOKEN")?.status, "通った");
+  assert.equal(line(r, "SLACK_APP_TOKEN")?.status, "通った");
+  const cloud = await check(tempHome(t, cloudFiles(CLOUD_ENV.replace("ghp-secret-token", "github_pat_-"))), cloudWorld(), ["check", "--cloud", "--offline"]);
+  assert.equal(cloud.code, 0, cloud.stdout);
+  assert.equal(line(cloud, "GITHUB_TOKEN")?.status, "通った");
+});
+
+test("C4-25: 許可リストが ABC123・チャンネルの ID が X0123 でも、オフライン診断でも spin-slackbot check と同じく先頭の文字では誤りにしない", async (t) => {
+  const channels = PC_CHANNELS.replace("U0123456789", "ABC123").replace("C0000000001", "X0123");
+  const home = tempHome(t, pcFiles(PC_ENV, channels));
+  const offline = await check(home, newWorld(), ["check", "--offline"]);
+  assert.equal(offline.code, 0, offline.stdout);
+  assert.equal(line(offline, "許可リスト")?.status, "通った");
+  assert.equal(line(offline, "チャンネルの ID")?.status, "通った");
+  const online = await check(home, newWorld(), ["check"]);
+  assert.equal(line(online, "許可リスト")?.status, "通った", online.stdout);
+  assert.equal(line(online, "チャンネルの ID")?.status, "通った", online.stdout);
+});
+
+test("C4-26: .env の SLACK_BOT_TOKEN を引用符で囲み前後に空白を置いても、C1 の読み方で除いた値で確かめて bot のトークンの項目は通る", async (t) => {
+  const env = PC_ENV.replace("SLACK_BOT_TOKEN=xoxb-secret-bot", '  SLACK_BOT_TOKEN =  "xoxb-123"  ');
+  const r = await check(tempHome(t, pcFiles(env)), newWorld(), ["check", "--offline"]);
+  assert.equal(line(r, "SLACK_BOT_TOKEN")?.status, "通った", r.stdout);
+  assert.equal(r.code, 0, r.stdout);
+});
+
+test("C4-27: Node.js 22.0.0 で動かせば Node.js の項目は通り、0 で終わる", async (t) => {
+  const world = newWorld();
+  world.nodeVersion = "22.0.0";
+  const r = await check(tempHome(t, pcFiles()), world, ["check", "--offline"]);
+  assert.equal(line(r, "Node.js")?.status, "通った");
+  assert.equal(r.code, 0, r.stdout);
+});
+
+test("C4-28: Node.js 21 で動かせば Node.js の項目を名指し、0 以外で終わる", async (t) => {
+  const world = newWorld();
+  world.nodeVersion = "21.7.3";
+  const r = await check(tempHome(t, pcFiles()), world, ["check", "--offline"]);
+  assert.deepEqual(errorItems(r), ["Node.js"]);
+  assert.match(line(r, "Node.js")!.text, /22 以上/);
+  assert.notEqual(r.code, 0);
+});
+
+test("C4-29: クラウドの形で wrangler --version が 4.74.0 なら Wrangler の項目は通り、0 で終わる", async (t) => {
+  const world = cloudWorld();
+  world.wranglerVersion = " ⛅️ wrangler 4.74.0\n";
+  const r = await check(tempHome(t, cloudFiles()), world, ["check", "--cloud", "--offline"]);
+  assert.equal(line(r, "wrangler")?.status, "通った", r.stdout);
+  assert.equal(r.code, 0, r.stdout);
+});
+
+test("C4-30: クラウドの形で gh と claude が無く .env に SLACK_APP_TOKEN が無くても、gh・claude・アプリのトークンを名指さず、0 で終わる", async (t) => {
+  assert.doesNotMatch(CLOUD_ENV_OK, /SLACK_APP_TOKEN/);
+  const world = cloudWorld();
+  world.missing.add("gh").add("claude");
+  const r = await check(tempHome(t, cloudFiles()), world, ["check", "--cloud", "--offline"]);
+  assert.equal(r.code, 0, r.stdout);
+  assert.ok(!items(r).includes("gh") && !items(r).includes("claude"), r.stdout);
+  assert.ok(!r.stdout.includes("SLACK_APP_TOKEN"), r.stdout);
+  assert.ok(r.proc.calls.every((c) => c.command !== "gh" && c.command !== "claude"));
+});
+
+test("C4-31: PC の形で Wrangler が無くても、Wrangler を名指さず、0 で終わる", async (t) => {
+  const world = newWorld();
+  world.missing.add("wrangler");
+  const r = await check(tempHome(t, pcFiles()), world, ["check", "--offline"]);
+  assert.equal(r.code, 0, r.stdout);
+  assert.ok(!items(r).includes("wrangler"), r.stdout);
+  assert.ok(r.proc.calls.every((c) => c.command !== "wrangler"));
+});
+
+test("C4-32: PC の形で gh・claude にログインしていない・ネットワークが切れている・bot がチャンネルに加わっていなくても、認証と疎通の項目を名指さず、0 で終わる", async (t) => {
+  const world = newWorld();
+  world.ghLoggedIn = false;
+  world.claude = { loggedIn: false };
+  world.slack = "down";
+  world.ghDown = true;
+  world.members.clear();
+  const r = await check(tempHome(t, pcFiles()), world, ["check", "--offline"]);
+  assert.equal(r.code, 0, r.stdout);
+  for (const item of AUTH_ITEMS) assert.ok(!items(r).includes(item), `${item} を名指した\n${r.stdout}`);
+  assertNoQueries(r);
+});
+
+test("C4-33: ~/.config/slackbot/ に設定のファイルが無ければ、spin-slackbot init を走らせるよう知らせ、0 以外で終わる", async (t) => {
+  const r = await check(tempHome(t, {}), newWorld(), ["check", "--offline"]);
+  assert.notEqual(r.code, 0);
+  assert.equal(line(r, "設定のファイル")?.status, "誤り");
+  assert.match(line(r, "設定のファイル")!.text, /spin-slackbot init /);
+  assert.match(lastLine(r), /spin-slackbot init を走らせて/);
+  assert.doesNotMatch(r.stdout, /spin-slackbot init --cloud/);
+  assertNoQueries(r);
+});
+
+test("C4-34: npm install -g で入れただけで設定が正しければ、パッケージを入れるよう求めずに 0 で終わる（読み込む外のパッケージは dependencies に入っている）", async (t) => {
+  const r = await check(tempHome(t, pcFiles()), newWorld(), ["check", "--offline"]);
+  assert.equal(r.code, 0, r.stdout);
+  assert.doesNotMatch(r.stdout + r.stderr, /npm (?:install|i) |パッケージ/);
+  // npm install -g で入るのは package.json の dependencies だけ。src/ が読み込む外のパッケージがすべてそこにあれば、追加で入れる物は無い。
+  const root = new URL("../..", import.meta.url);
+  const pkg = JSON.parse(readFileSync(new URL("package.json", root), "utf8")) as { dependencies?: Record<string, string> };
+  const deps = new Set(Object.keys(pkg.dependencies ?? {}));
+  const srcDir = new URL("src/", root);
+  const bare: string[] = [];
+  for (const name of readdirSync(srcDir).filter((n) => n.endsWith(".ts"))) {
+    const text = readFileSync(new URL(name, srcDir), "utf8");
+    for (const m of text.matchAll(/(?:from\s+|import\s*\(\s*)["']([^"']+)["']/g)) {
+      const spec = m[1]!;
+      if (spec.startsWith(".") || spec.startsWith("node:")) continue;
+      bare.push(spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0]!);
+    }
+  }
+  assert.ok(bare.length > 0, "src/ が読み込む外のパッケージを 1 つも見つけられない（数え方が壊れている）");
+  for (const spec of bare) assert.ok(deps.has(spec), `src/ が読み込む ${spec} が dependencies に無い`);
+});
+
+test("C4-35: spin-slackbot --help の使い方に check と --offline・--cloud が出て、0 で終わる", async () => {
+  let stdout = "";
+  const code = await main(["--help"], { stdout: (s) => (stdout += s), stderr: () => {} });
+  assert.equal(code, 0);
+  assert.match(stdout, /^ {2}check\b/m);
+  assert.match(stdout, /check --offline/);
+  assert.match(stdout, /check --cloud/);
+});
+
+test("C4-37: PC の形で git が無く claude --version が 0 以外で終われば、git と claude を名指し、作業フォルダは確かめず名指さず、ほかは通ったと出して 0 以外で終わる", async (t) => {
+  const world = newWorld();
+  world.missing.add("git");
+  world.versionFails.add("claude");
+  const r = await check(tempHome(t, pcFiles()), world, ["check", "--offline"]);
+  assert.notEqual(r.code, 0);
+  assert.deepEqual(errorItems(r), ["claude", "git"]);
+  assert.ok(!items(r).includes("作業フォルダ"), r.stdout);
+  assert.deepEqual(items(r), PC_OFFLINE_ITEMS.filter((i) => i !== "作業フォルダ"));
+  assert.ok(r.proc.calls.every((c) => c.command !== "git" || (c.args.length === 1 && c.args[0] === "--version")), "git が無いのに作業フォルダを git で見に行った");
+});
+
+test("C4-38: クラウドの形で GITHUB_TOKEN が github_pat_（接頭辞だけ）・SLACK_BOT_TOKEN が XOXB-abc なら、その 2 つを名指し、トークンの値を出さず、0 以外で終わる", async (t) => {
+  const env = CLOUD_ENV.replace("ghp-secret-token", "github_pat_").replace("xoxb-cloud-secret", "XOXB-abc");
+  const r = await check(tempHome(t, cloudFiles(env)), cloudWorld(), ["check", "--cloud", "--offline"]);
+  assert.notEqual(r.code, 0);
+  assert.deepEqual(errorItems(r), ["GITHUB_TOKEN", "SLACK_BOT_TOKEN"]);
+  assert.ok(!(r.stdout + r.stderr).includes("XOXB-abc"), r.stdout);
+  assertNoQueries(r);
 });
 
 // ---- テストケース（docs/v1/spec/cli.md の C4）----
