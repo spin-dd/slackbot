@@ -48,6 +48,9 @@ export interface MentionEvent {
   subtype?: string | undefined;
 }
 
+/** 報告スレッドでないと覚えておくスレッドの数の上限（Receiver.notReportThreads）。 */
+const NOT_REPORT_THREADS_MAX = 1000;
+
 /** 受付の中で付ける印: メンションの無い報告スレッドの返信（F8・Issue #225・Q-R-050）。 */
 type IncomingEvent = MentionEvent & { source?: "threadReply" };
 
@@ -307,6 +310,16 @@ export class Receiver {
   private readonly startedMicros: bigint;
   /** 届いた発言の印（チャンネルの ID の小文字・発言の時刻）→ 受け付けた依頼（依頼でない発言は null）。 */
   private readonly seen = new Map<string, MutableRequest | null>();
+  /**
+   * 発言ごとに、どの知らせ（app_mention・message）で届いたか。メンションの付いた発言は 2 つの知らせで届くので、
+   * 課題を作れなかった発言の受け付け直しは、同じ種類の知らせの送り直しだけにする（もう一方の知らせは同じ発言。F8-46）。
+   */
+  private readonly deliveries = new Map<string, Set<"app_mention" | "message">>();
+  /**
+   * 親投稿から報告スレッドでないと分かったスレッド（親投稿が bot へのメンション・課題へのリンクがちょうど 1 つでない）。
+   * メンションの無い返信のたびに親投稿を読み直さない（Slack の読み取りの回数の制限）。起動し直すと忘れる。
+   */
+  private readonly notReportThreads = new Set<string>();
   private readonly all: MutableRequest[] = [];
   /** F8: 報告スレッドと課題の紐づけ。 */
   private readonly reportThreads: ReportThreadsPort;
@@ -382,7 +395,12 @@ export class Receiver {
     }
     const key = `${event.channel.toLowerCase()}:${event.ts}`;
     const previous = this.seen.get(key);
-    if (previous !== undefined && !(previous !== null && previous.createFailed)) {
+    const delivery = event.via ?? "app_mention";
+    const delivered = this.deliveries.get(key);
+    const otherDelivery = delivered !== undefined && !delivered.has(delivery);
+    if (delivered === undefined) this.deliveries.set(key, new Set([delivery]));
+    else delivered.add(delivery);
+    if (previous !== undefined && (otherDelivery || !(previous !== null && previous.createFailed))) {
       this.log(`同じ発言なので何も書かない: channel=${event.channel} ts=${event.ts}`);
       return "同じ発言";
     }
@@ -598,16 +616,25 @@ export class Receiver {
       return this.acceptReportInstruction(event, slackChannel, user, key, channel, bound, text);
     }
 
-    // 紐づいていないスレッド: 親投稿を読む前に、動いている依頼かを決めて同じチャンネルを塞ぐ（await を挟まない）。
-    const blocked: { why: string; reply: string } | undefined = this.busy(channel.id)
-      ? { why: "同じチャンネルに動いている依頼がある", reply: REPLIES.refused }
-      : (() => {
-          // F5（#35）の口: 止まっていない local の claude -p の実行があれば断る（Q-S-047・Q-S-049・F7-11）。
-          const refusal = this.hooks.refusal?.(channel);
-          return refusal === undefined ? undefined : { why: "同じチャンネルに止まっていない実行がある", reply: refusal };
-        })();
+    const threadKey = `${channel.id.toLowerCase()}:${threadTs}`;
+    if (event.source === "threadReply" && this.notReportThreads.has(threadKey)) {
+      this.log(`メンションの無い返信なので何もしない（報告スレッドでないと分かっているスレッド）: ${where}`);
+      return "通常返信の対象外";
+    }
+    // 紐づいていないスレッド: 動いている依頼かを決めて同じチャンネルを塞ぐ（await を挟まない）。
+    // メンションの付いた指示は親投稿を読む前に塞ぐ。メンションの無い返信は雑談のことが多いので、
+    // 親投稿から報告スレッドと分かってから塞ぐ（雑談の返信で、読む間に届いた依頼を断らない）。
+    let blocked: { why: string; reply: string } | undefined;
     let slot: MutableRequest | undefined;
-    if (blocked === undefined) {
+    const reserve = (): void => {
+      blocked = this.busy(channel.id)
+        ? { why: "同じチャンネルに動いている依頼がある", reply: REPLIES.refused }
+        : (() => {
+            // F5（#35）の口: 止まっていない local の claude -p の実行があれば断る（Q-S-047・Q-S-049・F7-11）。
+            const refusal = this.hooks.refusal?.(channel);
+            return refusal === undefined ? undefined : { why: "同じチャンネルに止まっていない実行がある", reply: refusal };
+          })();
+      if (blocked !== undefined) return;
       slot = {
         channel,
         ts: event.ts,
@@ -621,7 +648,8 @@ export class Receiver {
         followUpCommentUrl: undefined,
       };
       this.all.push(slot);
-    }
+    };
+    if (event.source !== "threadReply") reserve();
     const release = (): void => {
       if (slot === undefined) return;
       const i = this.all.indexOf(slot);
@@ -675,9 +703,15 @@ export class Receiver {
     }
     // 親投稿が bot へのメンションのスレッドは、その依頼が断られた・失敗した・まだ課題を作り終えていなくても、
     // 依頼文に課題のリンクがあっても報告スレッドにしない——親投稿だけで決まるので、起動し直しても同じ（Q-S-076・Issue #227）。
-    if (mentionsBot(parentText, this.settings.botUserId)) return noIssue("親投稿が bot へのメンション（依頼のスレッド）");
+    if (mentionsBot(parentText, this.settings.botUserId)) {
+      this.rememberNotReport(threadKey);
+      return noIssue("親投稿が bot へのメンション（依頼のスレッド）");
+    }
     const links = issueLinks(parentText, channel.repo);
-    if (links.length !== 1) return noIssue(`親投稿の ${channel.repo} の課題へのリンクが ${links.length} 個`);
+    if (links.length !== 1) {
+      this.rememberNotReport(threadKey);
+      return noIssue(`親投稿の ${channel.repo} の課題へのリンクが ${links.length} 個`);
+    }
     const n = links[0] as number;
     const target = { repo: channel.repo, issue: { number: n, url: issueUrl(channel.repo, n) } };
 
@@ -693,6 +727,8 @@ export class Receiver {
       if (event.source === "threadReply") return this.quietElsewhere(where, target.issue.number);
       return this.replyElsewhere(slackChannel, threadTs, where, target.issue.number, other);
     }
+    // メンションの無い返信は、報告スレッドと分かったここで同じチャンネルを塞ぐ（読む間に届いた依頼は断っていない）。
+    if (event.source === "threadReply") reserve();
     if (isBlank(text)) {
       release();
       this.log(`依頼文が空（報告スレッド）: ${where}`);
@@ -852,6 +888,15 @@ export class Receiver {
   }
 
   /** 何もせず「別のスレッドで扱っている」を返す（決定表 23 行目）。そのスレッドへのリンクを取れなければ、リンクを付けずに返す。 */
+  /** 報告スレッドでないと分かったスレッドを覚える（多くなりすぎたら古いものから忘れる）。 */
+  private rememberNotReport(threadKey: string): void {
+    this.notReportThreads.add(threadKey);
+    if (this.notReportThreads.size > NOT_REPORT_THREADS_MAX) {
+      const oldest = this.notReportThreads.values().next().value;
+      if (oldest !== undefined) this.notReportThreads.delete(oldest);
+    }
+  }
+
   /** メンションの無い返信で、課題が別のスレッドに紐づいていた: 何も書かない（決定表 25 行目）。 */
   private quietElsewhere(where: string, n: number): MentionOutcome {
     this.log(`メンションの無い返信なので何もしない（課題 #${n} は別のスレッドで扱っている）: ${where}`);

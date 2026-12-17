@@ -1661,3 +1661,63 @@ test("F8-89: 作業の前に、発言した人のメンバー ID が付いてい
   assert.deepEqual(t.slack.reads, []);
   assert.equal(t.proc.calls.length, 0);
 });
+
+test("F8-51: 雑談のスレッドへのメンションの無い返信は、親投稿を読む間も同じチャンネルを塞がず、その間に届いた依頼を断らない", async () => {
+  const slack = new FakeSlack();
+  parent(slack, THREAD_A, "今日のお昼どうする？");
+  const read = slack.readMessage.bind(slack);
+  let open: () => void = () => {};
+  const gate = new Promise<void>((resolve) => (open = resolve));
+  slack.readMessage = async (channel, ts) => {
+    await gate;
+    return read(channel, ts);
+  };
+  const t = await setup({ slack });
+  const chatting = t.receiver.handleMention(reply(THREAD_A, "カレー"));
+  assert.equal(t.receiver.busy("C0B"), false, "親投稿を読む間も塞がない");
+  assert.equal(await t.receiver.handleMention({ channel: "C0B", user: "U1", text: "<@UBOT> README を直して", ts: freshTs() }), "課題を立てた");
+  open();
+  assert.equal(await chatting, "通常返信の対象外");
+});
+
+test("F8-51: 報告スレッドでないと分かったスレッドへのメンションの無い返信は、2 回目から親投稿を読み直さない（メンションの付いた返信は読む）", async () => {
+  const t = await setup();
+  parent(t.slack, THREAD_A, "今日のお昼どうする？");
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "カレー")), "通常返信の対象外");
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "ラーメン")), "通常返信の対象外");
+  assert.equal(t.slack.reads.length, 1, "親投稿は 1 回だけ読む");
+  assert.deepEqual(t.slack.posted, []);
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> 計画を直して")), "課題の無いスレッド");
+  assert.equal(t.slack.reads.length, 2, "メンションの付いた返信は親投稿を読む");
+});
+
+test("F8-41: メンションの無い返信は、報告スレッドと分かってから同じチャンネルを塞ぐ（読む間に届いた依頼が先なら、その返信を断る）", async () => {
+  const slack = new FakeSlack();
+  parent(slack, THREAD_A, `定期処理の結果 ${LINK_N}`);
+  const read = slack.readMessage.bind(slack);
+  let open: () => void = () => {};
+  const gate = new Promise<void>((resolve) => (open = resolve));
+  slack.readMessage = async (channel, ts) => {
+    await gate;
+    return read(channel, ts);
+  };
+  const t = await setup({ slack });
+  const instruction = t.receiver.handleMention(reply(THREAD_A, "ここを計画に追加して"));
+  assert.equal(await t.receiver.handleMention({ channel: "C0B", user: "U1", text: "<@UBOT> README を直して", ts: freshTs() }), "課題を立てた");
+  open();
+  assert.equal(await instruction, "断った");
+  assert.deepEqual(t.slack.posted.at(-1), { channel: "C0B", threadTs: THREAD_A, text: REPLIES.refused });
+  assert.equal(t.reportThreads.find("C0B", THREAD_A), undefined, "断った指示では紐づけない");
+});
+
+test("F8-46: メンションの付いた発言の 1 つ目の知らせで課題を作れなかったら、もう一方の知らせは同じ発言として何も書かず、同じ種類の知らせの送り直しだけを受け付け直す", async () => {
+  let failing = true;
+  const t = await setup({ respond: (call) => (call.args[1] === "create" && failing ? { code: 1, stdout: "", stderr: "HTTP 401" } : undefined) });
+  const mention: MentionEvent = { channel: "C0B", user: "U1", text: "<@UBOT> README を直して", ts: freshTs() };
+  assert.equal(await t.receiver.handleMention({ ...mention, via: "message" }), "課題を作れなかった");
+  assert.equal(await t.receiver.handleMention(mention), "同じ発言", "app_mention の知らせは同じ発言");
+  assert.equal(t.slack.posted.filter((m) => m.text === REPLIES.createFailed).length, 1, "失敗の文は 1 回");
+  assert.equal(t.proc.calls.filter((c) => c.args[1] === "create").length, 1, "課題を作るのも 1 回");
+  failing = false;
+  assert.equal(await t.receiver.handleMention({ ...mention, via: "message" }), "課題を立てた", "同じ種類の送り直しは受け付け直す");
+});
