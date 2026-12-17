@@ -738,6 +738,25 @@ test("Q-D-108: 紐づいていない報告スレッドの最初の指示で親�
   assert.equal(abortedComments(w, "octo/one", 5).length, 1);
 });
 
+test("F8-34: 報告スレッドで承認し、PC の claude にログインしていない（claude -p が 1 で終わり結果のコメントが無い）と承認は失敗し、もう一度の「この計画で進めて」は承認として受け付ける（start の結線・時間の上限の口を通す）", async (t) => {
+  const { w, bot } = await startRunning(t);
+  w.parentTexts.set(`${A}:${ts(1)}`, "毎朝の点検 https://github.com/octo/one/issues/5");
+  w.ghView = () => ok(JSON.stringify({ body: "計画: 依存を上げる", comments: [] }));
+  const approvals = () => w.comments.filter((c) => c.repo === "octo/one" && c.number === "5" && c.body.includes("承認した計画: "));
+  w.mention({ channel: A, ts: ts(2), thread_ts: ts(1), text: "<@UBOT> この計画で進めて" });
+  await bot.waitFor(() => w.claudeRuns.length === 1, "承認で claude -p を起こす");
+  assert.equal(approvals().length, 1);
+  w.claudeRuns[0]!.exit({ code: 1, stdout: "", stderr: "Invalid API key · Please run /login" });
+  await bot.waitFor(() => w.postsTo(A, ts(1)).some((p) => p.text.includes("対応を頼めませんでした")), "承認が失敗したことを返す");
+  w.mention({ channel: A, ts: ts(3), thread_ts: ts(1), text: "<@UBOT> ログインしたので、この計画で進めて" });
+  await bot.waitFor(() => w.claudeRuns.length === 2, "もう一度の承認で claude -p を起こす");
+  assert.equal(approvals().length, 2, "作業の前のままなので、承認として課題に承認のコメントが付く");
+  assert.ok(approvals()[1]!.body.includes("ログインしたので、この計画で進めて"));
+  assert.ok(w.postsTo(A, ts(1)).some((p) => p.text.startsWith("課題 #5 の計画で作業を始めます")));
+  w.claudeRuns[1]!.exit();
+  assert.equal(await bot.stop(), 0);
+});
+
 test("F7-23: 課題を作っている途中に Ctrl-C で止め、GitHub が応えず課題が立たないと、止まりはじめてから 10 秒で、課題を待たずに止まる", async (t) => {
   const { w, bot } = await startRunning(t);
   w.ghCreateGate = new Promise<void>(() => undefined);
