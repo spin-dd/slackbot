@@ -22,6 +22,11 @@ export interface Plan {
   url: string;
   /** 読んだときの中身（承認の後に変わったかを比べる）。 */
   body: string;
+  /**
+   * 読んだときの課題の本文（承認の後に課題の本文が変わったかを比べる。F8 の入出力・決定表 21 行目）。
+   * 計画が課題の本文なら body と同じ。今の計画を読んだときは必ずある——記録のファイルの #234 より前の承認には無い（記録は読むだけで、比べるのは受け付けたときに読んだ計画）。
+   */
+  issueBody?: string;
 }
 
 /** 計画の目印の行（前後の空白を除くと PLAN_MARKER だけの行）を含むか（D-D-001）。 */
@@ -114,13 +119,17 @@ function isReportThread(x: unknown): x is ReportThread {
 function isPlan(x: unknown): x is Plan {
   if (typeof x !== "object" || x === null) return false;
   const p = x as Record<string, unknown>;
-  return typeof p["url"] === "string" && typeof p["body"] === "string";
+  return typeof p["url"] === "string" && typeof p["body"] === "string" && (p["issueBody"] === undefined || typeof p["issueBody"] === "string");
+}
+
+function copyPlan(p: Plan): Plan {
+  return p.issueBody === undefined ? { url: p.url, body: p.body } : { url: p.url, body: p.body, issueBody: p.issueBody };
 }
 
 function copy(e: ReportThread): ReportThread {
   const out: ReportThread = { ...e, issue: { ...e.issue } };
   if (e.plans !== undefined) out.plans = [...e.plans];
-  if (e.approved !== undefined) out.approved = { ...e.approved };
+  if (e.approved !== undefined) out.approved = copyPlan(e.approved);
   return out;
 }
 
@@ -217,15 +226,43 @@ export class ReportThreadIndex {
   approve(channel: string, ts: string, plan: Plan): void {
     const e = this.entry(channel, ts);
     if (e === undefined) return;
-    e.approved = { url: plan.url, body: plan.body };
+    e.approved = copyPlan(plan);
     this.save();
   }
 
-  /** 作業の後に進めて保存する（承認で Claude Code の実行を始めたとき）。戻さない。紐づいていなければ何もしない。 */
+  /**
+   * 作業の後に進めて保存する（承認で Claude Code を起動する直前）。紐づいていなければ何もしない。
+   * 起動できなかったと分かったら launchFailed で作業の前に戻す——起動できたかは claude -p が終わるまで分からないので、
+   * 実行中に bot が落ちても作業の後が残るよう、起動の前に進めておく（F8 の状態遷移: 作業の後は起動できた後で、その後は戻らない）。
+   */
   startWork(channel: string, ts: string): void {
     const e = this.entry(channel, ts);
     if (e === undefined || e.phase === "作業の後") return;
     e.phase = "作業の後";
+    this.save();
+  }
+
+  /**
+   * 承認が Claude Code を起動できなかった（`失敗した`）とき、startWork で進めた作業の後を作業の前に戻して保存する（F8 の入出力・F8-34）。
+   * 起動を頼んだ承認の依頼が終わりの状態に入る前にだけ呼ぶ——その間は同じチャンネルの依頼が動いているので、ほかの指示は断られ、作業の前か後かを読まない。
+   * 紐づいていなければ何もしない。
+   */
+  launchFailed(channel: string, ts: string): void {
+    const e = this.entry(channel, ts);
+    if (e === undefined || e.phase === "作業の前") return;
+    e.phase = "作業の前";
+    this.save();
+  }
+
+  /**
+   * 紐づけを外して保存する（報告スレッドの最初の指示が課題に書く前に `失敗した` で終わったとき。F8 の入出力・F8-31）。
+   * 同じスレッドの次の指示は親投稿と課題を読み直す。紐づいていなければ何もしない。
+   */
+  unbind(channel: string, ts: string): void {
+    const key = keyOf(channel, ts);
+    const i = this.list.findIndex((e) => keyOf(e.channel, e.ts) === key);
+    if (i < 0) return;
+    this.list.splice(i, 1);
     this.save();
   }
 
