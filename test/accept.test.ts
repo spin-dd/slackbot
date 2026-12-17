@@ -8,6 +8,7 @@ import {
   TITLE_PREFIX,
   issueTitle,
   requestText,
+  stripSendFooter,
   type AcceptSettings,
   type AcceptedRequest,
   type MentionEvent,
@@ -596,6 +597,8 @@ test("F1-43: P-K: 送信の表示とメンションの後ろに空白でない�
     const at = Math.floor(Math.random() * (y.length + 1));
     y = y.slice(0, at) + pick(tails) + y.slice(at);
     const raw = `${x} ${FOOTER} <@U0APP>${y}`;
+    // 末尾でない表示は本文ごと変えない（除かない・前の空白も後ろのメンションも残す）。x が部品をつないで表示の文字を含んでも同じ。
+    assert.equal(stripSendFooter(raw), raw, JSON.stringify(raw));
     assert.ok(requestText(raw, "UBOT").includes(FOOTER), JSON.stringify(raw));
   }
   // ほかの言語の表示・表示の後ろにメンションが無い形・表示とメンションの間が幅の無い文字（空白でない）の形は除かない。
