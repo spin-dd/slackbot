@@ -598,8 +598,11 @@ test("F1-43: P-K: 送信の表示とメンションの後ろに空白でない�
     const raw = `${x} ${FOOTER} <@U0APP>${y}`;
     assert.ok(requestText(raw, "UBOT").includes(FOOTER), JSON.stringify(raw));
   }
-  // ほかの言語の表示と、表示の後ろにメンションが無い形は除かない。
-  for (const raw of ["README を直して *Sent using* <@U0APP>", `README を直して ${FOOTER}`, `README を直して ${FOOTER}<@U0APP>`, `README を直して ${FOOTER} <@>`]) {
+  // ほかの言語の表示・表示の後ろにメンションが無い形・表示とメンションの間が幅の無い文字（空白でない）の形は除かない。
+  for (const raw of [
+    "README を直して *Sent using* <@U0APP>", `README を直して ${FOOTER}`, `README を直して ${FOOTER}<@U0APP>`, `README を直して ${FOOTER} <@>`,
+    `README を直して ${FOOTER}\u200B<@U0APP>`, `README を直して ${FOOTER}\uFEFF<@U0APP>`, `README を直して ${FOOTER} \uFEFF<@U0APP>`, `README を直して ${FOOTER}\u200B <@U0APP>`,
+  ]) {
     assert.equal(requestText(raw, "UBOT"), raw, raw);
   }
 });
