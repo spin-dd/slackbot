@@ -34,7 +34,7 @@ export interface AcceptSettings {
   channels: readonly ChannelSetting[];
 }
 
-/** Slack の app_mention から受け取るもの（F1 の入出力）。 */
+/** Slack の app_mention・発言の知らせ（message.channels・message.groups）から受け取るもの（F1・F8 の入出力）。 */
 export interface MentionEvent {
   channel?: string | undefined;
   user?: string | undefined;
@@ -43,7 +43,23 @@ export interface MentionEvent {
   ts: string;
   /** スレッドの親の時刻（スレッドの中の発言のとき）。 */
   threadTs?: string | undefined;
+  /** どの知らせで届いたか。無ければ app_mention。`message` は発言の知らせ（F8・Issue #225）。 */
+  via?: "message" | undefined;
+  /** 発言の知らせの種類（Slack の subtype）。無ければ人が書いた新しい発言。 */
+  subtype?: string | undefined;
 }
+
+/** 報告スレッドでないと覚えておくスレッドの数の上限（Receiver.notReportThreads）。 */
+const NOT_REPORT_THREADS_MAX = 1000;
+
+/** 受付の中で付ける印: メンションの無い報告スレッドの返信（F8・Issue #225・Q-R-050）。 */
+type IncomingEvent = MentionEvent & { source?: "threadReply" };
+
+/**
+ * 発言の知らせのうち、新しい発言とする種類（subtype なし・ファイルつき・チャンネルにも送った・アプリ経由の `bot_message`。F8 の入出力）。
+ * `bot_message` は発言した人のメンバー ID が付いていれば人の発言と同じく許可リストで見る（Q-S-082）。メンバー ID が無ければ bot の発言。
+ */
+const NEW_MESSAGE_SUBTYPES: ReadonlySet<string | undefined> = new Set([undefined, "file_share", "thread_broadcast", "bot_message"]);
 
 export interface Logger {
   log(line: string): void;
@@ -103,13 +119,30 @@ export interface AcceptHooks {
 }
 
 /** 受付が使う、報告スレッドの紐づけの記録の口（src/report-threads.ts の ReportThreadIndex）。 */
-export type ReportThreadsPort = Pick<ReportThreadIndex, "find" | "findByIssue" | "bind" | "addPlan" | "approve" | "startWork" | "launchFailed" | "unbind">;
+export type ReportThreadsPort = Pick<ReportThreadIndex, "find" | "findByIssue" | "bind" | "addPlan" | "approve" | "startWork" | "unbind">;
 
-/** 報告スレッドで、作業の前に承認とする文字列（指示文の中にそのまま現れれば承認。Q-R-043）。 */
-export const APPROVE_PHRASE = "この計画で進めて";
+/** 報告スレッドで、作業の前に承認とする言葉（指示文がこのどれかだけなら承認。Q-R-051）。 */
+export const APPROVAL_WORDS: readonly string[] = ["OK", "この計画で進めて", "進めて", "お願いします"];
+
+/** 承認の言葉と比べる前に、前後から除く空白と句読点（Q-R-051・F8 の入出力）。 */
+const APPROVAL_EDGES = /^[\s。、.,!?]+|[\s。、.,!?]+$/gu;
+
+function approvalKey(text: string): string {
+  return text.normalize("NFKC").replace(APPROVAL_EDGES, "").toLowerCase();
+}
+
+/**
+ * 指示文が承認の言葉だけか（F8 の入出力・Q-R-051）。NFKC で正規化し、英字の大文字小文字を区別せず、
+ * 前後の空白と句読点を除いた後に、承認の言葉のどれかとちょうど同じかで決める。「OK、ただし〜」は承認でない。
+ */
+export function isApproval(text: string): boolean {
+  const key = approvalKey(text);
+  return APPROVAL_WORDS.some((word) => approvalKey(word) === key);
+}
 
 /** handleMention が何をしたか（テストとログのため）。 */
 export type MentionOutcome =
+  | "通常返信の対象外"
   | "古い発言"
   | "入力が欠けた"
   | "同じ発言"
@@ -156,7 +189,7 @@ export const REPLIES = {
   approved: (n: number, planUrl: string) => `課題 #${n} の計画で作業を始めます <${planUrl}>`,
   /** F8: 承認の後に計画が変わった（決定表 21 行目）。 */
   planChanged: (planUrl: string) =>
-    `承認の後に計画が変わりました。計画を確かめて、もう一度「この計画で進めて」とメンションしてください <${planUrl}>`,
+    `承認の後に計画が変わりました。計画を確かめて、もう一度承認の言葉（「OK」など）だけを返信してください <${planUrl}>`,
 } as const;
 
 export const TITLE_PREFIX = "Slack からの依頼: ";
@@ -278,6 +311,16 @@ export class Receiver {
   private readonly startedMicros: bigint;
   /** 届いた発言の印（チャンネルの ID の小文字・発言の時刻）→ 受け付けた依頼（依頼でない発言は null）。 */
   private readonly seen = new Map<string, MutableRequest | null>();
+  /**
+   * 発言ごとに、どの知らせ（app_mention・message）で届いたか。メンションの付いた発言は 2 つの知らせで届くので、
+   * 課題を作れなかった発言の受け付け直しは、同じ種類の知らせの送り直しだけにする（もう一方の知らせは同じ発言。F8-46）。
+   */
+  private readonly deliveries = new Map<string, Set<"app_mention" | "message">>();
+  /**
+   * 親投稿から報告スレッドでないと分かったスレッド（親投稿が bot へのメンション・課題へのリンクがちょうど 1 つでない）。
+   * メンションの無い返信のたびに親投稿を読み直さない（Slack の読み取りの回数の制限）。起動し直すと忘れる。
+   */
+  private readonly notReportThreads = new Set<string>();
   private readonly all: MutableRequest[] = [];
   /** F8: 報告スレッドと課題の紐づけ。 */
   private readonly reportThreads: ReportThreadsPort;
@@ -330,7 +373,18 @@ export class Receiver {
    * bot へのメンション 1 件を受け付ける。判定は await を挟まずに済ませ（同じ発言・動いている依頼の登録を含む）、
    * 同時に届いた発言でも、先に呼ばれたほうから順に決まる。
    */
-  async handleMention(event: MentionEvent): Promise<MentionOutcome> {
+  async handleMention(incoming: MentionEvent): Promise<MentionOutcome> {
+    let event: IncomingEvent = incoming;
+    if (event.via === "message") {
+      // 発言の知らせ: 人が書いた新しい発言だけを見る。bot へのメンションを含めばメンションとして受け、
+      // app_mention と同じ発言（チャンネルと時刻が同じ）は先に届いたほうだけが受ける（F8 の入出力・Issue #225）。
+      if (!NEW_MESSAGE_SUBTYPES.has(event.subtype) || event.user === undefined || event.user === "") return "通常返信の対象外";
+      if (event.user.toLowerCase() === this.settings.botUserId.toLowerCase()) return "通常返信の対象外";
+      if (!mentionsBot(event.text ?? "", this.settings.botUserId)) {
+        if (!this.ordinaryReplyTarget(event)) return "通常返信の対象外";
+        event = { ...event, source: "threadReply" };
+      }
+    }
     const tsMicros = slackTsMicros(event.ts);
     if (tsMicros === undefined || event.channel === undefined || event.channel === "" || event.user === undefined || event.user === "") {
       this.log(`反応しない（チャンネルの ID か発言した人か時刻が取れない）: channel=${event.channel ?? "?"} user=${event.user ?? "?"} ts=${event.ts}`);
@@ -342,7 +396,12 @@ export class Receiver {
     }
     const key = `${event.channel.toLowerCase()}:${event.ts}`;
     const previous = this.seen.get(key);
-    if (previous !== undefined && !(previous !== null && previous.createFailed)) {
+    const delivery = event.via ?? "app_mention";
+    const delivered = this.deliveries.get(key);
+    const otherDelivery = delivered !== undefined && !delivered.has(delivery);
+    if (delivered === undefined) this.deliveries.set(key, new Set([delivery]));
+    else delivered.add(delivery);
+    if (previous !== undefined && (otherDelivery || !(previous !== null && previous.createFailed))) {
       this.log(`同じ発言なので何も書かない: channel=${event.channel} ts=${event.ts}`);
       return "同じ発言";
     }
@@ -358,6 +417,15 @@ export class Receiver {
     if (!this.settings.allowedUsers.some((u) => u.toLowerCase() === userId)) {
       this.log(`反応しない（許可リストに無い）: channel=${event.channel} user=${event.user} ts=${event.ts}`);
       return "許可リストに無い";
+    }
+
+    if (event.source === "threadReply" && event.threadTs !== undefined) {
+      // bot が依頼から立てた課題のスレッドでは、メンションの無い返信は何もしない（決定表 25 行目・Q-R-050）。
+      if (this.threadIssue(channel, event.threadTs) !== undefined || this.hasRequestRecord(channel, event.threadTs)) {
+        this.log(`メンションの無い返信なので何もしない（bot が依頼から立てたスレッド）: channel=${event.channel} thread=${event.threadTs} ts=${event.ts}`);
+        return "通常返信の対象外";
+      }
+      return this.acceptReportThread(event, event.channel, event.user, key, channel, event.threadTs);
     }
 
     const raw = event.text ?? "";
@@ -505,8 +573,21 @@ export class Receiver {
    *   ——続きの依頼を課題に書いている途中で止めたとき（F7-22）と同じ形（Q-D-108・#229）。仮の依頼は課題を持たないので、止める処理が読む間に打ち切ることは無い。
    * 紐づけ（同じ課題を先に紐づけたスレッドに決まる）は await を挟まずに決める。
    */
+  /**
+   * メンションの無い発言を報告スレッドの返信として見るか（決定表 25 行目）。スレッドの中・設定にある local のチャンネル・許可リストの人だけ。
+   * ほかは何も書かず、ログにも残さない（チャンネルの普段の発言ごとに行を足さない）。
+   */
+  private ordinaryReplyTarget(event: MentionEvent): boolean {
+    if (event.threadTs === undefined || event.threadTs === event.ts || event.channel === undefined) return false;
+    const channelId = event.channel.toLowerCase();
+    const channel = this.settings.channels.find((c) => c.id.toLowerCase() === channelId);
+    if (channel === undefined || channel.mode !== "local") return false;
+    const userId = (event.user ?? "").toLowerCase();
+    return this.settings.allowedUsers.some((u) => u.toLowerCase() === userId);
+  }
+
   private async acceptReportThread(
-    event: MentionEvent,
+    event: IncomingEvent,
     slackChannel: string,
     user: string,
     key: string,
@@ -519,6 +600,7 @@ export class Receiver {
     if (bound !== undefined) {
       if (bound.repo.toLowerCase() !== channel.repo.toLowerCase()) {
         this.log(`課題の無いスレッド（紐づけた課題の作業のリポジトリ ${bound.repo} が今の設定 ${channel.repo} と違う）: ${where}`);
+        if (event.source === "threadReply") return "通常返信の対象外";
         await this.reply(slackChannel, threadTs, REPLIES.noIssueThread);
         return "課題の無いスレッド";
       }
@@ -535,16 +617,25 @@ export class Receiver {
       return this.acceptReportInstruction(event, slackChannel, user, key, channel, bound, text);
     }
 
-    // 紐づいていないスレッド: 親投稿を読む前に、動いている依頼かを決めて同じチャンネルを塞ぐ（await を挟まない）。
-    const blocked: { why: string; reply: string } | undefined = this.busy(channel.id)
-      ? { why: "同じチャンネルに動いている依頼がある", reply: REPLIES.refused }
-      : (() => {
-          // F5（#35）の口: 止まっていない local の claude -p の実行があれば断る（Q-S-047・Q-S-049・F7-11）。
-          const refusal = this.hooks.refusal?.(channel);
-          return refusal === undefined ? undefined : { why: "同じチャンネルに止まっていない実行がある", reply: refusal };
-        })();
+    const threadKey = `${channel.id.toLowerCase()}:${threadTs}`;
+    if (event.source === "threadReply" && this.notReportThreads.has(threadKey)) {
+      this.log(`メンションの無い返信なので何もしない（報告スレッドでないと分かっているスレッド）: ${where}`);
+      return "通常返信の対象外";
+    }
+    // 紐づいていないスレッド: 動いている依頼かを決めて同じチャンネルを塞ぐ（await を挟まない）。
+    // メンションの付いた指示は親投稿を読む前に塞ぐ。メンションの無い返信は雑談のことが多いので、
+    // 親投稿から報告スレッドと分かってから塞ぐ（雑談の返信で、読む間に届いた依頼を断らない）。
+    let blocked: { why: string; reply: string } | undefined;
     let slot: MutableRequest | undefined;
-    if (blocked === undefined) {
+    const reserve = (): void => {
+      blocked = this.busy(channel.id)
+        ? { why: "同じチャンネルに動いている依頼がある", reply: REPLIES.refused }
+        : (() => {
+            // F5（#35）の口: 止まっていない local の claude -p の実行があれば断る（Q-S-047・Q-S-049・F7-11）。
+            const refusal = this.hooks.refusal?.(channel);
+            return refusal === undefined ? undefined : { why: "同じチャンネルに止まっていない実行がある", reply: refusal };
+          })();
+      if (blocked !== undefined) return;
       slot = {
         channel,
         ts: event.ts,
@@ -558,7 +649,8 @@ export class Receiver {
         followUpCommentUrl: undefined,
       };
       this.all.push(slot);
-    }
+    };
+    if (event.source !== "threadReply") reserve();
     const release = (): void => {
       if (slot === undefined) return;
       const i = this.all.indexOf(slot);
@@ -568,6 +660,7 @@ export class Receiver {
     const noIssue = async (why: string): Promise<MentionOutcome> => {
       release();
       this.log(`課題の無いスレッド（${why}）: ${where}`);
+      if (event.source === "threadReply") return "通常返信の対象外";
       await this.reply(slackChannel, threadTs, REPLIES.noIssueThread);
       return "課題の無いスレッド";
     };
@@ -601,13 +694,25 @@ export class Receiver {
         // 権限を足していないアプリでは報告スレッドでないとし、失敗にしない（Q-S-074）。
         return noIssue("親投稿を読む権限が無い（missing_scope）。報告スレッドを使うなら Slack のアプリに channels:history・groups:history を足す");
       }
+      if (event.source === "threadReply") {
+        release();
+        this.log(`通常返信の親投稿を取得できない: ${where}（${errorText(error)}）`);
+        this.seen.delete(key);
+        return "通常返信の対象外";
+      }
       return fail(`親投稿を読めない。${errorText(error)}`);
     }
     // 親投稿が bot へのメンションのスレッドは、その依頼が断られた・失敗した・まだ課題を作り終えていなくても、
     // 依頼文に課題のリンクがあっても報告スレッドにしない——親投稿だけで決まるので、起動し直しても同じ（Q-S-076・Issue #227）。
-    if (mentionsBot(parentText, this.settings.botUserId)) return noIssue("親投稿が bot へのメンション（依頼のスレッド）");
+    if (mentionsBot(parentText, this.settings.botUserId)) {
+      this.rememberNotReport(threadKey);
+      return noIssue("親投稿が bot へのメンション（依頼のスレッド）");
+    }
     const links = issueLinks(parentText, channel.repo);
-    if (links.length !== 1) return noIssue(`親投稿の ${channel.repo} の課題へのリンクが ${links.length} 個`);
+    if (links.length !== 1) {
+      this.rememberNotReport(threadKey);
+      return noIssue(`親投稿の ${channel.repo} の課題へのリンクが ${links.length} 個`);
+    }
     const n = links[0] as number;
     const target = { repo: channel.repo, issue: { number: n, url: issueUrl(channel.repo, n) } };
 
@@ -620,8 +725,11 @@ export class Receiver {
     const other = this.otherThread(channel, threadTs, target.repo, target.issue.number);
     if (other !== undefined) {
       release();
+      if (event.source === "threadReply") return this.quietElsewhere(where, target.issue.number);
       return this.replyElsewhere(slackChannel, threadTs, where, target.issue.number, other);
     }
+    // メンションの無い返信は、報告スレッドと分かったここで同じチャンネルを塞ぐ（読む間に届いた依頼は断っていない）。
+    if (event.source === "threadReply") reserve();
     if (isBlank(text)) {
       release();
       this.log(`依頼文が空（報告スレッド）: ${where}`);
@@ -655,6 +763,7 @@ export class Receiver {
     const result = this.reportThreads.bind({ channel: channel.id, ts: threadTs, repo: target.repo, issue: target.issue });
     if (!result.bound) {
       release();
+      if (event.source === "threadReply") return this.quietElsewhere(where, target.issue.number);
       return this.replyElsewhere(slackChannel, threadTs, where, target.issue.number, { channel: result.other.channel, ts: result.other.ts });
     }
     const binding = this.reportThreads.find(channel.id, threadTs);
@@ -664,7 +773,8 @@ export class Receiver {
   }
 
   /**
-   * F8: 紐づいた報告スレッドの指示（指示文は空でない）。作業の前は計画の修正か承認、作業の後は続きの依頼（決定表 18〜22 行目）。
+   * F8: 紐づいた報告スレッドの指示（指示文は空でない）。承認の言葉だけなら作業の前でも後でも承認（今の計画を最初から頼む）、
+   * ほかは作業の前なら計画の修正、作業の後なら続きの依頼（決定表 18・19・22 行目・Q-S-089）。
    * どれも F4 の続きの依頼と同じ状態を進み、同じチャンネルの動いている依頼に数える（Q-R-036）。
    */
   private async acceptReportInstruction(
@@ -679,12 +789,12 @@ export class Receiver {
     first?: FirstInstruction,
   ): Promise<MentionOutcome> {
     const parent = { repo: binding.repo, issue: { number: binding.issue.number, url: binding.issue.url } };
+    if (isApproval(text)) return this.acceptFollowUp(event, slackChannel, user, key, channel, binding.ts, parent, "承認", first);
     if (binding.phase === "作業の後") {
-      this.log(`報告スレッドの作業の後の指示なので、続きの依頼として受ける: channel=${slackChannel} thread=${binding.ts} ts=${event.ts}`);
+      this.log(`報告スレッドの作業の後の、承認の言葉だけでない指示なので、続きの依頼として受ける: channel=${slackChannel} thread=${binding.ts} ts=${event.ts}`);
       return this.acceptFollowUp(event, slackChannel, user, key, channel, binding.ts, parent);
     }
-    const kind = text.includes(APPROVE_PHRASE) ? "承認" : "計画の修正";
-    return this.acceptFollowUp(event, slackChannel, user, key, channel, binding.ts, parent, kind, first);
+    return this.acceptFollowUp(event, slackChannel, user, key, channel, binding.ts, parent, "計画の修正", first);
   }
 
   /**
@@ -700,35 +810,6 @@ export class Receiver {
     }
     this.reportThreads.addPlan(request.channel.id, request.threadTs, comment.url);
     this.log(`計画のコメントを今の計画にした: ${where}`);
-  }
-
-  /**
-   * F8: 承認が Claude Code を起動できなかったとき（F2 が `失敗した` にする前。起こせない・claude -p が 0 以外で終わり結果のコメントが無いか読めない）。
-   * 起動の直前に進めた作業の後を作業の前に戻す——作業の後は起動できた後だけで、起動できなかった承認の後の「この計画で進めて」は承認として受け付ける（F8 の入出力・F8-34）。
-   * 依頼の今の状態は見ない——起動できなかったと分かった後に bot を止めて `打ち切った` になっていても、起動できなかったことは変わらない（F2 が決める）。
-   * ただし、承認が終わりの状態に入った後（時間の上限で打ち切った後など）に同じスレッドの後の指示を受け付けていたら戻さない——
-   * その指示は作業の後として受け付けた（続きの依頼）ので、作業の後は戻らない（F8 の状態遷移）。
-   * 承認でない依頼では何もしない（作業の後の続きの依頼が起動できなくても、作業の後のまま）。
-   */
-  launchFailed(request: AcceptedRequest): void {
-    if (request.report?.kind !== "承認" || request.threadTs === undefined) return;
-    const threadTs = request.threadTs;
-    const id = request.channel.id.toLowerCase();
-    const later = this.all.some(
-      (r) =>
-        r !== request &&
-        r.channel.id.toLowerCase() === id &&
-        r.threadTs === threadTs &&
-        Number(r.ts) > Number(request.ts) &&
-        r.state !== "断った" &&
-        !r.createFailed,
-    );
-    if (later) {
-      this.log(`起動できなかった承認の後に同じスレッドの指示を受け付けたので、作業の前に戻さない: channel=${request.channel.id} thread=${threadTs} ts=${request.ts}`);
-      return;
-    }
-    this.reportThreads.launchFailed(request.channel.id, request.threadTs);
-    this.log(`承認が Claude Code を起動できなかったので、報告スレッドを作業の前に戻す: channel=${request.channel.id} thread=${request.threadTs} ts=${request.ts}`);
   }
 
   /**
@@ -780,6 +861,21 @@ export class Receiver {
   }
 
   /** 何もせず「別のスレッドで扱っている」を返す（決定表 23 行目）。そのスレッドへのリンクを取れなければ、リンクを付けずに返す。 */
+  /** 報告スレッドでないと分かったスレッドを覚える（多くなりすぎたら古いものから忘れる）。 */
+  private rememberNotReport(threadKey: string): void {
+    this.notReportThreads.add(threadKey);
+    if (this.notReportThreads.size > NOT_REPORT_THREADS_MAX) {
+      const oldest = this.notReportThreads.values().next().value;
+      if (oldest !== undefined) this.notReportThreads.delete(oldest);
+    }
+  }
+
+  /** メンションの無い返信で、課題が別のスレッドに紐づいていた: 何も書かない（決定表 25 行目）。 */
+  private quietElsewhere(where: string, n: number): MentionOutcome {
+    this.log(`メンションの無い返信なので何もしない（課題 #${n} は別のスレッドで扱っている）: ${where}`);
+    return "通常返信の対象外";
+  }
+
   private async replyElsewhere(slackChannel: string, threadTs: string, where: string, n: number, other: { channel: string; ts: string }): Promise<MentionOutcome> {
     let link: string | undefined;
     try {
@@ -957,7 +1053,7 @@ export class Receiver {
         await this.reply(slackChannel, threadTs, REPLIES.planChanged(now.url));
         return "計画が変わった";
       }
-      // 承認で Claude Code を起動する: 作業の後に進める。起動できなかったと分かったら launchFailed で作業の前に戻す（F8 の状態遷移）。
+      // 承認で Claude Code を起動しようとする: 作業の後に進める。起動できたか・止まり方・結果のコメントの有無では戻さない（F8 の状態遷移・Q-S-089）。
       this.reportThreads.startWork(channel.id, threadTs);
     }
     request.state = "対応中";
@@ -965,8 +1061,6 @@ export class Receiver {
       await this.hooks.startWork(request);
     } catch (error) {
       this.log(`対応を頼む口が投げた: ${where}（${errorText(error)}）`);
-      // 対応を頼めていないので、承認は起動できていない（作業の前に戻す）。
-      this.launchFailed(request);
     }
     return done;
   }
