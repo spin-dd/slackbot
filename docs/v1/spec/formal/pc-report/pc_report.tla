@@ -21,6 +21,7 @@ CONSTANTS Conf, EMAX, PCMAX, BVMAX, CEMAX, DMAX,
           NeedlessDecline, FailAfter, SkipAccept, LaunchNoWrite, LaunchOnReadFail,
           ReplyNoMention, BNoMention, NoAfter, ApproveAgain, ReqAsReport, QuietBreak, ReplyDirty,
           ReplyBind, LeftReason, FinishedBusy
+EndMut == "none"
 
 Spec == CASE Conf = "race" -> [m1 |-> <<"R1", "approve", TRUE>>, m2 |-> <<"R2", "approve", FALSE>>, m3 |-> <<"R1", "edit", TRUE>>]
           [] Conf = "mix" -> [m1 |-> <<"R1", "approve", TRUE>>, m2 |-> <<"B", "follow", TRUE>>, m3 |-> <<"R3", "edit", TRUE>>]
@@ -53,8 +54,8 @@ Chans == {ChanOf(t) : t \in Threads}
 ACT == {"accepted", "wrote", "running"}
 Rank(p) == IF p = "unbound" THEN 0 ELSE IF p = "before" THEN 1 ELSE 2
 
-VARIABLES epoch, posted, dcount, seen, inst, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, ce, stale, left, dleft, rd, dwhy
-vars == <<epoch, posted, dcount, seen, inst, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, ce, stale, left, dleft, rd, dwhy>>
+VARIABLES endk, epoch, posted, dcount, seen, inst, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, ce, stale, left, dleft, rd, dwhy
+vars == <<endk, epoch, posted, dcount, seen, inst, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, ce, stale, left, dleft, rd, dwhy>>
 
 PlanFull(i) == <<pc[i], ce[i], bv[i]>>
 HiOf(ph) == IF \E t \in Threads : ph[t] = "after" THEN "work" ELSE IF \E t \in Threads : ph[t] = "before" THEN "bound" ELSE "none"
@@ -89,11 +90,12 @@ Init == /\ epoch = 0
         /\ dleft = {}
         /\ rd = [m \in Msgs |-> "-"]
         /\ dwhy = [m \in Msgs |-> "-"]
+        /\ endk = [m \in Msgs |-> "-"]
 
 (* 利用者が Slack の返信を書く。epoch はその時の bot の起動の回。 *)
 Post(m) == /\ posted[m] = -1
            /\ posted' = [posted EXCEPT ![m] = epoch]
-           /\ UNCHANGED <<epoch, dcount, seen, inst, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, ce, stale, left, dleft, rd, dwhy>>
+           /\ UNCHANGED <<endk, epoch, dcount, seen, inst, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, ce, stale, left, dleft, rd, dwhy>>
 
 (* 断る。課題に書かず、作業を頼まない。bind = TRUE は壊した版（BindOnDecline）だけ。 *)
 Decline(m, bind, why) ==
@@ -109,18 +111,18 @@ Decline(m, bind, why) ==
      /\ launches' = [launches EXCEPT ![m] = IF DeclineBad = "launch" THEN @ + 1 ELSE @]
      /\ bound' = IF bind THEN [bound EXCEPT ![i] = t] ELSE bound
      /\ dwhy' = [dwhy EXCEPT ![m] = why]
-     /\ UNCHANGED <<epoch, posted, apv, accp, accd, fst, phase, pc, bv, runs, lw, hi, ce, stale, left, rd>>
+     /\ UNCHANGED <<endk, epoch, posted, apv, accp, accd, fst, phase, pc, bv, runs, lw, hi, ce, stale, left, rd>>
 
 AcceptB(m) == /\ inst' = [inst EXCEPT ![m] = "accepted"]
               /\ ik' = [ik EXCEPT ![m] = "bfollow"]
               /\ accd' = accd \union {m}
-              /\ UNCHANGED <<epoch, posted, apv, accp, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, ce, stale, left, dleft, rd, dwhy>>
+              /\ UNCHANGED <<endk, epoch, posted, apv, accp, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, ce, stale, left, dleft, rd, dwhy>>
 
 AcceptR(m) ==
   LET t == ThreadOf(m)
       i == LinkOf(t)
       first == phase[t] = "unbound"
-      cls == IF (phase[t] = "after") /\ (~ApproveAgain) THEN "follow" ELSE IF KindOf(m) = "approve" THEN "approve" ELSE "plan"
+      cls == IF ((phase[t] = "after") /\ (~ApproveAgain)) \/ ((EndMut = "errfollow") /\ (\E x \in Msgs : (ThreadOf(x) = t) /\ (ik[x] = "approve") /\ (endk[x] = "err"))) THEN "follow" ELSE IF KindOf(m) = "approve" THEN "approve" ELSE "plan"
       ph1 == IF phase[t] = "after" THEN "after" ELSE IF (cls = "approve") /\ PhaseAtAccept THEN "after" ELSE "before"
       phase1 == [phase EXCEPT ![t] = ph1]
   IN /\ inst' = [inst EXCEPT ![m] = IF SkipAccept THEN "wrote" ELSE "accepted"]
@@ -133,10 +135,10 @@ AcceptR(m) ==
      /\ bound' = [bound EXCEPT ![i] = t]
      /\ phase' = phase1
      /\ hi' = HiOf(phase1)
-     /\ UNCHANGED <<epoch, posted, pc, bv, runs, launches, dreply, lw, ce, stale, left, dleft, rd, dwhy>>
+     /\ UNCHANGED <<endk, epoch, posted, pc, bv, runs, launches, dreply, lw, ce, stale, left, dleft, rd, dwhy>>
 
 (* 順 1〜8 に当たるメンションの無い返信（別のスレッドで扱っている・bot が立てた課題のスレッド・依頼のスレッド・リポジトリ違い・cloud・指示文が空）: 何も書かず何もしない。 *)
-Silent(m) == UNCHANGED <<epoch, posted, inst, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, ce, stale, left, dleft, rd, dwhy>>
+Silent(m) == UNCHANGED <<endk, epoch, posted, inst, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, ce, stale, left, dleft, rd, dwhy>>
 
 (* メンションの付いた返信への返信だけの扱い（課題の無いスレッド・報告スレッドを受けないチャンネル・依頼文が空）。依頼の状態を作らず、課題に書かず、紐づけない。 *)
 Reply(m, why) ==
@@ -147,7 +149,7 @@ Reply(m, why) ==
      /\ dwhy' = [dwhy EXCEPT ![m] = why]
      /\ wrote' = [wrote EXCEPT ![m] = IF ReplyDirty THEN @ + 1 ELSE @]
      /\ bound' = IF bind THEN [bound EXCEPT ![i] = t] ELSE bound
-     /\ UNCHANGED <<epoch, posted, inst, ik, apv, accp, accd, fst, phase, pc, bv, runs, launches, lw, hi, ce, stale, left, dleft, rd>>
+     /\ UNCHANGED <<endk, epoch, posted, inst, ik, apv, accp, accd, fst, phase, pc, bv, runs, launches, lw, hi, ce, stale, left, dleft, rd>>
 
 Decide(m) ==
   LET t == ThreadOf(m)
@@ -175,16 +177,16 @@ Deliver(m) ==
   /\ dcount[m] < DMAX
   /\ dcount' = [dcount EXCEPT ![m] = @ + 1]
   /\ IF (~NoOldIgnore) /\ (posted[m] < epoch)
-       THEN UNCHANGED <<epoch, posted, seen, inst, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, ce, stale, left, dleft, rd, dwhy>>
+       THEN UNCHANGED <<endk, epoch, posted, seen, inst, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, ce, stale, left, dleft, rd, dwhy>>
      ELSE IF (~NoDedupe) /\ (m \in seen)
-       THEN UNCHANGED <<epoch, posted, seen, inst, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, ce, stale, left, dleft, rd, dwhy>>
+       THEN UNCHANGED <<endk, epoch, posted, seen, inst, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, ce, stale, left, dleft, rd, dwhy>>
      ELSE /\ seen' = seen \union {m}
           /\ Decide(m)
 
 WriteIssue(m) == /\ inst[m] = "accepted"
                  /\ inst' = [inst EXCEPT ![m] = "wrote"]
                  /\ wrote' = [wrote EXCEPT ![m] = @ + 1]
-                 /\ UNCHANGED <<epoch, posted, dcount, seen, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, launches, dreply, lw, hi, ce, stale, left, dleft, rd, dwhy>>
+                 /\ UNCHANGED <<endk, epoch, posted, dcount, seen, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, launches, dreply, lw, hi, ce, stale, left, dleft, rd, dwhy>>
 
 (* 課題に書く前の失敗（課題にコメントを付けられない・承認を受け付けるときに課題を読めない）。最初の指示なら紐づけを外す（request.md の F8「紐づけ」）。 *)
 FailWrite(m) ==
@@ -200,7 +202,7 @@ FailWrite(m) ==
      /\ hi' = HiOf(phase')
      /\ accd' = IF un THEN accd \ {m} ELSE accd
      /\ fst' = IF un THEN fst \ {m} ELSE fst
-     /\ UNCHANGED <<epoch, posted, dcount, ik, apv, accp, pc, bv, runs, wrote, launches, dreply, lw, ce, stale, left, dleft, rd, dwhy>>
+     /\ UNCHANGED <<endk, epoch, posted, dcount, ik, apv, accp, pc, bv, runs, wrote, launches, dreply, lw, ce, stale, left, dleft, rd, dwhy>>
 
 Rec(m, ph) == [t |-> ThreadOf(m), kind |-> ik[m], cur |-> PlanFull(LinkOf(ThreadOf(m))), approved |-> accp[m], phaseAt |-> ph, workBefore |-> lw[ThreadOf(m)]]
 
@@ -215,16 +217,15 @@ Launch(m) ==
           THEN /\ inst' = [inst EXCEPT ![m] = "declined"]
                /\ dreply' = [dreply EXCEPT ![m] = @ + 1]
                /\ rd' = [rd EXCEPT ![m] = "chg"]
-               /\ UNCHANGED <<epoch, posted, dcount, seen, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, lw, hi, ce, stale, left, dleft, dwhy>>
+               /\ UNCHANGED <<endk, epoch, posted, dcount, seen, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, lw, hi, ce, stale, left, dleft, dwhy>>
           ELSE /\ inst' = [inst EXCEPT ![m] = "running"]
                /\ launches' = [launches EXCEPT ![m] = @ + 1]
                /\ stale' = (stale \/ ((ik[m] = "approve") /\ (PlanFull(i) # accp[m])))
                /\ runs' = runs \union {Rec(m, phase[t])}
                /\ rd' = [rd EXCEPT ![m] = IF ik[m] = "approve" THEN "ok" ELSE @]
-               /\ phase' = IF (ik[m] = "approve") /\ (~NoAfter) THEN [phase EXCEPT ![t] = "after"] ELSE phase
-               /\ lw' = IF ik[m] = "approve" THEN [lw EXCEPT ![t] = TRUE] ELSE lw
+               /\ phase' = IF (ik[m] = "approve") /\ (EndMut = "launchafter") THEN [phase EXCEPT ![t] = "after"] ELSE phase
                /\ hi' = HiOf(phase')
-               /\ UNCHANGED <<epoch, posted, dcount, seen, ik, apv, accp, accd, fst, bound, pc, bv, wrote, dreply, ce, left, dleft, dwhy>>
+               /\ UNCHANGED <<endk, epoch, posted, dcount, seen, ik, apv, accp, accd, fst, bound, pc, bv, wrote, dreply, lw, ce, left, dleft, dwhy>>
 
 (* 承認の起動の直前に課題を読めない。起動しない（LaunchOnReadFail は壊した版: 読めなくても起動する）。 *)
 FailRead(m) ==
@@ -238,9 +239,9 @@ FailRead(m) ==
                /\ phase' = [phase EXCEPT ![t] = "after"]
                /\ lw' = [lw EXCEPT ![t] = TRUE]
                /\ hi' = HiOf(phase')
-               /\ UNCHANGED <<epoch, posted, dcount, seen, ik, apv, accp, accd, fst, bound, pc, bv, wrote, dreply, ce, stale, left, dleft, rd, dwhy>>
+               /\ UNCHANGED <<endk, epoch, posted, dcount, seen, ik, apv, accp, accd, fst, bound, pc, bv, wrote, dreply, ce, stale, left, dleft, rd, dwhy>>
           ELSE /\ inst' = [inst EXCEPT ![m] = "failed"]
-               /\ UNCHANGED <<epoch, posted, dcount, seen, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, ce, stale, left, dleft, rd, dwhy>>
+               /\ UNCHANGED <<endk, epoch, posted, dcount, seen, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, ce, stale, left, dleft, rd, dwhy>>
 
 (* 起動できない失敗（claude にログインしていない等）。承認では課題を読めた後なので rd は "ok"。作業の後には進まない（FailAfter は壊した版）。 *)
 FailStart(m) ==
@@ -251,55 +252,101 @@ FailStart(m) ==
      /\ rd' = [rd EXCEPT ![m] = IF ik[m] = "approve" THEN "ok" ELSE @]
      /\ phase' = IF aft THEN [phase EXCEPT ![t] = "after"] ELSE phase
      /\ hi' = HiOf(phase')
-     /\ UNCHANGED <<epoch, posted, dcount, seen, ik, apv, accp, accd, fst, bound, pc, bv, runs, wrote, launches, dreply, lw, ce, stale, left, dleft, dwhy>>
+     /\ UNCHANGED <<endk, epoch, posted, dcount, seen, ik, apv, accp, accd, fst, bound, pc, bv, runs, wrote, launches, dreply, lw, ce, stale, left, dleft, dwhy>>
 
 PlanAdds(m, q) == (ik[m] = "plan") /\ (q = "plan") /\ (pc[LinkOf(ThreadOf(m))] < PCMAX)
 
-(* 結果を返す。lg = TRUE はその実行が止まらずに残ること。 *)
+(* 承認の作業が終わるとき、作業の後へ進むか（request.md:770-772・:847）。終わり方 e は観測した事実で、起動できたかは e から決まる:
+   "normal" 正常に終わり結果を返した・"nocm" 正常に終わったが結果のコメントが付かなかった・"errcm" エラーで終わったがその前に結果のコメントが付いた・
+   "stop" bot が終わる前に止めた（時間の上限・打ち切り・bot が止まるとき）・"err" エラーで終わり結果のコメントも無い。起動できたのは "err" 以外。
+   EndMut はこの規則を壊す版のスイッチ。 *)
+Adv(m, e) == /\ ik[m] = "approve"
+             /\ CASE e = "normal" -> ~NoAfter
+                  [] e = "stop" -> EndMut # "cutnoafter"
+                  [] e = "err" -> EndMut = "errafter"
+                  [] OTHER -> EndMut # "errnoafter"
+PhaseEnd(m, e) == IF Adv(m, e) THEN [phase EXCEPT ![ThreadOf(m)] = "after"] ELSE phase
+LwEnd(m, e) == IF (ik[m] = "approve") /\ (e # "err") THEN [lw EXCEPT ![ThreadOf(m)] = TRUE] ELSE lw
+
+(* 起動した実行が結果を返さずにエラーなどで終わり、依頼は失敗した。承認以外の依頼は "err" だけ（作業の前後に関わらない）。 *)
+FailRun(m, e) == /\ inst[m] = "running"
+                 /\ ((ik[m] = "approve") \/ (e = "err"))
+                 /\ inst' = [inst EXCEPT ![m] = "failed"]
+                 /\ endk' = [endk EXCEPT ![m] = e]
+                 /\ phase' = PhaseEnd(m, e)
+                 /\ lw' = LwEnd(m, e)
+                 /\ hi' = HiOf(phase')
+                 /\ UNCHANGED <<epoch, posted, dcount, seen, ik, apv, accp, accd, fst, bound, pc, bv, runs, wrote, launches, dreply, ce, stale, left, dleft, rd, dwhy>>
+
+(* 結果を返す。lg = TRUE はその実行が止まらずに残ること。承認が正常に終わって結果を返したら作業の後になる。 *)
 Finish(m, q, lg) == /\ inst[m] = "running"
                     /\ inst' = [inst EXCEPT ![m] = "returned"]
+                    /\ endk' = [endk EXCEPT ![m] = "normal"]
+                    /\ phase' = PhaseEnd(m, "normal")
+                    /\ lw' = LwEnd(m, "normal")
+                    /\ hi' = HiOf(phase')
                     /\ pc' = IF PlanAdds(m, q) THEN [pc EXCEPT ![LinkOf(ThreadOf(m))] = @ + 1] ELSE pc
                     /\ ce' = IF PlanAdds(m, q) THEN [ce EXCEPT ![LinkOf(ThreadOf(m))] = 0] ELSE ce
                     /\ left' = IF lg THEN left \union {m} ELSE left
-                    /\ UNCHANGED <<epoch, posted, dcount, seen, ik, apv, accp, accd, fst, bound, phase, bv, runs, wrote, launches, dreply, lw, hi, stale, dleft, rd, dwhy>>
+                    /\ UNCHANGED <<epoch, posted, dcount, seen, ik, apv, accp, accd, fst, bound, bv, runs, wrote, launches, dreply, stale, dleft, rd, dwhy>>
 
-(* 時間の上限で打ち切る。lg = TRUE は止められずに残ること。 *)
+(* 時間の上限で打ち切る。lg = TRUE は止められずに残ること。bot が止めた承認の実行は、結果のコメントが無くても起動できたとして作業の後になる（Q-S-086）。 *)
 Cut(m, lg) == /\ inst[m] = "running"
               /\ inst' = [inst EXCEPT ![m] = "cut"]
+              /\ endk' = [endk EXCEPT ![m] = "stop"]
+              /\ phase' = PhaseEnd(m, "stop")
+              /\ lw' = LwEnd(m, "stop")
+              /\ hi' = HiOf(phase')
               /\ left' = IF lg THEN left \union {m} ELSE left
-              /\ UNCHANGED <<epoch, posted, dcount, seen, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, ce, stale, dleft, rd, dwhy>>
+              /\ UNCHANGED <<epoch, posted, dcount, seen, ik, apv, accp, accd, fst, bound, pc, bv, runs, wrote, launches, dreply, ce, stale, dleft, rd, dwhy>>
 
 (* 残った実行が止まったと確かめられる *)
 LeftStops(m) == /\ m \in left
                 /\ left' = left \ {m}
-                /\ UNCHANGED <<epoch, posted, dcount, seen, inst, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, ce, stale, dleft, rd, dwhy>>
+                /\ UNCHANGED <<endk, epoch, posted, dcount, seen, inst, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, ce, stale, dleft, rd, dwhy>>
 
 (* 再起動: 動いている指示は打ち切り。動いていた実行は止めるが、止められないものが残る。前から残った実行も止めるが、止められないものが残る。
-   発言の重複の記憶は失うが、再起動より前の返信は posted < epoch で拾わない。紐づけ・作業の前後は保つ（RestartReset はそれぞれを失う壊した版）。 *)
-Restart == /\ epoch < EMAX
-           /\ epoch' = epoch + 1
-           /\ seen' = {}
-           /\ inst' = [m \in Msgs |-> IF inst[m] \in ACT THEN "cut" ELSE inst[m]]
-           /\ \E S \in SUBSET {m \in Msgs : inst[m] = "running"}, K \in SUBSET left : left' = K \union S
-           /\ bound' = IF RestartReset = "bound" THEN Bound0 ELSE bound
-           /\ phase' = IF RestartReset = "phase" THEN Phase0 ELSE phase
-           /\ hi' = HiOf(phase')
-           /\ UNCHANGED <<posted, dcount, ik, apv, accp, accd, fst, pc, bv, runs, wrote, launches, dreply, lw, ce, stale, dleft, rd, dwhy>>
+   動いていた承認の実行は bot が止めたので起動できたとして作業の後になる（Q-S-086）。起動していない承認（受け付けた・課題に書いた）は作業の前のまま（Q-D-108）。
+   最初の指示が課題に書く途中で打ち切られても紐づけは残る（Q-D-108）。
+   発言の重複の記憶は失うが、再起動より前の返信は posted < epoch で拾わない。紐づけ・作業の前後は保つ（RestartReset はそれぞれを失う壊した版。EndMut の cutearly・cutunbind も壊した版）。 *)
+SRunning == "running"
+KApprove == "approve"
+EStop == "stop"
+CutEarly == EndMut = "cutearly"
+NotRun(m) == (inst[m] = "accepted") \/ (inst[m] = "wrote")
+Restart ==
+  LET run == {m \in Msgs : inst[m] = SRunning}
+      early == {m \in Msgs : NotRun(m) /\ (ik[m] = KApprove)}
+      unb == {i \in Issues : \E m \in fst : NotRun(m) /\ (LinkOf(ThreadOf(m)) = i)}
+      aft == {ThreadOf(m) : m \in {x \in run : Adv(x, EStop)} \union (IF CutEarly THEN early ELSE {})}
+      wk == {ThreadOf(m) : m \in {x \in run : ik[x] = KApprove}}
+  IN /\ epoch < EMAX
+     /\ epoch' = epoch + 1
+     /\ seen' = {}
+     /\ inst' = [m \in Msgs |-> IF inst[m] \in ACT THEN "cut" ELSE inst[m]]
+     /\ endk' = [m \in Msgs |-> IF m \in run THEN EStop ELSE endk[m]]
+     /\ \E S \in SUBSET run, K \in SUBSET left : left' = K \union S
+     /\ bound' = IF RestartReset = "bound" THEN Bound0 ELSE [i \in Issues |-> IF (EndMut = "cutunbind") /\ (i \in unb) THEN "-" ELSE bound[i]]
+     /\ phase' = IF RestartReset = "phase" THEN Phase0 ELSE [t \in Threads |-> IF t \in aft THEN "after" ELSE phase[t]]
+     /\ lw' = [t \in Threads |-> IF t \in wk THEN TRUE ELSE lw[t]]
+     /\ hi' = HiOf(phase')
+     /\ UNCHANGED <<posted, dcount, ik, apv, accp, accd, fst, pc, bv, runs, wrote, launches, dreply, ce, stale, dleft, rd, dwhy>>
 
 EditPlanComment(i) == /\ i \in PIssues
                       /\ pc[i] > 0
                       /\ ce[i] < CEMAX
                       /\ ce' = [ce EXCEPT ![i] = @ + 1]
-                      /\ UNCHANGED <<epoch, posted, dcount, seen, inst, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, stale, left, dleft, rd, dwhy>>
+                      /\ UNCHANGED <<endk, epoch, posted, dcount, seen, inst, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, stale, left, dleft, rd, dwhy>>
 
 EditBody(i) == /\ i \in PIssues
                /\ bv[i] < BVMAX
                /\ bv' = [bv EXCEPT ![i] = @ + 1]
-               /\ UNCHANGED <<epoch, posted, dcount, seen, inst, ik, apv, accp, accd, fst, bound, phase, pc, runs, wrote, launches, dreply, lw, hi, ce, stale, left, dleft, rd, dwhy>>
+               /\ UNCHANGED <<endk, epoch, posted, dcount, seen, inst, ik, apv, accp, accd, fst, bound, phase, pc, runs, wrote, launches, dreply, lw, hi, ce, stale, left, dleft, rd, dwhy>>
 
 Next == \/ \E m \in Msgs : Post(m) \/ Deliver(m) \/ WriteIssue(m) \/ FailWrite(m) \/ Launch(m) \/ FailRead(m) \/ FailStart(m) \/ LeftStops(m)
         \/ \E m \in Msgs, lg \in BOOLEAN : Cut(m, lg)
         \/ \E m \in Msgs, q \in {"plan", "question"}, lg \in BOOLEAN : Finish(m, q, lg)
+        \/ \E m \in Msgs : FailRun(m, "nocm") \/ FailRun(m, "errcm") \/ FailRun(m, "err")
         \/ Restart
         \/ \E i \in Issues : EditBody(i) \/ EditPlanComment(i)
 
@@ -316,7 +363,10 @@ AtMostOnce == \A m \in Msgs : (wrote[m] <= 1) /\ (launches[m] <= 1) /\ (dreply[m
 DeclineIsClean == \A m \in Msgs : (inst[m] = "declined") => ((launches[m] = 0) /\ ((wrote[m] = 0) \/ (rd[m] = "chg")))
 LaunchAfterWrite == \A m \in Msgs : (launches[m] >= 1) => (wrote[m] >= 1)
 LaunchNeedsRead == \A m \in Msgs : ((ik[m] = "approve") /\ (launches[m] >= 1)) => (rd[m] = "ok")
-AfterNeedsLaunch == \A t \in Threads : (phase[t] = "after") <=> (\E m \in Msgs : (ThreadOf(m) = t) /\ (ik[m] = "approve") /\ (launches[m] >= 1))
+(* 承認で起動できたか（request.md:770-772）。終わり方 endk が "err"（エラーで終わり結果のコメントも無い）でも "-"（まだ終わっていない・起動していない）でもないとき。 *)
+Started(m) == (endk[m] # "err") /\ (endk[m] # "-")
+AfterNeedsLaunch == /\ \A t \in Threads : (phase[t] = "after") <=> (\E m \in Msgs : (ThreadOf(m) = t) /\ (ik[m] = "approve") /\ Started(m))
+                    /\ \A m \in Msgs : Started(m) => (launches[m] >= 1)
 BoundHasBasis == \A i \in Issues : (bound[i] \notin {"-", Bound0[i]}) =>
                    (\E m \in accd : (ThreadOf(m) = bound[i]) /\ ~((inst[m] = "failed") /\ (wrote[m] = 0)))
 UnbindStep(t) == \E m \in Msgs : (ThreadOf(m) = t) /\ (m \in fst) /\ (inst[m] = "accepted") /\ (inst'[m] = "failed") /\ (wrote[m] = 0)
@@ -328,7 +378,7 @@ RefuseJustified == [][\A m \in Msgs : ((inst[m] # "declined") /\ (inst'[m] = "de
                          \/ ((inst[m] = "wrote") /\ (ik[m] = "approve") /\ (PlanFull(LinkOf(ThreadOf(m))) # apv[m])))]_vars
 InstEdges == {<<"none", "accepted">>, <<"none", "declined">>, <<"accepted", "wrote">>, <<"accepted", "failed">>, <<"accepted", "cut">>,
               <<"wrote", "running">>, <<"wrote", "failed">>, <<"wrote", "cut">>, <<"wrote", "declined">>,
-              <<"running", "returned">>, <<"running", "cut">>, <<"failed", "accepted">>, <<"failed", "declined">>}
+              <<"running", "returned">>, <<"running", "cut">>, <<"running", "failed">>, <<"failed", "accepted">>, <<"failed", "declined">>}
 InstForward == [][\A m \in Msgs : (inst'[m] # inst[m]) =>
                      ((<<inst[m], inst'[m]>> \in InstEdges)
                       /\ (((inst[m] = "wrote") /\ (inst'[m] = "declined")) => (ik[m] = "approve"))
@@ -343,7 +393,11 @@ DeclineReason == [][\A m \in Msgs :
                           ELSE bound[LinkOf(ThreadOf(m))] \notin {"-", ThreadOf(m)}]_vars
 
 (* 1 本の報告スレッドで、承認による作業の起動は 1 回だけ（承認の後は続きの依頼）。 *)
-ApproveLaunchOnce == \A t \in Threads : Cardinality({m \in Msgs : (ThreadOf(m) = t) /\ (ik[m] = "approve") /\ (launches[m] >= 1)}) <= 1
+ApproveLaunchOnce == \A t \in Threads : Cardinality({m \in Msgs : (ThreadOf(m) = t) /\ (ik[m] = KApprove) /\ Started(m)}) <= 1
+(* 続きの依頼になるのは作業の後だけ。起動できなかった承認（エラーで終わり結果のコメントが無い）の後の承認は、承認として受け付ける（request.md:757・:773・F8-34）。 *)
+FollowOnlyAfter == \A m \in Msgs : (ik[m] = "follow") => (phase[ThreadOf(m)] = "after")
+(* 最初の指示が課題に書く途中・書いた後に bot が止まって打ち切りで終わっても、紐づけは残り、作業の前のまま（request.md:59・Q-D-108）。 *)
+CutFirstKeepsBinding == \A m \in fst : (inst[m] = "cut") => ((bound[LinkOf(ThreadOf(m))] = ThreadOf(m)) /\ (phase[ThreadOf(m)] # "unbound"))
 
 (* メンションの無い返信が順 1〜8 に当たる（bot が立てた課題のスレッド・依頼のスレッド・リポジトリ違い・cloud・別のスレッドに紐づいた課題・指示文が空）とき、
    最初に届いた処理は何も書かず・何も受け付けず・紐づけも作業の前後も動かさない。 *)
@@ -386,4 +440,11 @@ NoQuietEmpty == ~(\E m \in Msgs : (KindOf(m) = "empty") /\ (m \in seen) /\ (drep
 NoReqAfterRestart == ~(\E m \in Msgs : ReqThr(ThreadOf(m)) /\ (dwhy[m] = "nothread") /\ (posted[m] >= 1))
 NoReqQuiet == ~(\E m \in Msgs : ReqThr(ThreadOf(m)) /\ (m \in seen) /\ (dreply[m] = 0))
 NoOldSlack == ~(\E m \in Msgs : (posted[m] >= 0) /\ (posted[m] < epoch) /\ (dcount[m] >= 1))
+NoRunErr == ~(\E m \in Msgs : (ik[m] = "approve") /\ (endk[m] = "err") /\ (inst[m] = "failed") /\ (phase[ThreadOf(m)] = "before"))
+NoRunRetry == ~(\E m1, m2 \in Msgs : (m1 # m2) /\ (ThreadOf(m1) = ThreadOf(m2)) /\ (ik[m1] = "approve") /\ (endk[m1] = "err") /\ (ik[m2] = "approve") /\ (launches[m2] >= 1))
+NoCutAfter == ~(\E m \in Msgs : (ik[m] = "approve") /\ (endk[m] = "stop") /\ (phase[ThreadOf(m)] = "after"))
+NoErrCmAfter == ~(\E m \in Msgs : (ik[m] = "approve") /\ (endk[m] = "errcm") /\ (inst[m] = "failed") /\ (phase[ThreadOf(m)] = "after"))
+NoNoCmAfter == ~(\E m \in Msgs : (ik[m] = "approve") /\ (endk[m] = "nocm") /\ (inst[m] = "failed") /\ (phase[ThreadOf(m)] = "after"))
+NoCutFollow == ~(\E m1, m2 \in Msgs : (ThreadOf(m1) = ThreadOf(m2)) /\ (ik[m1] = "approve") /\ (endk[m1] = "stop") /\ (ik[m2] = "follow") /\ (inst[m2] = "returned"))
+NoReadCut == ~(\E m \in fst : (inst[m] = "cut") /\ (wrote[m] >= 1) /\ (bound[LinkOf(ThreadOf(m))] = ThreadOf(m)) /\ (phase[ThreadOf(m)] = "before"))
 ====
