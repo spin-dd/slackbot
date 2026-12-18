@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -6,9 +7,21 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { createRealProcessRunner, createRealProcessTable } from "../src/real.js";
+import { WINDOWS_POWERSHELL } from "../src/windows-job.js";
 
 const windows = { skip: process.platform !== "win32", timeout: 20_000 };
 const runner = () => createRealProcessRunner({});
+
+test("Windows PowerShell はコンソールを作らずにコマンドを実行できる", windows, () => {
+  const command = Buffer.from("[Console]::Write('ready'); exit 7", "utf16le").toString("base64");
+  const result = spawnSync(WINDOWS_POWERSHELL, ["-NoProfile", "-NonInteractive", "-EncodedCommand", command], {
+    windowsHide: true,
+    encoding: "utf8",
+    timeout: 5_000,
+  });
+  assert.equal(result.status, 7, result.stderr);
+  assert.equal(result.stdout, "ready");
+});
 
 test("Windows Job Object 経由で引数と UTF-8 の標準入出力を渡す", windows, async () => {
   const input = "請求書の依頼\n".repeat(10_000);

@@ -58,7 +58,7 @@ export function createRealProcessRunner(
             : environment,
           shell: false,
           stdio: ["pipe", "pipe", "pipe"],
-          detached: options.processGroup === true,
+          detached: options.processGroup === true && !windowsJob,
           windowsHide: platform === "win32",
         });
         if (child.pid !== undefined) options.onSpawn?.(child.pid);
