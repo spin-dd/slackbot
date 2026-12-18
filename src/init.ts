@@ -29,6 +29,8 @@ channels:
     mode:
     # 作業フォルダ: claude -p か claude --cloud を実行するフォルダの絶対パス。作業のリポジトリを clone したフォルダに限る
     workdir:
+    # local 専用の追加引数。権限モードを省くと bypassPermissions。確認を有効にする例: [--permission-mode, manual]
+    claude_args:
 `,
   },
   cloud: {

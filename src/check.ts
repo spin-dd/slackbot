@@ -11,6 +11,7 @@ import { parseDocument, isMap, isSeq, isScalar, type Node as YamlNode } from "ya
 import type { ConfigStore } from "./config.js";
 import type { ProcessRunner, RunResult } from "./deps.js";
 import { MIN_WRANGLER, parseWranglerVersion, supportedWranglerVersion } from "./wrangler-version.js";
+import { parseClaudeArguments, type ClaudeArguments } from "./claude-args.js";
 
 export type CheckForm = "pc" | "cloud";
 
@@ -147,6 +148,7 @@ export interface ChannelEntry {
   repo: Field;
   mode: Field;
   workdir: Field;
+  claudeArgs?: ClaudeArguments;
 }
 
 export interface ChannelsFile {
@@ -201,7 +203,14 @@ export function parseChannels(text: string): ChannelsParse {
     channels = ch.items.map((n, i): ChannelEntry => {
       if (!isMap(n)) return { index: i + 1, wrongType: true, id: undefined, repo: undefined, mode: undefined, workdir: undefined };
       const f = (k: string) => scalarField(n.get(k, true));
-      return { index: i + 1, wrongType: false, id: f("id"), repo: f("repo"), mode: f("mode"), workdir: f("workdir") };
+      const entry: ChannelEntry = { index: i + 1, wrongType: false, id: f("id"), repo: f("repo"), mode: f("mode"), workdir: f("workdir") };
+      const args = n.get("claude_args", true);
+      if (args !== undefined && !(isScalar(args) && args.value === null)) {
+        entry.claudeArgs = isSeq(args)
+          ? parseClaudeArguments(args.items.map((arg) => isScalar(arg) ? arg.value : undefined))
+          : { error: "claude_args は文字列の並びにする" };
+      }
+      return entry;
     });
   } else channels = { wrongType: true };
   return { ok: true, file: { allowedUsers, channels } };
@@ -405,6 +414,7 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
 
   let env: EnvFile | undefined;
   let channels: ChannelsFile | undefined;
+  let invalidClaudeArgs = false;
   const readErrors: string[] = [];
   if (envRead !== "missing") {
     if ("error" in envRead) readErrors.push(`${where(names.env)} を読めない（${envRead.error}）`);
@@ -427,6 +437,15 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
             if (c.wrongType) readErrors.push(`${where(names.channels)} の ${c.index} 番目のチャンネルが「名前: 値」の対応表でない`);
             for (const [k, v] of [["id", c.id], ["repo", c.repo], ["mode", c.mode], ["workdir", c.workdir]] as const) {
               if (isWrong(v)) readErrors.push(`${where(names.channels)} の ${c.index} 番目のチャンネルの ${k} が 1 つの値でない`);
+            }
+            if (c.claudeArgs !== undefined) {
+              const local = form === "pc" && typeof c.mode === "string" && lower(trimSpace(c.mode)) === "local";
+              const reason = !local ? "claude_args は mode: local のチャンネルにだけ指定できる"
+                : "error" in c.claudeArgs ? c.claudeArgs.error : undefined;
+              if (reason !== undefined) {
+                invalidClaudeArgs = true;
+                readErrors.push(`${where(names.channels)} の ${c.index} 番目のチャンネル: ${reason}`);
+              }
             }
           }
         }
@@ -633,12 +652,14 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
     else pass("同じ作業フォルダ");
   }
 
-  if (offline !== undefined) return { lines, ok: lines.every((line) => line.status === "通った") };
+  if (offline !== undefined || (startupOnly && lines.some((line) => line.status === "誤り"))) {
+    return { lines, ok: lines.every((line) => line.status === "通った") };
+  }
 
   // 5. Slack への接続・チャンネルへの参加
   const botToken = envValue("SLACK_BOT_TOKEN");
   let botAuth: SlackCall | undefined;
-  if (env !== undefined) {
+  if (env !== undefined && !invalidClaudeArgs) {
     const tokens: { name: string; token: string; method: string }[] = [];
     if (botToken !== undefined) tokens.push({ name: "SLACK_BOT_TOKEN", token: botToken, method: "auth.test" });
     const appToken = envValue("SLACK_APP_TOKEN");

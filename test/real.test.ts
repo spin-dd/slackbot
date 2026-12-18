@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createClaude, type ProcessRunner } from "../src/deps.js";
-import { createRealProcessRunner } from "../src/real.js";
+import { createRealProcessRunner, createRealProcessTable } from "../src/real.js";
 
 // SLACKBOT_NO_REAL=1 の環境を渡さずに作る（node だけを走らせるため）。
 const run = (args: readonly string[], input?: string) =>
@@ -73,4 +73,22 @@ test("Claude Code の口を本物のプロセスの口に載せると、claude �
   const asNode: ProcessRunner = { run: (_command, args, options) => real.run(process.execPath, ["-e", printEnv, "--", ...args], options) };
   const result = await createClaude(asNode).print("頼み文");
   assert.deepEqual(JSON.parse(result.stdout), [null, null, null]);
+});
+
+test("Windows のプロセス表は開始時刻を取得し、保存済み PID だけでは停止しない", async () => {
+  const calls: string[][] = [];
+  const table = createRealProcessTable({}, "win32", async (program, args) => {
+    calls.push([program, ...args]);
+    return "2026-12-18T01:23:45.1234567Z\r\n";
+  });
+  assert.equal((await table.startedAt(321))?.toISOString(), "2026-12-18T01:23:45.123Z");
+  assert.match(calls[0]?.at(-1) ?? "", /Get-Process -Id 321 -ErrorAction Stop/);
+  table.kill(321, "SIGTERM", true);
+  assert.equal(calls.length, 1);
+  assert.equal(table.groupAlive(321), false);
+});
+
+test("Windows で開始時刻を取得できなければ PID の照合を保留する", async () => {
+  const table = createRealProcessTable({}, "win32", async () => { throw new Error("Access denied"); });
+  assert.equal(await table.startedAt(321), undefined);
 });
