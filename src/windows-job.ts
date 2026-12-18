@@ -6,6 +6,7 @@ export const WINDOWS_JOB_REQUEST = "SPIN_SLACKBOT_WINDOWS_JOB";
 
 const supervisor = String.raw`
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
