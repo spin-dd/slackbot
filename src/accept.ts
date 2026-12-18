@@ -23,6 +23,7 @@ export interface ChannelSetting {
   mode: "cloud" | "local";
   /** 作業フォルダ（絶対パス）。 */
   workdir: string;
+  claudeArgs?: readonly string[];
 }
 
 export interface AcceptSettings {

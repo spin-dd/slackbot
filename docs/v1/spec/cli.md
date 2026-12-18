@@ -29,7 +29,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | 項目 | 誤りとする条件 | 起動の検査 | 根拠 |
 | --- | --- | --- | --- |
 | 設定のファイル | `.env` か `channels.yml` が無い | ○ | C1 |
-| 設定のファイルの読み方 | `channels.yml` が YAML として読めない・項目の型が違う（許可リストかチャンネルが並びでない、など）・`.env` に `=` の無い行（空行と `#` で始まる行を除く）がある | ○ | C1 |
+| 設定のファイルの読み方 | `channels.yml` が YAML として読めない・項目の型が違う・`claude_args` が文字列の並びでないか、local 以外か予約されている引数を指定している・`.env` に `=` の無い行（空行と `#` で始まる行を除く）がある | ○ | C1・F2 |
 | Slack のトークン（PC の形） | `.env` の `SLACK_BOT_TOKEN` か `SLACK_APP_TOKEN` が無いか空 | ○ | 要求「入れ方とコマンド」 |
 | Slack のトークンと署名の鍵（クラウドの形） | `.env` の Slack のトークンか署名の鍵が無いか空 | ○ | 要求「クラウドの形」 |
 | GitHub の webhook の鍵（クラウドの形） | `.env` に無いか空 | ○ | 要求「クラウドの形」 |
@@ -484,6 +484,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | C4-35 | spin-slackbot を入れた | `spin-slackbot --help` | 使い方に `check` と `--offline`・`--cloud` が出て、0 で終わる | 共通「終了コードと引数」 |
 | C4-37 | PC の形・git が無い・`claude --version` が 0 以外で終わる・ほかは正しい | `spin-slackbot check --offline` | git と `claude` を無いとして誤りに名指し、作業フォルダは確かめず名指さず、ほかの項目は通ったと出し、0 以外で終わる | C4 オフライン診断・C4 呼ぶ側の分岐 |
 | C4-38 | クラウドの形・`GITHUB_TOKEN` が `github_pat_`（接頭辞だけ）・`SLACK_BOT_TOKEN` が `XOXB-abc`・ほかは正しい | `spin-slackbot check --cloud --offline` | GitHub のトークンと bot のトークンの 2 つを誤りとして名指し、トークンの値を出さず、0 以外で終わる | C4 オフライン診断・原則 P-1 |
+| C4-39 | `claude_args` の形式、予約引数、権限モードの値、またはチャンネルの実行方法が不正 | `spin-slackbot check --offline` または `spin-slackbot start` | `claude_args` の誤りを表示して 0 以外で終わり、`start` は Slack の接続を開始しない | 共通「設定の検査の項目」 |
 
 ## C5 spin-slackbot cloud deploy
 

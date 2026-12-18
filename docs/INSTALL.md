@@ -80,6 +80,8 @@ PC の形では手元の PC で Slack の依頼を受け付けます。PC を停
 
 3. bot のリポジトリとは別のディレクトリに、対象の作業用リポジトリを `gh repo clone OWNER/REPO` で clone します。そのルートで `pwd` を実行し、表示された絶対パスを `workdir` に指定します。確認した ID・リポジトリ・実行方法を `channels.yml` に入力し、作業用リポジトリに必要な権限を設定します。[チャンネル設定の例](../README.md#チャンネルの設定) · [権限設定の例](../README.md#ハーネスの書き方の例)
 
+   v0.3.0 以降のローカル実行は、`claude_args` で権限モードを指定しない場合に `bypassPermissions` を使用します。操作の許可範囲を Claude Code の設定で管理するには、起動前に `claude_args: [--permission-mode, manual]` を指定します。[実行方法と権限設定](../README.md#実行の方法ごとの違い)
+
 4. ヘルプに `check --offline` が記載されている場合は、オフライン診断を実行します。
 
    ```sh

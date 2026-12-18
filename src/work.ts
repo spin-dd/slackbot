@@ -4,8 +4,9 @@
 // 結果のコメントを読んでスレッドに返すのは F3、時間の上限と残った実行は F5、F2 を F1 につなぐのは C2 の周。
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { TERMINAL_STATES, type AcceptedRequest, type ChannelSetting, type Logger, type RequestState } from "./accept.js";
-import type { Deps, RunResult } from "./deps.js";
+import type { ClaudePrintOptions, Deps, RunResult } from "./deps.js";
 import { PLAN_MARKER } from "./report-threads.js";
+import { localPrintArgs } from "./claude-args.js";
 
 /** 要約の目印。どの依頼でも同じ文字列で、Markdown の見出しとして画面に見える（共通「結果のコメントの印」・F2 の入出力・Q-S-039・Q-R-048）。 */
 export const SUMMARY_MARK = "### 結果の要約";
@@ -143,14 +144,6 @@ export function workFailedText(issueNumber: number): string {
   return `Claude Code に課題 #${issueNumber} の対応を頼めませんでした。\`spin-slackbot check\` で設定を確かめ、課題を確かめてから、もう一度依頼してください`;
 }
 
-/**
- * claude -p の -p の後ろに足す指定: bot が起動の前に決めたセッションの ID を渡す（F2 の入出力・Q-R-049）。権限は広げない。
- * ID を起動の前に決めるので、時間の上限・止める処理で途中で止めた実行や、bot が途中で終わった実行でも、ログに ID が残る。
- */
-export function printArgs(sessionId: string): string[] {
-  return ["--session-id", sessionId];
-}
-
 /** claude --cloud の出力から、作ったクラウドのセッションの ID（最初の `session_…`）を読む。読めなければ undefined。 */
 export function cloudSessionId(stdout: string): string | undefined {
   // 数字を 1 つ以上含むものだけを ID とする（`session_id`・`session_url` のような名前の語を ID と読まない）。
@@ -206,15 +199,13 @@ export class Worker {
     if (item.channel.mode === "local") this.log(`セッションの ID: ${who} session=${sessionId}`);
     let result: RunResult;
     try {
-      result =
-        item.channel.mode === "cloud"
-          ? await this.deps.claude.cloud(prompt, { cwd: item.channel.workdir })
-          : await this.deps.claude.print(
-              prompt,
-              item.signal === undefined
-                ? { cwd: item.channel.workdir, args: printArgs(sessionId) }
-                : { cwd: item.channel.workdir, args: printArgs(sessionId), signal: item.signal },
-            );
+      if (item.channel.mode === "cloud") {
+        result = await this.deps.claude.cloud(prompt, { cwd: item.channel.workdir });
+      } else {
+        const options: ClaudePrintOptions = { cwd: item.channel.workdir, args: localPrintArgs(sessionId, item.channel.claudeArgs) };
+        if (item.signal !== undefined) options.signal = item.signal;
+        result = await this.deps.claude.print(prompt, options);
+      }
     } catch (error) {
       if (item.channel.mode === "cloud") this.log(`セッションの ID を得られなかった: ${who}`);
       return this.fail(item, `Claude Code を起動できない（${errorText(error)}）: ${where}`, false);

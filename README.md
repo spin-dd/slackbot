@@ -3,7 +3,7 @@ Slack の依頼を、チャンネルごとの GitHub リポジトリの課題に
 
 リポジトリの URL だけを指定して導入する場合は、最初に [導入ガイド](docs/INSTALL.md) を参照し、その手順に従ってインストールと初期設定を進める。
 
-bot は依頼を課題に変えて Claude Code に渡すだけで、作業の中身を持たない。作業のしかたと許す操作は、作業のリポジトリのハーネス（`AGENTS.md`・スキル・権限の設定）で決まる。
+bot は依頼を課題に変えて Claude Code に渡す。作業のルールはリポジトリのハーネス（`AGENTS.md`・スキル・権限の設定）に記載し、`mode: local` の起動オプションはチャンネルごとに設定できる。
 
 bot には 2 つの形がある。どちらか、または両方を使う（別々の Slack のアプリにする）。
 
@@ -133,6 +133,7 @@ npx github:spin-dd/slackbot init
 | `repo` | 作業のリポジトリ（`owner/name`） |
 | `mode` | 実行の方法。`cloud` か `local` |
 | `workdir` | 作業フォルダ。作業のリポジトリを clone したフォルダ |
+| `claude_args` | 任意。 `mode: local` で `claude -p` に渡す引数の文字列リスト。権限モードを省略すると `bypassPermissions` |
 
 ### クラウドの形
 
@@ -254,13 +255,16 @@ channels:
     repo: octo-org/octo-repo
     mode: local
     workdir: /Users/you/work/octo-repo
+    claude_args: [--model, sonnet, --permission-mode, manual]
   - id: C0987654321
     repo: octo-org/another-repo
     mode: cloud
     workdir: /Users/you/work/another-repo
 ```
 
-クラウドの形では `mode` と `workdir` を書かない:
+引数はシェルを介さず、リストの各要素を 1 つの引数として渡す。空白を含むパスは YAML で引用符で囲む。`--session-id`、`--resume`、`--bare` など、依頼の実行方法やセッションの管理を変更する引数は指定できない。
+
+クラウドの形では `mode`、`workdir`、`claude_args` を書かない:
 
 ```yaml
 allowed_users: [U0123456789]
@@ -360,15 +364,17 @@ channels:
 
 ### 実行の方法ごとの違い
 
+`mode: local` の既定は `bypassPermissions`。既存の `channels.yml` にも適用される。Claude Code の操作の確認が省略されるため、既定のまま使う場合は、bot を専用の VM やコンテナに隔離し、利用アカウントと依頼者のアクセスを作業に必要な範囲に絞る。作業リポジトリの許可設定に従って実行するには、起動前に `claude_args: [--permission-mode, manual]` を指定する。詳しくは [Claude Code の権限モード](https://code.claude.com/docs/en/permissions#permission-modes)を参照。
+
 PC の形の実行の方法 `local` と `cloud` では、許す操作の効き方と作業の始まり方が違う。`cloud` の行は Anthropic が用意する環境のときのもので、Claude の GitHub アプリを作業のリポジトリに入れたかどうかで分かれる。
 
 | 違い | `local` | `cloud`（Claude の GitHub アプリを入れた作業のリポジトリ） | `cloud`（アプリを入れていない作業のリポジトリ） |
 | --- | --- | --- | --- |
-| コメントを許す決まりの効き方 | ハーネスが課題へのコメント（`gh` での書き込み）を許している必要がある。権限の設定の「許す」「確かめる」「拒む」が効く | 権限の設定の「許す」の決まりが効かない（「拒む」「確かめる」は効く）。コメントを付けられるかは、クラウドのセッションの GitHub へのつなぎ方で決まる | 左と同じ（「許す」の決まりが効かない。コメントを付けられるかはクラウドのセッションの GitHub へのつなぎ方で決まる） |
+| コメントを許す決まりの効き方 | GitHub のログインでコメントできることが必要。`manual` では `gh` の書き込みをハーネスで許可する | 権限の設定の「許す」の決まりが効かない（「拒む」「確かめる」は効く）。コメントを付けられるかは、クラウドのセッションの GitHub へのつなぎ方で決まる | 左と同じ（「許す」の決まりが効かない。コメントを付けられるかはクラウドのセッションの GitHub へのつなぎ方で決まる） |
 | 作業が始まる内容 | 作業フォルダの今の内容（コミットしていない変更を含む） | 作業フォルダの今のブランチの push 済みの内容から始まる。手元の push していない変更は使われない | Claude Code が手元のリポジトリを束ねて送ることがあり、そのときはコミットしていない変更も送られる |
 | ログイン | `claude` のログイン（API キーでもよい） | claude.ai のアカウントのログインが要り、API キーのログインでは使えない | 左と同じ（API キーのログインでは使えない） |
-| 確かめずに実行される操作 | 権限の設定の「許す」に無い操作は実行されない（`claude -p` は確かめを求められないので拒まれる） | 確かめずに実行される操作がありうる | 左と同じ（確かめずに実行される操作がありうる） |
-| `gh` のコマンド | ハーネスが許せば使える | セッションの中では `gh issue`・`gh pr` が拒まれる（GraphQL を使うサブコマンドは GitHub のつなぎ役が拒む）。課題へのコメントはセッションに組み込みの GitHub の道具か `gh api` で付く | 左と同じ（`gh issue`・`gh pr` が拒まれる） |
+| 確かめずに実行される操作 | 指定した権限モードによる。`manual` の `claude -p` では確認が必要な操作は拒否される | 確かめずに実行される操作がありうる | 左と同じ（確かめずに実行される操作がありうる） |
+| `gh` のコマンド | ローカルの `gh` を使用し、実行の可否は権限モードと GitHub のログインに従う | セッションの中では `gh issue`・`gh pr` が拒まれる（GraphQL を使うサブコマンドは GitHub のつなぎ役が拒む）。課題へのコメントはセッションに組み込みの GitHub の道具か `gh api` で付く | 左と同じ（`gh issue`・`gh pr` が拒まれる） |
 
 - 資料: Claude Code の公式の資料の cloud-environments と claude-code-on-the-web のページ。
 - 危ないことの確かめは、実行の方法ごとに `safety/` に記録する。

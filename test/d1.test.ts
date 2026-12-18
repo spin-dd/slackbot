@@ -284,7 +284,7 @@ test("D1-8: README の注意に、実行の方法 local と cloud の違いが�
     return r;
   };
   const comment = row("コメントを許す決まりの効き方");
-  assert.ok(comment[LOCAL]!.includes("課題へのコメント（`gh` での書き込み）を許している必要がある"));
+  assert.ok(comment[LOCAL]!.includes("`manual` では `gh` の書き込みをハーネスで許可する"));
   for (const col of [APP, NOAPP]) {
     assert.ok(comment[col]!.includes("「許す」の決まりが効かない"));
     assert.ok(comment[col]!.includes("クラウドのセッションの GitHub へのつなぎ方で決まる"));

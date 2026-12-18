@@ -98,7 +98,12 @@ function readSettings(envText: string, channelsText: string): Settings | undefin
     if (id === undefined || repo === undefined || mode === undefined || workdir === undefined) return undefined;
     const m = trimSpace(mode).toLowerCase();
     if (m !== "cloud" && m !== "local") return undefined;
-    channels.push({ id, repo, mode: m, workdir });
+    const channel: ChannelSetting = { id, repo, mode: m, workdir };
+    if (c.claudeArgs !== undefined) {
+      if (m !== "local" || "error" in c.claudeArgs) return undefined;
+      channel.claudeArgs = c.claudeArgs;
+    }
+    channels.push(channel);
   }
   const botToken = env.get("SLACK_BOT_TOKEN");
   const appToken = env.get("SLACK_APP_TOKEN");
