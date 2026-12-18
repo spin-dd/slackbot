@@ -75,45 +75,16 @@ test("Claude Code の口を本物のプロセスの口に載せると、claude �
   assert.deepEqual(JSON.parse(result.stdout), [null, null, null]);
 });
 
-test("Windows で期限の切れた作業は taskkill で子プロセスごと停止する", async () => {
-  const abort = new AbortController();
+test("Windows のプロセス表は開始時刻を取得し、保存済み PID だけでは停止しない", async () => {
   const calls: string[][] = [];
-  let pid: number | undefined;
-  const runner = createRealProcessRunner({}, "win32", async (program, args) => {
-    calls.push([program, ...args]);
-    const target = Number(args[1]);
-    process.kill(target, "SIGKILL");
-    return "";
-  });
-  const result = await runner.run(process.execPath, ["-e", "setInterval(() => {}, 1_000)"], {
-    processGroup: true,
-    signal: abort.signal,
-    onSpawn(childPid) {
-      pid = childPid;
-      abort.abort();
-    },
-  });
-  assert.deepEqual(calls, [["taskkill.exe", "/PID", String(pid), "/T", "/F"]]);
-  assert.notEqual(result.code, 0);
-});
-
-test("Windows のプロセス表は開始時刻を取得して停止処理の完了を待つ", async () => {
-  const calls: string[][] = [];
-  let finishKill: () => void = () => assert.fail("taskkill が呼ばれていない");
   const table = createRealProcessTable({}, "win32", async (program, args) => {
     calls.push([program, ...args]);
-    if (program === "powershell.exe") return "2026-12-18T01:23:45.1234567Z\r\n";
-    return new Promise<string>((resolve) => {
-      finishKill = () => resolve("");
-    });
+    return "2026-12-18T01:23:45.1234567Z\r\n";
   });
   assert.equal((await table.startedAt(321))?.toISOString(), "2026-12-18T01:23:45.123Z");
   assert.match(calls[0]?.at(-1) ?? "", /Get-Process -Id 321 -ErrorAction Stop/);
-  const stopped = table.kill(321, "SIGTERM", true);
-  assert.ok(stopped instanceof Promise);
-  assert.deepEqual(calls[1], ["taskkill.exe", "/PID", "321", "/T", "/F"]);
-  finishKill();
-  await stopped;
+  table.kill(321, "SIGTERM", true);
+  assert.equal(calls.length, 1);
   assert.equal(table.groupAlive(321), false);
 });
 

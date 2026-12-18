@@ -12,7 +12,8 @@ import {
 import type { HttpClient } from "./check.js";
 import type { ProcessTable } from "./lock.js";
 import type { StopSignals } from "./start.js";
-import { runWindowsCommand, stopWindowsTree, windowsStartedAt, type WindowsCommand } from "./windows-process.js";
+import { runWindowsCommand, windowsStartedAt, type WindowsCommand } from "./windows-process.js";
+import { WINDOWS_JOB_REQUEST, WINDOWS_POWERSHELL, windowsJobArgs, windowsJobRequest, writeWindowsJobInput } from "./windows-job.js";
 
 /** この環境変数が "1" のとき、本物の口を作らない。npm test が付ける。 */
 export const NO_REAL_ENV = "SLACKBOT_NO_REAL";
@@ -43,19 +44,22 @@ export function createRealClock(env: Env = process.env): Clock {
 export function createRealProcessRunner(
   env: Env = process.env,
   platform: NodeJS.Platform = process.platform,
-  windows: WindowsCommand = runWindowsCommand,
 ): ProcessRunner {
   assertRealAllowed(env, "プロセスの呼び出し");
   return {
     run(command, args, options = {}) {
       return new Promise<RunResult>((resolve, reject) => {
-        const windowsTree = platform === "win32" && options.processGroup === true;
-        const child = spawn(command, [...args], {
+        const windowsJob = platform === "win32" && options.processGroup === true;
+        const environment = childEnv(options.unsetEnv);
+        const child = spawn(windowsJob ? WINDOWS_POWERSHELL : command, windowsJob ? windowsJobArgs : [...args], {
           cwd: options.cwd,
-          env: childEnv(options.unsetEnv),
+          env: windowsJob
+            ? { ...(environment ?? process.env), [WINDOWS_JOB_REQUEST]: windowsJobRequest(command, args) }
+            : environment,
           shell: false,
           stdio: ["pipe", "pipe", "pipe"],
-          detached: options.processGroup === true && !windowsTree,
+          detached: options.processGroup === true,
+          windowsHide: platform === "win32",
         });
         if (child.pid !== undefined) options.onSpawn?.(child.pid);
         let stdout = "";
@@ -69,10 +73,20 @@ export function createRealProcessRunner(
         child.stdin.on("error", (error: NodeJS.ErrnoException) => {
           if (error.code !== "EPIPE") reject(error);
         });
-        child.stdin.end(options.input ?? "");
-        if (options.signal !== undefined) {
-          if (windowsTree) stopWindowsTreeOnAbort(child, options.signal, windows);
-          else stopOnAbort(child, options.signal, (code) => resolve({ code: code ?? 1, stdout, stderr }), options.processGroup === true);
+        if (windowsJob) {
+          const signal = options.signal;
+          const stop = () => child.stdin.end();
+          child.once("close", () => signal?.removeEventListener("abort", stop));
+          if (signal?.aborted) stop();
+          else {
+            writeWindowsJobInput(child.stdin, options.input ?? "");
+            signal?.addEventListener("abort", stop, { once: true });
+          }
+        } else {
+          child.stdin.end(options.input ?? "");
+          if (options.signal !== undefined) {
+            stopOnAbort(child, options.signal, (code) => resolve({ code: code ?? 1, stdout, stderr }), options.processGroup === true);
+          }
         }
       });
     },
@@ -180,16 +194,6 @@ function stopOnAbort(child: ChildProcess, signal: AbortSignal, onStoppedExit: (c
   else signal.addEventListener("abort", stop, { once: true });
 }
 
-function stopWindowsTreeOnAbort(child: ChildProcess, signal: AbortSignal, run: WindowsCommand): void {
-  const stop = () => {
-    if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
-    void stopWindowsTree(run, child.pid).catch(() => undefined);
-  };
-  if (signal.aborted) stop();
-  else signal.addEventListener("abort", stop, { once: true });
-  child.once("exit", () => signal.removeEventListener("abort", stop));
-}
-
 // ---- プロセスグループと本物のプロセス表（C2 slackbot start・#36）。並行の周の変更と重ならないよう末尾に別の塊で置く。----
 
 /**
@@ -246,7 +250,7 @@ export function createRealProcessTable(
     },
     kill(pid, sig, group) {
       if (!(pid > 0)) return;
-      if (platform === "win32" && group) return stopWindowsTree(windows, pid);
+      if (platform === "win32" && group) return;
       try {
         process.kill(group ? -pid : pid, sig);
       } catch {

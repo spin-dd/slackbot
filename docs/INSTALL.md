@@ -6,23 +6,33 @@ PC の形では手元の PC で Slack の依頼を受け付けます。PC を停
 
 ## 共通のインストール
 
-PC の形は macOS・Linux のシェル、または Windows の PowerShell で設定します。Windows 版 Node.js 22 以上・Git・GitHub CLI・Claude Code をインストールし、PowerShell で各コマンドを確認してください。PowerShell で npm のスクリプトを実行できない場合は `npm.cmd`、ボットの実行には `spin-slackbot.cmd` を使用します。
+PC の形は macOS・Linux のシェル、または Windows の PowerShell（Windows PowerShell 5.1 または PowerShell 7）で設定します。Windows 版 Node.js 22 以上・Git・GitHub CLI・Claude Code をインストールし、PowerShell で各コマンドを確認してください。PowerShell で npm のスクリプトを実行できない場合は `npm.cmd`、ボットの実行には `spin-slackbot.cmd` を使用します。
 
 クラウドの設定手順は macOS または Linux のシェルで実行します。Windows でクラウドを設定する場合は WSL の Linux 環境を使用します。
 
-導入済みの場合は、[更新手順](../README.md#インストール済みのボットの更新)を参照します。Windows の PowerShell では更新先のタグを指定して `npm.cmd install -g 'github:spin-dd/slackbot#v0.3.1'` を実行します。
+導入済みの場合は、[更新手順](../README.md#インストール済みのボットの更新)を参照します。
 
-1. 前提を確認します。
+1. 前提を確認します。PowerShell で npm スクリプトの実行が制限されている場合は、下の npm コマンドを `npm.cmd --version` に変更します。
 
    ```sh
-   node --version && npm --version && git --version
+   node --version
+   npm --version
+   git --version
    ```
 
    Node.js が `v22` 以上で、npm と git のバージョンが表示されれば次に進みます。コマンドが見つからなければ Node.js と npm、または git をインストールします。
 
    クラウドの形では、bot をインストールする前に `npm view wrangler engines.node` を実行して Wrangler の Node.js 要件を確認します。たとえば `>=22.19.0` と表示された場合は Node.js 22.19.0 以上が必要です。条件を満たさない場合は最新の LTS に更新し、その Node.js 環境で bot と Wrangler をインストールします。[Wrangler のシステム要件](https://developers.cloudflare.com/workers/wrangler/install-and-update/)
 
-2. URL で [公開リリース](https://github.com/spin-dd/slackbot/releases)のタグが指定された場合は、[README のタグ指定インストール](../README.md#入れ方)を実行します。たとえば v0.1.1 は `npm install -g github:spin-dd/slackbot#v0.1.1` でインストールできます。
+2. Windows の PowerShell では、[公開リリース](https://github.com/spin-dd/slackbot/releases)から Windows に対応するタグを選択します。新規導入・更新ともに、下のコマンドを PowerShell に貼り付け、選択したタグを入力します。
+
+   ```powershell
+   $releaseTag = Read-Host '公開リリースのタグ'
+   npm.cmd install -g "github:spin-dd/slackbot#$releaseTag"
+   spin-slackbot.cmd --help
+   ```
+
+   macOS または Linux の場合、URL で [公開リリース](https://github.com/spin-dd/slackbot/releases)のタグが指定された場合は、[README のタグ指定インストール](../README.md#入れ方)を実行します。たとえば v0.1.1 は `npm install -g github:spin-dd/slackbot#v0.1.1` でインストールできます。
 
    | タグ | インストールの確認 | PC の形の初期化 |
    | --- | --- | --- |
@@ -31,7 +41,7 @@ PC の形は macOS・Linux のシェル、または Windows の PowerShell で�
 
    インストールが済んだら、選択した [PC の形](#pc-の形)または [クラウドの形](#クラウドの形)の設定へ進みます。どちらもログイン、Slack アプリの作成、トークン入力は利用者に依頼します。v0.1.0 の PC 用コマンドでは、`spin-slackbot` を `slackbot` に読み替えます。必要なコマンドがヘルプにない場合（例として v0.1.1 でクラウドにデプロイする場合）は、対応するリビジョンを利用者に確認し、手順 3 からインストールします。
 
-3. ソースからインストールする場合は、リポジトリを clone します。既存の clone を利用する場合は、`git remote get-url origin` で対象リポジトリを確認します。未コミットの変更がある場合は別のディレクトリに clone します。
+3. macOS または Linux でソースからインストールする場合は、リポジトリを clone します。既存の clone を利用する場合は、`git remote get-url origin` で対象リポジトリを確認します。未コミットの変更がある場合は別のディレクトリに clone します。
 
    ```sh
    git clone https://github.com/spin-dd/slackbot.git &&
