@@ -12,6 +12,8 @@ import {
 import type { HttpClient } from "./check.js";
 import type { ProcessTable } from "./lock.js";
 import type { StopSignals } from "./start.js";
+import { runWindowsCommand, windowsStartedAt, type WindowsCommand } from "./windows-process.js";
+import { WINDOWS_JOB_REQUEST, WINDOWS_POWERSHELL, windowsJobArgs, windowsJobRequest, writeWindowsJobInput } from "./windows-job.js";
 
 /** この環境変数が "1" のとき、本物の口を作らない。npm test が付ける。 */
 export const NO_REAL_ENV = "SLACKBOT_NO_REAL";
@@ -39,19 +41,28 @@ export function createRealClock(env: Env = process.env): Clock {
   };
 }
 
-export function createRealProcessRunner(env: Env = process.env): ProcessRunner {
+export function createRealProcessRunner(
+  env: Env = process.env,
+  platform: NodeJS.Platform = process.platform,
+): ProcessRunner {
   assertRealAllowed(env, "プロセスの呼び出し");
   return {
     run(command, args, options = {}) {
       return new Promise<RunResult>((resolve, reject) => {
-        const child = spawn(command, [...args], {
+        const windowsJob = platform === "win32" && options.processGroup === true;
+        const environment = childEnv(options.unsetEnv);
+        const child = spawn(windowsJob ? WINDOWS_POWERSHELL : command, windowsJob ? windowsJobArgs : [...args], {
           cwd: options.cwd,
-          env: childEnv(options.unsetEnv),
+          env: windowsJob
+            ? { ...(environment ?? process.env), [WINDOWS_JOB_REQUEST]: windowsJobRequest(command, args) }
+            : environment,
           shell: false,
           stdio: ["pipe", "pipe", "pipe"],
-          detached: options.processGroup === true,
+          detached: options.processGroup === true && !windowsJob,
+          windowsHide: platform === "win32",
         });
-        if (child.pid !== undefined) options.onSpawn?.(child.pid);
+        const requestStop = () => child.stdin.end();
+        if (child.pid !== undefined) options.onSpawn?.(child.pid, windowsJob ? requestStop : undefined);
         let stdout = "";
         let stderr = "";
         child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
@@ -61,11 +72,21 @@ export function createRealProcessRunner(env: Env = process.env): ProcessRunner {
         // 子が標準入力を読まずに終わると、書き込みが EPIPE になる。受け手が無いと node ごと落ちるので受ける。
         // EPIPE は子の側の都合なので、結果（終了コードと標準エラー）は close で返す。ほかの失敗は reject する。
         child.stdin.on("error", (error: NodeJS.ErrnoException) => {
-          if (error.code !== "EPIPE") reject(error);
+          if (error.code !== "EPIPE" && !(platform === "win32" && error.code === "EOF")) reject(error);
         });
-        child.stdin.end(options.input ?? "");
-        if (options.signal !== undefined) {
-          stopOnAbort(child, options.signal, (code) => resolve({ code: code ?? 1, stdout, stderr }), options.processGroup === true);
+        if (windowsJob) {
+          const signal = options.signal;
+          child.once("close", () => signal?.removeEventListener("abort", requestStop));
+          if (signal?.aborted) requestStop();
+          else if (!child.stdin.writableEnded) {
+            writeWindowsJobInput(child.stdin, options.input ?? "");
+            signal?.addEventListener("abort", requestStop, { once: true });
+          }
+        } else {
+          child.stdin.end(options.input ?? "");
+          if (options.signal !== undefined) {
+            stopOnAbort(child, options.signal, (code) => resolve({ code: code ?? 1, stdout, stderr }), options.processGroup === true);
+          }
         }
       });
     },
@@ -205,12 +226,17 @@ export function parseEtime(text: string): number | undefined {
   return Number(d ?? 0) * 86_400 + Number(h ?? 0) * 3_600 + Number(mi) * 60 + Number(s);
 }
 
-export function createRealProcessTable(env: Env = process.env): ProcessTable {
+export function createRealProcessTable(
+  env: Env = process.env,
+  platform: NodeJS.Platform = process.platform,
+  windows: WindowsCommand = runWindowsCommand,
+): ProcessTable {
   assertRealAllowed(env, "プロセス表");
   return {
     alive: (pid) => pid > 0 && signalZero(pid),
-    groupAlive: (pgid) => pgid > 0 && signalZero(-pgid),
+    groupAlive: (pgid) => platform !== "win32" && pgid > 0 && signalZero(-pgid),
     startedAt(pid) {
+      if (platform === "win32") return windowsStartedAt(windows, pid);
       return new Promise((resolve) => {
         if (!(pid > 0)) {
           resolve(undefined);
@@ -224,6 +250,7 @@ export function createRealProcessTable(env: Env = process.env): ProcessTable {
     },
     kill(pid, sig, group) {
       if (!(pid > 0)) return;
+      if (platform === "win32" && group) return;
       try {
         process.kill(group ? -pid : pid, sig);
       } catch {
