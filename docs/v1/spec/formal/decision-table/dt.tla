@@ -11,17 +11,18 @@
      ap = 指示文が承認の言葉だけ（R0・Rb・Ra のとき意味がある）, m = bot へのメンションが付いている。
    i（スレッドに対応する課題がある）は t・k・f から決まる派生の列。M は課題が無いとみなす（i = 0。MHasIssue = TRUE は壊した版）。
    クラウドの形の発言は、メンションの付いたものだけを入れる（クラウドの形の manifest は発言の知らせを受けない。cli.md の D1・cloud.md）。
-   読み方のスイッチ（dt_fix は Lit = FALSE・Row24X = TRUE・Row25X = TRUE・Row25M = TRUE・Row19Ra = FALSE・MHasIssue = FALSE・Loose9 = FALSE）:
+   読み方のスイッチ（dt_fix は Lit = FALSE・Row24X = TRUE・Row25X = TRUE・Row25M = TRUE・Row19Before = FALSE・Row22Ap = FALSE・MHasIssue = FALSE・Loose9 = FALSE）:
      Lit = TRUE 表の文字どおり（メンションの条件の無い行は、メンションの有無に依らない）。FALSE は 3〜6・8〜10・12・13・23 行目を bot へのメンションの付いた発言に狭く読む（各行の見出しの括弧書き）。
      Row24X = TRUE 24 行目の報告スレッドに X（別のスレッドに紐づいた課題をリンクするスレッド）を含める。
      Row25X = TRUE 25 行目に X を足す（メンションの無い返信は何も書かない）。 Row25M = TRUE 25 行目に M を足す。
-     Row19Ra = TRUE 19 行目（承認の言葉だけ）を作業の後にも当てる壊した版（22 行目の続きの依頼と割れる）。
+     Row19Before = TRUE 19 行目（承認の言葉だけ）を作業の前だけに当てる壊した版（Q-S-089 より前の分け方。作業の後の承認の言葉だけが 22 行目にも当たらず抜ける）。FALSE は作業の前でも後でも当てる（Q-S-089）。
+     Row22Ap = TRUE 22 行目（作業の後の続きの依頼）を承認の言葉だけにも当てる壊した版（Q-S-089 より前の分け方。19 行目と割れる）。FALSE は承認の言葉だけでない発言だけに当てる。
      MHasIssue = TRUE M を課題のあるスレッドと読む壊した版（12 行目の「課題が無いとみなす」を読まない）。
      Loose9 = TRUE 9 行目の「同じ課題に先に届いた依頼がない」を外す壊した版。
    抜け = どの行にも当たらない入力、矛盾 = 結果の違う 2 行以上に当たる入力、重複 = 結果が同じ 2 行以上に当たる入力、使われない行 = どの入力にも当たらない行。
    PrintT は 入力数・抜けの数・矛盾の数・重複の数・使われない行の集合 の順。 *)
 EXTENDS Naturals, FiniteSets, TLC
-CONSTANTS Drop, Loose9, Row24X, Lit, Row25X, Row25M, Row19Ra, MHasIssue
+CONSTANTS Drop, Loose9, Row24X, Lit, Row25X, Row25M, Row19Before, Row22Ap, MHasIssue
 
 VARIABLE v
 Init == v = 0
@@ -44,7 +45,7 @@ Ok(x) == (x.c = 1) /\ (x.a = 1)
 Rep(x) == (x.f = 0) /\ (x.k \in RepK)
 Local(x) == (x.f = 0) /\ (x.ex = 1)
 K24(x) == IF Row24X THEN x.k \in {"R0", "Rb", "Ra", "X"} ELSE x.k \in {"R0", "Rb", "Ra"}
-K19(x) == IF Row19Ra THEN x.k \in RepK ELSE x.k \in {"R0", "Rb"}
+K19(x) == (x.k = "R0") \/ (x.k = "Rb") \/ ((~Row19Before) /\ (x.k = "Ra"))
 Mn(x) == IF Lit THEN TRUE ELSE x.m = 1
 
 M(k, x) ==
@@ -62,7 +63,7 @@ M(k, x) ==
   ELSE IF k = 18 THEN Ok(x) /\ Local(x) /\(x.t = 1) /\(x.i = 1) /\(x.cp = 0) /\(x.k \in {"R0", "Rb"}) /\(x.ap = 0)
   ELSE IF k = 19 THEN Ok(x) /\ Local(x) /\(x.t = 1) /\(x.i = 1) /\(x.cp = 0) /\ K19(x) /\(x.ap = 1)
   ELSE IF k = 20 THEN Ok(x) /\ Local(x) /\(x.t = 1) /\(x.i = 1) /\(x.cp = 1) /\(x.k \in RepK)
-  ELSE IF k = 22 THEN Ok(x) /\ Local(x) /\(x.t = 1) /\(x.i = 1) /\(x.cp = 0) /\(x.k = "Ra")
+  ELSE IF k = 22 THEN Ok(x) /\ Local(x) /\(x.t = 1) /\(x.i = 1) /\(x.cp = 0) /\(x.k = "Ra") /\ ((x.ap = 0) \/ Row22Ap)
   ELSE IF k = 23 THEN Mn(x) /\ Ok(x) /\ Local(x) /\(x.t = 1) /\(x.i = 1) /\(x.k = "X")
   ELSE IF k = 24 THEN (x.m = 1) /\ Ok(x) /\(x.f = 0) /\(x.t = 1) /\(x.i = 1) /\(x.ex = 0) /\ K24(x)
   ELSE IF k = 25 THEN (x.m = 0) /\ Ok(x) /\(x.f = 0) /\ ((x.t = 0) \/ (x.k \in {"B", "N"}) \/ (Row25M /\ (x.k = "M")) \/ (x.ex = 0) \/ (Row25X /\ (x.k = "X")))
