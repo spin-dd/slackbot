@@ -119,7 +119,7 @@ export interface AcceptHooks {
 }
 
 /** 受付が使う、報告スレッドの紐づけの記録の口（src/report-threads.ts の ReportThreadIndex）。 */
-export type ReportThreadsPort = Pick<ReportThreadIndex, "find" | "findByIssue" | "bind" | "addPlan" | "approve" | "startWork" | "launchFailed" | "unbind">;
+export type ReportThreadsPort = Pick<ReportThreadIndex, "find" | "findByIssue" | "bind" | "addPlan" | "approve" | "startWork" | "unbind">;
 
 /** 報告スレッドで、作業の前に承認とする言葉（指示文がこのどれかだけなら承認。Q-R-051）。 */
 export const APPROVAL_WORDS: readonly string[] = ["OK", "この計画で進めて", "進めて", "お願いします"];
@@ -773,7 +773,8 @@ export class Receiver {
   }
 
   /**
-   * F8: 紐づいた報告スレッドの指示（指示文は空でない）。作業の前は計画の修正か承認、作業の後は続きの依頼（決定表 18〜22 行目）。
+   * F8: 紐づいた報告スレッドの指示（指示文は空でない）。承認の言葉だけなら作業の前でも後でも承認（今の計画を最初から頼む）、
+   * ほかは作業の前なら計画の修正、作業の後なら続きの依頼（決定表 18・19・22 行目・Q-S-089）。
    * どれも F4 の続きの依頼と同じ状態を進み、同じチャンネルの動いている依頼に数える（Q-R-036）。
    */
   private async acceptReportInstruction(
@@ -788,12 +789,12 @@ export class Receiver {
     first?: FirstInstruction,
   ): Promise<MentionOutcome> {
     const parent = { repo: binding.repo, issue: { number: binding.issue.number, url: binding.issue.url } };
+    if (isApproval(text)) return this.acceptFollowUp(event, slackChannel, user, key, channel, binding.ts, parent, "承認", first);
     if (binding.phase === "作業の後") {
-      this.log(`報告スレッドの作業の後の指示なので、続きの依頼として受ける: channel=${slackChannel} thread=${binding.ts} ts=${event.ts}`);
+      this.log(`報告スレッドの作業の後の、承認の言葉だけでない指示なので、続きの依頼として受ける: channel=${slackChannel} thread=${binding.ts} ts=${event.ts}`);
       return this.acceptFollowUp(event, slackChannel, user, key, channel, binding.ts, parent);
     }
-    const kind = isApproval(text) ? "承認" : "計画の修正";
-    return this.acceptFollowUp(event, slackChannel, user, key, channel, binding.ts, parent, kind, first);
+    return this.acceptFollowUp(event, slackChannel, user, key, channel, binding.ts, parent, "計画の修正", first);
   }
 
   /**
@@ -809,35 +810,6 @@ export class Receiver {
     }
     this.reportThreads.addPlan(request.channel.id, request.threadTs, comment.url);
     this.log(`計画のコメントを今の計画にした: ${where}`);
-  }
-
-  /**
-   * F8: 承認が Claude Code を起動できなかったとき（F2 が `失敗した` にする前。起こせない・claude -p が 0 以外で終わり結果のコメントが無いか読めない）。
-   * 起動の直前に進めた作業の後を作業の前に戻す——作業の後は起動できた後だけで、起動できなかった承認の後の「この計画で進めて」は承認として受け付ける（F8 の入出力・F8-34）。
-   * 依頼の今の状態は見ない——起動できなかったと分かった後に bot を止めて `打ち切った` になっていても、起動できなかったことは変わらない（F2 が決める）。
-   * ただし、承認が終わりの状態に入った後（時間の上限で打ち切った後など）に同じスレッドの後の指示を受け付けていたら戻さない——
-   * その指示は作業の後として受け付けた（続きの依頼）ので、作業の後は戻らない（F8 の状態遷移）。
-   * 承認でない依頼では何もしない（作業の後の続きの依頼が起動できなくても、作業の後のまま）。
-   */
-  launchFailed(request: AcceptedRequest): void {
-    if (request.report?.kind !== "承認" || request.threadTs === undefined) return;
-    const threadTs = request.threadTs;
-    const id = request.channel.id.toLowerCase();
-    const later = this.all.some(
-      (r) =>
-        r !== request &&
-        r.channel.id.toLowerCase() === id &&
-        r.threadTs === threadTs &&
-        Number(r.ts) > Number(request.ts) &&
-        r.state !== "断った" &&
-        !r.createFailed,
-    );
-    if (later) {
-      this.log(`起動できなかった承認の後に同じスレッドの指示を受け付けたので、作業の前に戻さない: channel=${request.channel.id} thread=${threadTs} ts=${request.ts}`);
-      return;
-    }
-    this.reportThreads.launchFailed(request.channel.id, request.threadTs);
-    this.log(`承認が Claude Code を起動できなかったので、報告スレッドを作業の前に戻す: channel=${request.channel.id} thread=${request.threadTs} ts=${request.ts}`);
   }
 
   /**
@@ -1081,7 +1053,7 @@ export class Receiver {
         await this.reply(slackChannel, threadTs, REPLIES.planChanged(now.url));
         return "計画が変わった";
       }
-      // 承認で Claude Code を起動する: 作業の後に進める。起動できなかったと分かったら launchFailed で作業の前に戻す（F8 の状態遷移）。
+      // 承認で Claude Code を起動しようとする: 作業の後に進める。起動できたか・止まり方・結果のコメントの有無では戻さない（F8 の状態遷移・Q-S-089）。
       this.reportThreads.startWork(channel.id, threadTs);
     }
     request.state = "対応中";
@@ -1089,8 +1061,6 @@ export class Receiver {
       await this.hooks.startWork(request);
     } catch (error) {
       this.log(`対応を頼む口が投げた: ${where}（${errorText(error)}）`);
-      // 対応を頼めていないので、承認は起動できていない（作業の前に戻す）。
-      this.launchFailed(request);
     }
     return done;
   }
