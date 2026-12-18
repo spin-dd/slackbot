@@ -110,7 +110,7 @@ test("C2-2: 実行の方法が無いチャンネルを名指して 1 で終わ�
 });
 
 test("F2-12: start が channels.yml の claude_args を 1 要素ずつローカルの claude -p に渡す", async (t) => {
-  const opts = ["--add-dir", "/work/shared data", "--permission-mode=manual", "--tools", ""];
+  const opts = ["--add-dir", "/work/shared data", "--permission-mode=manual", "--tools", "", "--append-system-prompt", "- Include a summary."];
   const channels = `${channelsYml([CH_A]).trimEnd()}\n    claude_args: ${JSON.stringify(opts)}\n`;
   const { w, bot } = await startRunning(t, ENV_OK, channels);
   await request(w, bot, A, 1, 1);
@@ -126,7 +126,12 @@ test("C4-39: 起動の検査で不正な claude_args を拒否し、WebSocket �
     { mode: "local", args: "[--session-id=example]" },
     { mode: "local", args: "[--safe-mode]" },
     { mode: "local", args: "[--help]" },
+    { mode: "local", args: "[--bg]" },
+    { mode: "local", args: "[--background]" },
+    { mode: "local", args: "[--environment, review]" },
+    { mode: "local", args: "[--disable-slash-commands]" },
     { mode: "local", args: "[--model]" },
+    { mode: "local", args: "[--output-format, yaml]" },
     { mode: "local", args: "[--permission-mode, --model, sonnet]" },
     { mode: "local", args: "[--permission-mode, manual, --permission-mode=bypassPermissions]" },
     { mode: "cloud", args: "[--model, sonnet]" },
@@ -139,6 +144,11 @@ test("C4-39: 起動の検査で不正な claude_args を拒否し、WebSocket �
     assert.equal(r.w.sockets.length, 0);
     assert.equal(r.w.httpCalls.length, 0);
   }
+  const invalidYaml = `${channelsYml([CH_A]).trimEnd()}\n    claude_args: [--model, sonnet\n`;
+  const r = await startFails(t, ENV_OK, invalidYaml);
+  assert.equal(r.code, EXIT_FAILURE);
+  assert.match(lineOf(r.text, "設定のファイルの読み方"), /channels\.yml.*YAML/);
+  assert.equal(r.w.httpCalls.length, 0);
 });
 
 test("C2-3: local の作業フォルダが別のリポジトリの clone なら、そのチャンネルを名指して 1", async (t) => {

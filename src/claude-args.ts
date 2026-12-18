@@ -1,16 +1,18 @@
 const PERMISSION_OPTION = "--permission-mode";
 const DEFAULT_PERMISSION_ARGS = [PERMISSION_OPTION, "bypassPermissions"] as const;
 const PERMISSION_MODES = new Set(["acceptEdits", "auto", "bypassPermissions", "default", "manual", "dontAsk", "plan"]);
+const OUTPUT_FORMATS = new Set(["text", "json", "stream-json"]);
 const RESERVED_ARGS = new Set([
   "--", "-p", "--print", "-c", "--continue", "-r", "--resume", "--fork-session",
   "--session-id", "--no-session-persistence", "--cloud", "--remote", "--remote-control", "--rc",
   "--from-pr", "--teleport", "-w", "--worktree", "--bare", "--safe-mode", "--setting-sources",
+  "--bg", "--background", "--environment", "--disable-slash-commands",
   "--input-format", "--dangerously-skip-permissions", "-h", "--help", "-v", "-V", "--version",
 ]);
 const VALUE_ARGS = new Set([
   "--add-dir", "--agent", "--agents", "--allowedTools", "--allowed-tools", "--append-system-prompt",
   "--autocompact", "--betas", "--debug-file", "--disallowedTools", "--disallowed-tools", "--effort",
-  "--environment", "--fallback-model", "--file", "--json-schema", "--max-budget-usd", "--max-turns",
+  "--fallback-model", "--file", "--json-schema", "--max-budget-usd", "--max-turns",
   "--mcp-config", "--model", "-n", "--name", "--output-format", PERMISSION_OPTION,
   "--permission-prompts", "--plugin-dir", "--plugin-url", "--remote-control-session-name-prefix",
   "--settings", "--system-prompt", "--system-prompt-snapshot", "--tools",
@@ -36,9 +38,12 @@ export function parseClaudeArguments(items: readonly unknown[]): ClaudeArguments
     }
     const value = equals === -1 ? args[index + 1] : arg.slice(equals + 1);
     const invalidValue = value === undefined || (value.trim() === "" && !(flag === "--tools" && value === "")) ||
-      (equals === -1 && value.startsWith("-"));
+      (equals === -1 && /^--[\w-]+(?:=|$)/.test(value));
     if (VALUE_ARGS.has(flag) && invalidValue) {
       return { error: `claude_args の ${flag} に値を指定する` };
+    }
+    if (flag === "--output-format" && (value === undefined || !OUTPUT_FORMATS.has(value))) {
+      return { error: "claude_args の --output-format に text、json、stream-json のいずれかを指定する" };
     }
     if (flag !== PERMISSION_OPTION) continue;
     if (hasPermissionMode || value === undefined || !PERMISSION_MODES.has(value)) {

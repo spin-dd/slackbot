@@ -652,12 +652,14 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
     else pass("同じ作業フォルダ");
   }
 
-  if (offline !== undefined || invalidClaudeArgs) return { lines, ok: lines.every((line) => line.status === "通った") };
+  if (offline !== undefined || (startupOnly && (invalidClaudeArgs || channels === undefined))) {
+    return { lines, ok: lines.every((line) => line.status === "通った") };
+  }
 
   // 5. Slack への接続・チャンネルへの参加
   const botToken = envValue("SLACK_BOT_TOKEN");
   let botAuth: SlackCall | undefined;
-  if (env !== undefined) {
+  if (env !== undefined && !invalidClaudeArgs) {
     const tokens: { name: string; token: string; method: string }[] = [];
     if (botToken !== undefined) tokens.push({ name: "SLACK_BOT_TOKEN", token: botToken, method: "auth.test" });
     const appToken = envValue("SLACK_APP_TOKEN");

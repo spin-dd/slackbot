@@ -279,7 +279,9 @@ channels:
 
 ## インストール済みのボットの更新
 
-公開タグを指定して `spin-slackbot update v0.2.0` を実行する。更新コマンドが無いバージョンからは、`npm install -g github:spin-dd/slackbot#v0.2.0` を実行する。どちらも設定フォルダをそのまま使用する。
+公開タグを指定して `spin-slackbot update v0.3.0` を実行する。更新コマンドがないバージョンからは、`npm install -g github:spin-dd/slackbot#v0.3.0` を実行する。どちらも既存の設定フォルダを使用する。
+
+v0.3.0 に更新すると、権限モードを省略したローカルチャンネルでは `bypassPermissions` が適用される。従来の権限モードを継続する場合は、再起動前に `channels.yml` の該当チャンネルにそのモードを指定する。従来の Manual モードの例は `claude_args: [--permission-mode, manual]`。
 
 - 手動で起動中の場合は、依頼の完了後に Ctrl-C で停止し、`spin-slackbot start` で起動する。
 - macOS の常駐版にその場で反映する場合は、依頼の完了後に `spin-slackbot service uninstall` と `spin-slackbot service install` を順に実行する。
@@ -288,7 +290,7 @@ channels:
 
 ## ハーネスの書き方の例
 
-作業のしかたと許す操作は、作業のリポジトリに置いたハーネスで決まる。bot は権限を広げる指定を渡さない。
+作業ルールはリポジトリのハーネスに記載する。PC のローカル実行で Claude Code が適用する権限モードは、チャンネルの `claude_args` または bot の既定値で決まる。
 
 `AGENTS.md` の例:
 
