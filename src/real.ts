@@ -12,6 +12,7 @@ import {
 import type { HttpClient } from "./check.js";
 import type { ProcessTable } from "./lock.js";
 import type { StopSignals } from "./start.js";
+import { runWindowsCommand, stopWindowsTree, windowsStartedAt, type WindowsCommand } from "./windows-process.js";
 
 /** この環境変数が "1" のとき、本物の口を作らない。npm test が付ける。 */
 export const NO_REAL_ENV = "SLACKBOT_NO_REAL";
@@ -39,17 +40,22 @@ export function createRealClock(env: Env = process.env): Clock {
   };
 }
 
-export function createRealProcessRunner(env: Env = process.env): ProcessRunner {
+export function createRealProcessRunner(
+  env: Env = process.env,
+  platform: NodeJS.Platform = process.platform,
+  windows: WindowsCommand = runWindowsCommand,
+): ProcessRunner {
   assertRealAllowed(env, "プロセスの呼び出し");
   return {
     run(command, args, options = {}) {
       return new Promise<RunResult>((resolve, reject) => {
+        const windowsTree = platform === "win32" && options.processGroup === true;
         const child = spawn(command, [...args], {
           cwd: options.cwd,
           env: childEnv(options.unsetEnv),
           shell: false,
           stdio: ["pipe", "pipe", "pipe"],
-          detached: options.processGroup === true,
+          detached: options.processGroup === true && !windowsTree,
         });
         if (child.pid !== undefined) options.onSpawn?.(child.pid);
         let stdout = "";
@@ -65,7 +71,8 @@ export function createRealProcessRunner(env: Env = process.env): ProcessRunner {
         });
         child.stdin.end(options.input ?? "");
         if (options.signal !== undefined) {
-          stopOnAbort(child, options.signal, (code) => resolve({ code: code ?? 1, stdout, stderr }), options.processGroup === true);
+          if (windowsTree) stopWindowsTreeOnAbort(child, options.signal, windows);
+          else stopOnAbort(child, options.signal, (code) => resolve({ code: code ?? 1, stdout, stderr }), options.processGroup === true);
         }
       });
     },
@@ -173,6 +180,16 @@ function stopOnAbort(child: ChildProcess, signal: AbortSignal, onStoppedExit: (c
   else signal.addEventListener("abort", stop, { once: true });
 }
 
+function stopWindowsTreeOnAbort(child: ChildProcess, signal: AbortSignal, run: WindowsCommand): void {
+  const stop = () => {
+    if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+    void stopWindowsTree(run, child.pid).catch(() => undefined);
+  };
+  if (signal.aborted) stop();
+  else signal.addEventListener("abort", stop, { once: true });
+  child.once("exit", () => signal.removeEventListener("abort", stop));
+}
+
 // ---- プロセスグループと本物のプロセス表（C2 slackbot start・#36）。並行の周の変更と重ならないよう末尾に別の塊で置く。----
 
 /**
@@ -205,12 +222,17 @@ export function parseEtime(text: string): number | undefined {
   return Number(d ?? 0) * 86_400 + Number(h ?? 0) * 3_600 + Number(mi) * 60 + Number(s);
 }
 
-export function createRealProcessTable(env: Env = process.env): ProcessTable {
+export function createRealProcessTable(
+  env: Env = process.env,
+  platform: NodeJS.Platform = process.platform,
+  windows: WindowsCommand = runWindowsCommand,
+): ProcessTable {
   assertRealAllowed(env, "プロセス表");
   return {
     alive: (pid) => pid > 0 && signalZero(pid),
-    groupAlive: (pgid) => pgid > 0 && signalZero(-pgid),
+    groupAlive: (pgid) => platform !== "win32" && pgid > 0 && signalZero(-pgid),
     startedAt(pid) {
+      if (platform === "win32") return windowsStartedAt(windows, pid);
       return new Promise((resolve) => {
         if (!(pid > 0)) {
           resolve(undefined);
@@ -224,6 +246,7 @@ export function createRealProcessTable(env: Env = process.env): ProcessTable {
     },
     kill(pid, sig, group) {
       if (!(pid > 0)) return;
+      if (platform === "win32" && group) return stopWindowsTree(windows, pid);
       try {
         process.kill(group ? -pid : pid, sig);
       } catch {

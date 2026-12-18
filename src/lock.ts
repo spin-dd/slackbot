@@ -17,7 +17,7 @@ export interface ProcessTable {
   /** pid のプロセスの始まった時刻。プロセスが無い・分からなければ undefined。 */
   startedAt(pid: number): Promise<Date | undefined>;
   /** シグナルを送る。group なら pid を番号とするプロセスグループの全部に送る。プロセスが無ければ何もしない。 */
-  kill(pid: number, signal: "SIGTERM" | "SIGKILL", group: boolean): void;
+  kill(pid: number, signal: "SIGTERM" | "SIGKILL", group: boolean): void | Promise<void>;
 }
 
 /** 始まった時刻が「合う」とみなすずれの上限（ミリ秒）。内部の値。 */

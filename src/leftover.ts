@@ -198,9 +198,9 @@ export class Leftovers {
   }
 
   /** プロセス表の kill を呼ぶ。投げても（権限が無い、など）ログに残して続ける——止まったかは生きているかで見る。 */
-  private send(record: RunRecord, signal: "SIGTERM" | "SIGKILL"): void {
+  private async send(record: RunRecord, signal: "SIGTERM" | "SIGKILL"): Promise<void> {
     try {
-      this.table.kill(record.pid, signal, true);
+      await this.table.kill(record.pid, signal, true);
     } catch (error) {
       this.log(`止めるシグナルを送れなかった: pid=${record.pid} workdir=${record.workdir}（${errorText(error)}）`);
     }
@@ -208,11 +208,11 @@ export class Leftovers {
 
   /** グループに SIGTERM を送り、待って止まっていなければ SIGKILL を送る。止まったか。 */
   private async kill(record: RunRecord): Promise<boolean> {
-    this.send(record, "SIGTERM");
+    await this.send(record, "SIGTERM");
     if (!(await this.running(record))) return true;
     await this.clock.sleep(KILL_WAIT_MS);
     if (!(await this.running(record))) return true;
-    this.send(record, "SIGKILL");
+    await this.send(record, "SIGKILL");
     if (!(await this.running(record))) return true;
     await this.clock.sleep(KILL_WAIT_MS);
     return !(await this.running(record));

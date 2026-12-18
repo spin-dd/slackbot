@@ -6,9 +6,11 @@ PC の形では手元の PC で Slack の依頼を受け付けます。PC を停
 
 ## 共通のインストール
 
-コマンドは macOS や Linux のシェルで実行します。
+PC の形は macOS・Linux のシェル、または Windows の PowerShell で設定します。Windows 版 Node.js 22 以上・Git・GitHub CLI・Claude Code をインストールし、PowerShell で各コマンドを確認してください。PowerShell で npm のスクリプトを実行できない場合は `npm.cmd`、ボットの実行には `spin-slackbot.cmd` を使用します。
 
-導入済みの場合は、[更新手順](../README.md#インストール済みのボットの更新)を参照します。
+クラウドの設定手順は macOS または Linux のシェルで実行します。Windows でクラウドを設定する場合は WSL の Linux 環境を使用します。
+
+導入済みの場合は、[更新手順](../README.md#インストール済みのボットの更新)を参照します。Windows の PowerShell では更新先のタグを指定して `npm.cmd install -g 'github:spin-dd/slackbot#v0.3.1'` を実行します。
 
 1. 前提を確認します。
 
@@ -73,6 +75,8 @@ PC の形では手元の PC で Slack の依頼を受け付けます。PC を停
    ```
 
    `~/.config/slackbot/` の `.env` と `channels.yml` について、作成または既存ファイルの保持が表示されます。
+
+   Windows の PowerShell では、`notepad.exe (Join-Path $HOME '.config\slackbot\.env')` で `.env` を編集します。
 
 2. **人に頼む**。必要に応じて `gh auth login --hostname github.com` と `claude auth login` でログインします。この PC から Claude Code on the web を使う設定（`mode: cloud`）では、Claude Code に claude.ai のアカウントでログインします。
 

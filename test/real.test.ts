@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createClaude, type ProcessRunner } from "../src/deps.js";
-import { createRealProcessRunner } from "../src/real.js";
+import { createRealProcessRunner, createRealProcessTable } from "../src/real.js";
 
 // SLACKBOT_NO_REAL=1 の環境を渡さずに作る（node だけを走らせるため）。
 const run = (args: readonly string[], input?: string) =>
@@ -73,4 +73,51 @@ test("Claude Code の口を本物のプロセスの口に載せると、claude �
   const asNode: ProcessRunner = { run: (_command, args, options) => real.run(process.execPath, ["-e", printEnv, "--", ...args], options) };
   const result = await createClaude(asNode).print("頼み文");
   assert.deepEqual(JSON.parse(result.stdout), [null, null, null]);
+});
+
+test("Windows で期限の切れた作業は taskkill で子プロセスごと停止する", async () => {
+  const abort = new AbortController();
+  const calls: string[][] = [];
+  let pid: number | undefined;
+  const runner = createRealProcessRunner({}, "win32", async (program, args) => {
+    calls.push([program, ...args]);
+    const target = Number(args[1]);
+    process.kill(target, "SIGKILL");
+    return "";
+  });
+  const result = await runner.run(process.execPath, ["-e", "setInterval(() => {}, 1_000)"], {
+    processGroup: true,
+    signal: abort.signal,
+    onSpawn(childPid) {
+      pid = childPid;
+      abort.abort();
+    },
+  });
+  assert.deepEqual(calls, [["taskkill.exe", "/PID", String(pid), "/T", "/F"]]);
+  assert.notEqual(result.code, 0);
+});
+
+test("Windows のプロセス表は開始時刻を取得して停止処理の完了を待つ", async () => {
+  const calls: string[][] = [];
+  let finishKill: () => void = () => assert.fail("taskkill が呼ばれていない");
+  const table = createRealProcessTable({}, "win32", async (program, args) => {
+    calls.push([program, ...args]);
+    if (program === "powershell.exe") return "2026-12-18T01:23:45.1234567Z\r\n";
+    return new Promise<string>((resolve) => {
+      finishKill = () => resolve("");
+    });
+  });
+  assert.equal((await table.startedAt(321))?.toISOString(), "2026-12-18T01:23:45.123Z");
+  assert.match(calls[0]?.at(-1) ?? "", /Get-Process -Id 321 -ErrorAction Stop/);
+  const stopped = table.kill(321, "SIGTERM", true);
+  assert.ok(stopped instanceof Promise);
+  assert.deepEqual(calls[1], ["taskkill.exe", "/PID", "321", "/T", "/F"]);
+  finishKill();
+  await stopped;
+  assert.equal(table.groupAlive(321), false);
+});
+
+test("Windows で開始時刻を取得できなければ PID の照合を保留する", async () => {
+  const table = createRealProcessTable({}, "win32", async () => { throw new Error("Access denied"); });
+  assert.equal(await table.startedAt(321), undefined);
 });
