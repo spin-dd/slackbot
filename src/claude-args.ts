@@ -4,7 +4,16 @@ const PERMISSION_MODES = new Set(["acceptEdits", "auto", "bypassPermissions", "d
 const RESERVED_ARGS = new Set([
   "--", "-p", "--print", "-c", "--continue", "-r", "--resume", "--fork-session",
   "--session-id", "--no-session-persistence", "--cloud", "--remote", "--remote-control", "--rc",
-  "--bare", "--input-format", "--dangerously-skip-permissions",
+  "--from-pr", "--teleport", "-w", "--worktree", "--bare", "--safe-mode", "--setting-sources",
+  "--input-format", "--dangerously-skip-permissions", "-h", "--help", "-v", "-V", "--version",
+]);
+const VALUE_ARGS = new Set([
+  "--add-dir", "--agent", "--agents", "--allowedTools", "--allowed-tools", "--append-system-prompt",
+  "--autocompact", "--betas", "--debug-file", "--disallowedTools", "--disallowed-tools", "--effort",
+  "--environment", "--fallback-model", "--file", "--json-schema", "--max-budget-usd", "--max-turns",
+  "--mcp-config", "--model", "-n", "--name", "--output-format", PERMISSION_OPTION,
+  "--permission-prompts", "--plugin-dir", "--plugin-url", "--remote-control-session-name-prefix",
+  "--settings", "--system-prompt", "--system-prompt-snapshot", "--tools",
 ]);
 
 export type ClaudeArguments = readonly string[] | { error: string };
@@ -12,18 +21,27 @@ export type ClaudeArguments = readonly string[] | { error: string };
 export function parseClaudeArguments(items: readonly unknown[]): ClaudeArguments {
   const args: string[] = [];
   for (const item of items) {
-    if (typeof item !== "string" || item.trim() === "" || item.includes("\0")) {
-      return { error: "claude_args の要素は空でない文字列にする" };
+    if (typeof item !== "string" || item.includes("\0")) {
+      return { error: "claude_args の要素は文字列にする" };
     }
     args.push(item);
   }
   let hasPermissionMode = false;
   for (const [index, arg] of args.entries()) {
-    const [flag] = arg.split("=", 1);
-    if (RESERVED_ARGS.has(flag!)) return { error: `claude_args に ${flag} は指定できない` };
+    const equals = arg.indexOf("=");
+    const flag = equals === -1 ? arg : arg.slice(0, equals);
+    if (RESERVED_ARGS.has(flag)) return { error: `claude_args に ${flag} は指定できない` };
+    if (arg.trim() === "" && !(arg === "" && args[index - 1] === "--tools")) {
+      return { error: "claude_args に空白だけの引数は指定できない" };
+    }
+    const value = equals === -1 ? args[index + 1] : arg.slice(equals + 1);
+    const invalidValue = value === undefined || (value.trim() === "" && !(flag === "--tools" && value === "")) ||
+      (equals === -1 && value.startsWith("-"));
+    if (VALUE_ARGS.has(flag) && invalidValue) {
+      return { error: `claude_args の ${flag} に値を指定する` };
+    }
     if (flag !== PERMISSION_OPTION) continue;
-    const mode = arg === PERMISSION_OPTION ? args[index + 1] : arg.slice(PERMISSION_OPTION.length + 1);
-    if (hasPermissionMode || mode === undefined || !PERMISSION_MODES.has(mode)) {
+    if (hasPermissionMode || value === undefined || !PERMISSION_MODES.has(value)) {
       return { error: "claude_args の --permission-mode に Claude Code の権限モードを 1 つ指定する" };
     }
     hasPermissionMode = true;

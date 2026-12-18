@@ -414,6 +414,7 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
 
   let env: EnvFile | undefined;
   let channels: ChannelsFile | undefined;
+  let invalidClaudeArgs = false;
   const readErrors: string[] = [];
   if (envRead !== "missing") {
     if ("error" in envRead) readErrors.push(`${where(names.env)} を読めない（${envRead.error}）`);
@@ -441,7 +442,10 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
               const local = form === "pc" && typeof c.mode === "string" && lower(trimSpace(c.mode)) === "local";
               const reason = !local ? "claude_args は mode: local のチャンネルにだけ指定できる"
                 : "error" in c.claudeArgs ? c.claudeArgs.error : undefined;
-              if (reason !== undefined) readErrors.push(`${where(names.channels)} の ${c.index} 番目のチャンネル: ${reason}`);
+              if (reason !== undefined) {
+                invalidClaudeArgs = true;
+                readErrors.push(`${where(names.channels)} の ${c.index} 番目のチャンネル: ${reason}`);
+              }
             }
           }
         }
@@ -648,7 +652,7 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
     else pass("同じ作業フォルダ");
   }
 
-  if (offline !== undefined) return { lines, ok: lines.every((line) => line.status === "通った") };
+  if (offline !== undefined || invalidClaudeArgs) return { lines, ok: lines.every((line) => line.status === "通った") };
 
   // 5. Slack への接続・チャンネルへの参加
   const botToken = envValue("SLACK_BOT_TOKEN");

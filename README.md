@@ -364,7 +364,7 @@ channels:
 
 ### 実行の方法ごとの違い
 
-`mode: local` の既定は `bypassPermissions`。既存の `channels.yml` にも適用される。Claude Code の操作の確認が省略されるため、既定のまま使う場合は、bot を専用の VM やコンテナに隔離し、利用アカウントと依頼者のアクセスを作業に必要な範囲に絞る。作業リポジトリの許可設定に従って実行するには、起動前に `claude_args: [--permission-mode, manual]` を指定する。詳しくは [Claude Code の権限モード](https://code.claude.com/docs/en/permissions#permission-modes)を参照。
+`mode: local` の既定は `bypassPermissions`。既存の `channels.yml` にも適用される。Claude Code の操作の確認が省略されるため、既定のまま使う場合は、bot を専用の VM やコンテナに隔離し、利用アカウントと依頼者のアクセスを作業に必要な範囲に絞る。更新前の権限モードを継続する場合は、最初の起動前にそのモードを明示する。たとえば従来の Manual モードは `claude_args: [--permission-mode, manual]` を指定する。詳しくは [Claude Code の権限モード](https://code.claude.com/docs/en/permissions#permission-modes)を参照。
 
 PC の形の実行の方法 `local` と `cloud` では、許す操作の効き方と作業の始まり方が違う。`cloud` の行は Anthropic が用意する環境のときのもので、Claude の GitHub アプリを作業のリポジトリに入れたかどうかで分かれる。
 
