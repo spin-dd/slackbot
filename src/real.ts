@@ -61,7 +61,8 @@ export function createRealProcessRunner(
           detached: options.processGroup === true && !windowsJob,
           windowsHide: platform === "win32",
         });
-        if (child.pid !== undefined) options.onSpawn?.(child.pid);
+        const requestStop = () => child.stdin.end();
+        if (child.pid !== undefined) options.onSpawn?.(child.pid, windowsJob ? requestStop : undefined);
         let stdout = "";
         let stderr = "";
         child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
@@ -75,12 +76,11 @@ export function createRealProcessRunner(
         });
         if (windowsJob) {
           const signal = options.signal;
-          const stop = () => child.stdin.end();
-          child.once("close", () => signal?.removeEventListener("abort", stop));
-          if (signal?.aborted) stop();
-          else {
+          child.once("close", () => signal?.removeEventListener("abort", requestStop));
+          if (signal?.aborted) requestStop();
+          else if (!child.stdin.writableEnded) {
             writeWindowsJobInput(child.stdin, options.input ?? "");
-            signal?.addEventListener("abort", stop, { once: true });
+            signal?.addEventListener("abort", requestStop, { once: true });
           }
         } else {
           child.stdin.end(options.input ?? "");

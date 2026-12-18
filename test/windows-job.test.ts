@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { createRealProcessRunner, createRealProcessTable } from "../src/real.js";
+import { Leftovers } from "../src/leftover.js";
+import { createRealClock, createRealProcessRunner, createRealProcessTable } from "../src/real.js";
 
 const windows = { skip: process.platform !== "win32", timeout: 20_000 };
 const runner = () => createRealProcessRunner({});
@@ -69,4 +70,31 @@ test("Windows で取り消すと実行中のコマンドとその子が停止し
   abort.abort();
   assert.notEqual((await result).code, 0);
   assert.equal(table.alive(pid), false);
+});
+
+test("ボットの停止は Windows の実行を取り消し、子プロセスと作業記録を残さない", windows, async (t) => {
+  const path = await fixture(t);
+  const proc = runner();
+  const table = createRealProcessTable({});
+  const leftovers = await Leftovers.open(
+    { read: async () => undefined, write: async () => {} },
+    table,
+    createRealClock({}),
+    { log() {} },
+  );
+  const tracked = leftovers.track({
+    run: (_command, _args, options) => proc.run(process.execPath, ["-e", treeProgram, "--", path, "wait"], options),
+  }, () => "channel");
+  t.after(() => leftovers.stopAll().then(() => undefined));
+  const result = tracked.run("claude", ["-p"]);
+  const pid = await Promise.race([
+    waitForPid(path),
+    result.then(({ code, stderr }) => assert.fail("CLI exited before the fixture: " + JSON.stringify({ code, stderr }))),
+  ]);
+  assert.equal(table.alive(pid), true);
+  assert.equal(leftovers.records().length, 1);
+  assert.deepEqual(await leftovers.stopAll(), []);
+  assert.notEqual((await result).code, 0);
+  assert.equal(table.alive(pid), false);
+  assert.deepEqual(leftovers.records(), []);
 });

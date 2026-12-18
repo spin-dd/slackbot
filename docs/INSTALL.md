@@ -24,11 +24,12 @@ PC の形は macOS・Linux のシェル、または Windows の PowerShell（Win
 
    クラウドの形では、bot をインストールする前に `npm view wrangler engines.node` を実行して Wrangler の Node.js 要件を確認します。たとえば `>=22.19.0` と表示された場合は Node.js 22.19.0 以上が必要です。条件を満たさない場合は最新の LTS に更新し、その Node.js 環境で bot と Wrangler をインストールします。[Wrangler のシステム要件](https://developers.cloudflare.com/workers/wrangler/install-and-update/)
 
-2. Windows の PowerShell では、[公開リリース](https://github.com/spin-dd/slackbot/releases)から Windows に対応するタグを選択します。新規導入・更新ともに、下のコマンドを PowerShell に貼り付け、選択したタグを入力します。
+2. Windows の PowerShell では、[公開リリース](https://github.com/spin-dd/slackbot/releases)に Windows 対応を記載したリリースが公開されたら、そのタグを選択します。新規導入・更新ともに、下のコマンドを PowerShell に貼り付け、選択したタグを入力します。
 
    ```powershell
    $releaseTag = Read-Host '公開リリースのタグ'
    npm.cmd install -g "github:spin-dd/slackbot#$releaseTag"
+   if ($LASTEXITCODE -ne 0) { throw "spin-slackbot のインストールに失敗しました" }
    spin-slackbot.cmd --help
    ```
 
@@ -77,6 +78,15 @@ PC の形は macOS・Linux のシェル、または Windows の PowerShell（Win
    `spin-slackbot --help` に `check --offline [--cloud]` が表示されればインストールは完了です。別のシェルで `spin-slackbot` が見つからない場合は、`export PATH="$(npm prefix -g)/bin:$PATH"` を実行します。
 
 ## PC の形
+
+Windows の PowerShell では、以下の手順の各段階で次のコマンドを使用します。
+
+| 段階 | Windows のコマンド |
+| --- | --- |
+| 設定ファイルを作成 | `spin-slackbot.cmd init` |
+| 設定を確認 | `spin-slackbot.cmd check --offline` |
+| 接続を確認 | `spin-slackbot.cmd check` |
+| ボットを起動 | `spin-slackbot.cmd start` |
 
 1. `gh --version` と `claude --version` を実行します。バージョンが表示されなければ [GitHub CLI](https://cli.github.com/) と [Claude Code](https://code.claude.com/docs/en/setup) をインストールします。次に雛形を作成します。
 
