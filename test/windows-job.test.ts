@@ -14,7 +14,10 @@ test("Windows Job Object 経由で引数と UTF-8 の標準入出力を渡す", 
   const input = "請求書の依頼\n".repeat(10_000);
   const program = "process.stdin.setEncoding('utf8'); process.stdout.write(process.argv[1]); process.stdin.pipe(process.stdout, {end:false}); process.stderr.write('確認'); process.exitCode = 3";
   const result = await runner().run(process.execPath, ["-e", program, "--", '文書 "A B"\n'], { processGroup: true, input });
-  assert.deepEqual(result, { code: 3, stdout: '文書 "A B"\n' + input, stderr: "確認" });
+  assert.equal(result.code, 3, result.stderr);
+  assert.equal(result.stderr, "確認");
+  assert.equal(result.stdout.length, ('文書 "A B"\n' + input).length);
+  assert.equal(result.stdout, '文書 "A B"\n' + input);
 });
 
 const treeProgram = [
@@ -57,7 +60,10 @@ test("Windows で取り消すと実行中のコマンドとその子が停止し
     processGroup: true,
     signal: abort.signal,
   });
-  const pid = await waitForPid(path);
+  const pid = await Promise.race([
+    waitForPid(path),
+    result.then(({ code, stdout, stderr }) => assert.fail("CLI exited before the fixture: " + JSON.stringify({ code, stdout, stderr }))),
+  ]);
   const table = createRealProcessTable({});
   assert.equal(table.alive(pid), true);
   abort.abort();

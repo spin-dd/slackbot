@@ -136,7 +136,13 @@ public static class SlackbotJob {
 }
 '@
 $request = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:SPIN_SLACKBOT_WINDOWS_JOB)) | ConvertFrom-Json
-exit [SlackbotJob]::Run($request.node, $request.bridge)
+try {
+    $status = [SlackbotJob]::Run($request.node, $request.bridge)
+    exit $status
+} catch {
+    [Console]::Error.WriteLine($_.Exception.ToString())
+    exit 1
+}
 `;
 
 export const windowsJobArgs = ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(supervisor, "utf16le").toString("base64")];

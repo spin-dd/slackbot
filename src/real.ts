@@ -71,7 +71,7 @@ export function createRealProcessRunner(
         // 子が標準入力を読まずに終わると、書き込みが EPIPE になる。受け手が無いと node ごと落ちるので受ける。
         // EPIPE は子の側の都合なので、結果（終了コードと標準エラー）は close で返す。ほかの失敗は reject する。
         child.stdin.on("error", (error: NodeJS.ErrnoException) => {
-          if (error.code !== "EPIPE") reject(error);
+          if (error.code !== "EPIPE" && !(platform === "win32" && error.code === "EOF")) reject(error);
         });
         if (windowsJob) {
           const signal = options.signal;
