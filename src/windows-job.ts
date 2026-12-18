@@ -106,13 +106,12 @@ public static class SlackbotJob {
             }, TaskCreationOptions.LongRunning);
             Task writePrompt = Task.Factory.StartNew(delegate {
                 try {
-                    if (cancelled.WaitOne(0)) return;
-                    toChild.WriteByte(1);
-                    toChild.Write(prompt, 0, prompt.Length);
-                } catch (IOException) {
-                } finally {
-                    toChild.Close();
-                }
+                    using (toChild) {
+                        if (cancelled.WaitOne(0)) return;
+                        toChild.WriteByte(1);
+                        toChild.Write(prompt, 0, prompt.Length);
+                    }
+                } catch (IOException) { }
             }, TaskCreationOptions.LongRunning);
 
             int result = WaitHandle.WaitAny(new WaitHandle[] { cancelled, finished });
