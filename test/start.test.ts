@@ -128,10 +128,14 @@ test("C4-39: 起動の検査で不正な claude_args を拒否し、WebSocket �
     { mode: "local", args: "[--help]" },
     { mode: "local", args: "[--bg]" },
     { mode: "local", args: "[--background]" },
+    { mode: "local", args: "[--desktop]" },
     { mode: "local", args: "[--environment, review]" },
     { mode: "local", args: "[--disable-slash-commands]" },
     { mode: "local", args: "[--model]" },
+    { mode: "local", args: "[--model, -n, session]" },
     { mode: "local", args: "[--output-format, yaml]" },
+    { mode: "local", args: "[--output-format, stream-json]" },
+    { mode: "local", args: "[--max-budget-usd, 'zero']" },
     { mode: "local", args: "[--permission-mode, --model, sonnet]" },
     { mode: "local", args: "[--permission-mode, manual, --permission-mode=bypassPermissions]" },
     { mode: "cloud", args: "[--model, sonnet]" },
@@ -413,6 +417,7 @@ test("C2-28: 許可リストが 1 つの文字列なら channels.yml と許可�
   assert.equal(r.code, EXIT_FAILURE);
   assert.match(lineOf(r.text, "設定のファイルの読み方"), /channels\.yml の allowed_users（許可リスト）が並びでない/);
   assert.equal(r.w.sockets.length, 0);
+  assert.equal(r.w.httpCalls.length, 0);
 });
 
 test("C2-29: .env に = の無い行 SLACK_BOT_TOKEN があれば、.env とその行を名指して 1、トークンの値が出ない", async (t) => {

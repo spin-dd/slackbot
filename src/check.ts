@@ -652,7 +652,7 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
     else pass("同じ作業フォルダ");
   }
 
-  if (offline !== undefined || (startupOnly && (invalidClaudeArgs || channels === undefined))) {
+  if (offline !== undefined || (startupOnly && lines.some((line) => line.status === "誤り"))) {
     return { lines, ok: lines.every((line) => line.status === "通った") };
   }
 

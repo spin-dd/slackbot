@@ -6,7 +6,7 @@ const RESERVED_ARGS = new Set([
   "--", "-p", "--print", "-c", "--continue", "-r", "--resume", "--fork-session",
   "--session-id", "--no-session-persistence", "--cloud", "--remote", "--remote-control", "--rc",
   "--from-pr", "--teleport", "-w", "--worktree", "--bare", "--safe-mode", "--setting-sources",
-  "--bg", "--background", "--environment", "--disable-slash-commands",
+  "--bg", "--background", "--desktop", "--environment", "--disable-slash-commands",
   "--input-format", "--dangerously-skip-permissions", "-h", "--help", "-v", "-V", "--version",
 ]);
 const VALUE_ARGS = new Set([
@@ -29,6 +29,7 @@ export function parseClaudeArguments(items: readonly unknown[]): ClaudeArguments
     args.push(item);
   }
   let hasPermissionMode = false;
+  let streamJson = false;
   for (const [index, arg] of args.entries()) {
     const equals = arg.indexOf("=");
     const flag = equals === -1 ? arg : arg.slice(0, equals);
@@ -38,18 +39,25 @@ export function parseClaudeArguments(items: readonly unknown[]): ClaudeArguments
     }
     const value = equals === -1 ? args[index + 1] : arg.slice(equals + 1);
     const invalidValue = value === undefined || (value.trim() === "" && !(flag === "--tools" && value === "")) ||
-      (equals === -1 && /^--[\w-]+(?:=|$)/.test(value));
+      (equals === -1 && /^(?:--[\w-]+(?:=|$)|-[a-z]$)/i.test(value));
     if (VALUE_ARGS.has(flag) && invalidValue) {
       return { error: `claude_args の ${flag} に値を指定する` };
     }
     if (flag === "--output-format" && (value === undefined || !OUTPUT_FORMATS.has(value))) {
       return { error: "claude_args の --output-format に text、json、stream-json のいずれかを指定する" };
     }
+    if (flag === "--output-format") streamJson = value === "stream-json";
+    if (flag === "--max-budget-usd" && (value === undefined || !Number.isFinite(Number(value)) || Number(value) <= 0)) {
+      return { error: "claude_args の --max-budget-usd に正の数を指定する" };
+    }
     if (flag !== PERMISSION_OPTION) continue;
     if (hasPermissionMode || value === undefined || !PERMISSION_MODES.has(value)) {
       return { error: "claude_args の --permission-mode に Claude Code の権限モードを 1 つ指定する" };
     }
     hasPermissionMode = true;
+  }
+  if (streamJson && !args.includes("--verbose")) {
+    return { error: "claude_args の --output-format stream-json には --verbose も指定する" };
   }
   return hasPermissionMode ? args : [...DEFAULT_PERMISSION_ARGS, ...args];
 }
