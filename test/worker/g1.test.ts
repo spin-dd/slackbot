@@ -79,7 +79,7 @@ test("G1-3: スレッドの外の依頼で課題が 1 件立ち、@claude と印
   assert.equal(creates.length, 1);
   assert.equal(creates[0]!.path, `/repos/${REPO}/issues`);
   assert.equal(bodyOf(creates[0]!)["title"], "Slack からの依頼: README を直して");
-  assert.match(bodyOf(creates[0]!)["body"]!, /^ README を直して\n\nSlack のスレッド: https:\/\/example\.slack\.com\/archives\/C012ABCDEF\/p1700000000000100\n$/);
+  assert.equal(bodyOf(creates[0]!)["body"], "## 依頼内容\n\n README を直して\n\n## Slack\n\n[元のスレッド](<https://example.slack.com/archives/C012ABCDEF/p1700000000000100>)\n");
   const cs = comments(s);
   assert.equal(cs.length, 1);
   assert.equal(cs[0]!.path, `/repos/${REPO}/issues/101/comments`);
@@ -923,7 +923,7 @@ test("G1-28: 最初の 1 行が「@Claude README を直して」の依頼では�
   await deliver(s, await slackRequest(mentionPayload({ text: `<@${BOT}> @Claude README を直して` })));
   const create = bodyOf(issueCreates(s)[0]!);
   assert.equal(create["title"], "Slack からの依頼: @ Claude README を直して");
-  assert.ok(create["body"]!.startsWith(" @ Claude README を直して"));
+  assert.ok(create["body"]!.startsWith("## 依頼内容\n\n @ Claude README を直して"));
   const all = [create["title"], create["body"], bodyOf(comments(s)[0]!)["body"]].join("\n");
   assert.equal(all.match(/@claude/gi)?.length, 1);
 });
@@ -935,7 +935,7 @@ test("G1-41: 末尾に Slack の送信の表示がある依頼は、課題の題
   assert.equal(creates.length, 1);
   const create = bodyOf(creates[0]!);
   assert.equal(create["title"], "Slack からの依頼: README を直して");
-  assert.match(create["body"]!, /^ README を直して\n\nSlack のスレッド: https:\/\/example\.slack\.com\/archives\//);
+  assert.match(create["body"]!, /^## 依頼内容\n\n README を直して\n\n## Slack\n\n\[元のスレッド\]\(<https:\/\/example\.slack\.com\/archives\//);
   assert.ok(!create["body"]!.includes("使用して送信されました"), create["body"]);
   assert.ok(!create["body"]!.includes("<@U0APP>"), create["body"]);
 });

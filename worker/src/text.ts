@@ -67,7 +67,8 @@ export function issueTitle(text: string): string {
 
 /** 課題の本文: 依頼文とスレッドへのリンク。 */
 export function issueBody(text: string, threadLink: string): string {
-  return `${text}\n\nSlack のスレッド: ${threadLink}\n`;
+  const request = text.replace(/<mailto:([^|<>\s]+)(?:\|[^<>]*)?>/g, "$1");
+  return `## 依頼内容\n\n${request}\n\n## Slack\n\n[元のスレッド](<${threadLink}>)\n`;
 }
 
 /**
@@ -114,7 +115,12 @@ export function followUpBody(text: string, messageLink: string): string {
 export const REPLIES = {
   created: (n: number, url: string) => `課題 #${n} を作りました <${url}>`,
   /** 続きの依頼を受け付けた（G4）。 */
-  followUpWritten: (n: number, commentUrl: string) => `課題 #${n} に続きの依頼を書きました <${commentUrl}>`,
+  followUpWritten(n: number, commentUrl: string, request: string): string {
+    const characters = Array.from(request.trim());
+    const preview = characters.slice(0, 600).join("").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const quoted = preview.split(/\r\n|\n|\r/).map((line) => `> ${line}`).join("\n");
+    return `課題 #${n} に続きの依頼を書きました <${commentUrl}>\n\n追記した依頼\n${quoted}${characters.length > 600 ? "…" : ""}`;
+  },
   /** 同じ課題に動いている依頼がある（G4・Q-S-058）。 */
   refused: "前の依頼が動いています。終わってから、もう一度依頼してください",
   empty: "依頼の内容を書いて、もう一度メンションしてください",

@@ -682,7 +682,7 @@ test("F8-7: 承認の作業が結果を返した後に「ここも直して」�
   const comment = commentCalls(t).at(-1);
   assert.equal(comment?.options?.input, followUpBody(" ここも直して", await t.slack.permalink("C0B", event.ts)));
   const commentUrl = t.proc.comments.at(-1)?.url as string;
-  assert.deepEqual(t.slack.posted.at(-1), { channel: "C0B", threadTs: THREAD_A, text: REPLIES.followUpWritten(N, commentUrl) });
+  assert.deepEqual(t.slack.posted.at(-1), { channel: "C0B", threadTs: THREAD_A, text: REPLIES.followUpWritten(N, commentUrl, "ここも直して") });
   const request = t.started.at(-1) as AcceptedRequest;
   assert.equal(request.state, "対応中");
   assert.equal(request.report, undefined, "計画の修正でも承認でもない");

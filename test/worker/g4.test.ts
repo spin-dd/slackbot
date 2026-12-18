@@ -134,7 +134,7 @@ test("G4-1: 前の作業が終わった課題のスレッドで続きを頼む�
   const replies = posts(s).slice(before.p);
   assert.equal(replies.length, 1);
   assert.equal(replies[0]!["thread_ts"], TS, "スレッドの親に返す");
-  assert.equal(replies[0]!["text"], `課題 #${n} に続きの依頼を書きました <${commentUrl}>`);
+  assert.equal(replies[0]!["text"], `課題 #${n} に続きの依頼を書きました <${commentUrl}>\n\n追記した依頼\n> 続きをして`);
   assert.equal(s.deps.github.calls.filter((c) => c.method === "POST" && /\/issues$/.test(c.path)).length, 1, "課題は立てない");
 });
 
@@ -303,7 +303,7 @@ test("G4-11: 1 回目は続きの依頼のコメントを付けられず `失敗
   assert.equal(fu.length, 1);
   const r = await requestRecord(s, F1);
   assert.equal(r.state, "作業中");
-  assert.deepEqual(textsOf(s, p0), [`課題 #${n} に続きの依頼を書きました <${fu[0]!.html_url}>`]);
+  assert.deepEqual(textsOf(s, p0), [`課題 #${n} に続きの依頼を書きました <${fu[0]!.html_url}>\n\n追記した依頼\n> 続きをして`]);
 });
 
 test("G4-12: 同じ発言が 2 回届いても、続きの依頼のコメントは 1 件だけ付き、「続きの依頼を書きました」も 1 回だけ返る", async () => {

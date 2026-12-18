@@ -42,6 +42,13 @@ test("I12: 受付の依頼文・題・本文は PC の形と同じ（乱数の 2
   assert.equal(wk.TITLE_LIMIT, pc.TITLE_LIMIT);
 });
 
+test("Issue 本文は依頼文と Slack リンクを見出しで分け、Slack 形式のアドレスを表示する", () => {
+  const input = " メールは <mailto:sample@example.com|sample@example.com>\n\n- 確認";
+  const expected = "## 依頼内容\n\n メールは sample@example.com\n\n- 確認\n\n## Slack\n\n[元のスレッド](<https://example.slack.com/thread>)\n";
+  assert.equal(pc.issueBody(input, "https://example.slack.com/thread"), expected);
+  assert.equal(wk.issueBody(input, "https://example.slack.com/thread"), expected);
+});
+
 test("I12: 境目の例——256 文字ちょうどの題は切らず、257 文字なら 256 文字に切る（サロゲートペアを含む）", () => {
   const fill = (k: number) => "𠮷".repeat(k - Array.from(wk.TITLE_PREFIX).length);
   assert.equal(Array.from(wk.issueTitle(fill(256))).length, 256);
@@ -197,7 +204,11 @@ test("G3: 受付の要約の逃がし方は、行をまたぐフェンス・字�
 
 test("G4 の文: 「断った」「続きの依頼を書きました」・続きの依頼のコメントの本文・続きの依頼の作業を頼む文は PC の形と同じ", () => {
   assert.equal(wk.REPLIES.refused, pc.REPLIES.refused);
-  assert.equal(wk.REPLIES.followUpWritten(12, "https://github.com/o/r/issues/12#issuecomment-3"), pc.REPLIES.followUpWritten(12, "https://github.com/o/r/issues/12#issuecomment-3"));
+  const followUpLink = "https://github.com/o/r/issues/12#issuecomment-3";
+  const followUpText = "続きをお願いします\n対象は <@U1> & <!channel>";
+  const followUpNotice = `課題 #12 に続きの依頼を書きました <${followUpLink}>\n\n追記した依頼\n> 続きをお願いします\n> 対象は &lt;@U1&gt; &amp; &lt;!channel&gt;`;
+  assert.equal(wk.REPLIES.followUpWritten(12, followUpLink, followUpText), followUpNotice);
+  assert.equal(pc.REPLIES.followUpWritten(12, followUpLink, followUpText), followUpNotice);
   for (const text of ["", " 続き", "a\nb", "@ claude"]) assert.equal(wk.followUpBody(text, "https://x.slack.com/p1"), pc.followUpBody(text, "https://x.slack.com/p1"));
   // 作業を頼むコメント（受付）は PC の形の頼み文から「作業のリポジトリ <repo> の」を除き、先頭に @claude を置いた文（共通「許す操作」）。
   const url = "https://github.com/o/r/issues/12#issuecomment-3";
