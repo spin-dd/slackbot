@@ -1,17 +1,17 @@
 // slackbot のコマンドの入口。サブコマンド（init・start など）は機能の Issue が足す。
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname } from "node:path";
+import { posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
-import { realpath } from "node:fs/promises";
+import { access, realpath } from "node:fs/promises";
 import type { CheckDeps, CheckForm } from "./check.js";
 import type { CloudDeployDeps } from "./cloud-deploy.js";
 import { createConfigStore } from "./config.js";
-import type { ProcessRunner } from "./deps.js";
+import type { ProcessRunner, RunResult } from "./deps.js";
 import { createTemplates, nodeInitFs, type InitForm, type InitFs } from "./init.js";
 import { createRealClock, createRealExit, createRealHttp, createRealProcessRunner, createRealProcessTable, createRealStopSignals } from "./real.js";
 import { createRealWebSocket } from "./slack-real.js";
 import type { ServiceDeps, SupervisorDeps } from "./service.js";
-import type { StartDeps } from "./start.js";
+import type { StartDeps, StopSignals } from "./start.js";
 
 export interface CliIo {
   stdout(text: string): void;
@@ -33,7 +33,19 @@ export interface CliEnv {
   service?: CliServiceEnv;
   /** cloud deploy（C5）が使う口（設定のフォルダを読む口はホームのフォルダから作る）。省けば本物。 */
   cloud?: Partial<Omit<CloudDeployDeps, "store">>;
-  update?: { proc: ProcessRunner; prefix: string };
+  /** update（C6）が使う口。prefix を省けば、動いているスクリプトの場所から npm のグローバルの置き場所を見つける。省けば本物。 */
+  update?: {
+    proc?: ProcessRunner;
+    prefix?: string;
+    /** 止める知らせ（Ctrl-C など）を受ける口。 */
+    signals?: StopSignals;
+    /** prefix を省いたとき、見分ける対象にするスクリプトの場所（realpath 済み）。 */
+    script?: string;
+    /** 見分け方が使う OS（既定は動いている OS）。 */
+    platform?: NodeJS.Platform;
+    /** Windows で、npm のグローバルの置き場所のしるし（コマンドの shim）があるかを見る口。 */
+    exists?: (path: string) => boolean | Promise<boolean>;
+  };
 }
 
 /** service（C3）の install・uninstall・見張り役（run）・常駐の bot（bot）が使う口。省けば本物。 */
@@ -100,34 +112,74 @@ async function update(args: readonly string[], io: CliIo, env: CliEnv): Promise<
     io.stderr("使い方: spin-slackbot update <vX.Y.Z>\n");
     return EXIT_USAGE;
   }
+  const u = env.update;
+  // 止める知らせ（Ctrl-C など）が npm の終わる前に届いたか。届いたら成功として終えない（C6-13）。
+  let interrupted = false;
+  const interruptedMessage = () => {
+    io.stderr(`更新の途中で止められました。Slackbot ${tag} に入れ直せたかは分かりません。もう一度 spin-slackbot update ${tag} を実行してください。\n`);
+    return EXIT_FAILURE;
+  };
+  let result: RunResult;
   try {
-    const prefix = env.update?.prefix ?? installedNpmPrefix(await realpath(fileURLToPath(import.meta.url)));
+    const prefix =
+      u?.prefix ??
+      (await installedNpmPrefix(u?.script ?? (await realpath(fileURLToPath(import.meta.url))), u?.platform ?? process.platform, u?.exists ?? pathExists));
     if (prefix === undefined) {
       io.stderr("npm でグローバルにインストールした Slackbot から update を実行してください。\n");
       return EXIT_FAILURE;
     }
-    const npm = env.update?.proc ?? createRealProcessRunner();
-    const result = await npm.run("npm", ["install", "--global", "--prefix", prefix, `github:spin-dd/slackbot#${tag}`]);
-    if (result.code !== 0) {
-      io.stderr(`Slackbot ${tag} に更新できませんでした。公開タグと npm の設定を確認してください。\n`);
-      return EXIT_FAILURE;
+    const npm = u?.proc ?? createRealProcessRunner();
+    const controller = new AbortController();
+    const unsubscribe = (u?.signals ?? createRealStopSignals())(() => {
+      interrupted = true;
+      controller.abort();
+    });
+    try {
+      result = await npm.run("npm", ["install", "--global", "--prefix", prefix, `github:spin-dd/slackbot#${tag}`], { signal: controller.signal });
+    } finally {
+      unsubscribe();
     }
   } catch {
+    if (interrupted) return interruptedMessage();
     io.stderr("npm を実行できませんでした。npm のインストールと PATH を確認してください。\n");
+    return EXIT_FAILURE;
+  }
+  if (interrupted) return interruptedMessage();
+  if (result.code !== 0) {
+    io.stderr(`Slackbot ${tag} に更新できませんでした。公開タグと npm の設定を確認してください。\n`);
     return EXIT_FAILURE;
   }
   io.stdout(`Slackbot ${tag} に更新しました。動作中のボットは再起動すると反映されます。\n`);
   return 0;
 }
 
-function installedNpmPrefix(script: string): string | undefined {
-  const dist = dirname(script);
-  const pkg = dirname(dist);
-  const modules = dirname(pkg);
-  if (basename(dist) !== "dist" || basename(pkg) !== "slackbot" || basename(modules) !== "node_modules") return undefined;
-  const dir = dirname(modules);
-  if (process.platform === "win32") return dir;
-  return basename(dir) === "lib" ? dirname(dir) : undefined;
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 動いているスクリプトが npm のグローバルの置き場所に入っているなら、その置き場所（--prefix に渡す値）を返す。入っていなければ undefined（npx のキャッシュなど）。
+ * POSIX は `<prefix>/lib/node_modules/slackbot/dist/…`。Windows は `<prefix>\node_modules\slackbot\dist\…` で `lib` が無いので、
+ * npx のキャッシュ（`…\_npx\<hash>\node_modules\…`）と見分けるのに、npm がグローバルの置き場所の直下に置くコマンドの shim（spin-slackbot.cmd）を見る。
+ */
+export async function installedNpmPrefix(
+  script: string,
+  platform: NodeJS.Platform = process.platform,
+  exists: (path: string) => boolean | Promise<boolean> = pathExists,
+): Promise<string | undefined> {
+  const path = platform === "win32" ? win32 : posix;
+  const dist = path.dirname(script);
+  const pkg = path.dirname(dist);
+  const modules = path.dirname(pkg);
+  if (path.basename(dist) !== "dist" || path.basename(pkg) !== "slackbot" || path.basename(modules) !== "node_modules") return undefined;
+  const dir = path.dirname(modules);
+  if (platform === "win32") return (await exists(path.join(dir, "spin-slackbot.cmd"))) ? dir : undefined;
+  return path.basename(dir) === "lib" ? path.dirname(dir) : undefined;
 }
 
 function init(args: readonly string[], io: CliIo, env: CliEnv): number {

@@ -4,6 +4,6 @@ EXTENDS pc_report
 Revive(m) == /\ inst[m] = "declined"
             /\ ~Cp(ChanOf(ThreadOf(m)))
             /\ inst' = [inst EXCEPT ![m] = "accepted"]
-            /\ UNCHANGED <<epoch, posted, dcount, seen, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, ce, stale, left, dleft, rd, dwhy>>
+            /\ UNCHANGED <<endk, epoch, posted, dcount, seen, ik, apv, accp, accd, fst, bound, phase, pc, bv, runs, wrote, launches, dreply, lw, hi, ce, stale, left, dleft, rd, dwhy>>
 Next2 == Next \/ (\E m \in Msgs : Revive(m))
 ====

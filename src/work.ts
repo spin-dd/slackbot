@@ -4,8 +4,9 @@
 // 結果のコメントを読んでスレッドに返すのは F3、時間の上限と残った実行は F5、F2 を F1 につなぐのは C2 の周。
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { TERMINAL_STATES, type AcceptedRequest, type ChannelSetting, type Logger, type RequestState } from "./accept.js";
-import type { Deps, RunResult } from "./deps.js";
+import type { ClaudePrintOptions, Deps, RunResult } from "./deps.js";
 import { PLAN_MARKER } from "./report-threads.js";
+import { localPrintArgs } from "./claude-args.js";
 
 /** 要約の目印。どの依頼でも同じ文字列で、Markdown の見出しとして画面に見える（共通「結果のコメントの印」・F2 の入出力・Q-S-039・Q-R-048）。 */
 export const SUMMARY_MARK = "### 結果の要約";
@@ -47,12 +48,6 @@ export interface WorkItem {
   readonly report?: ReportWork | undefined;
   /** local の claude -p を止める指定（F5 の時間の上限。src/limit.ts が渡す）。 */
   readonly signal?: AbortSignal | undefined;
-  /**
-   * Claude Code を起動できなかったと分かったとき、依頼を `失敗した` にする前に呼ぶ（F8: 承認が起動できなければ報告スレッドは作業の前のまま。F8-34）。
-   * 起動できないとは、起こせない・claude --cloud がセッションを作れない・claude -p が 0 以外で終わり結果のコメントが無いか読めないこと
-   * （0 以外で終わり読めないのは Q-D-010、結果のコメントが無いのは仕様の穴 Q-D-109 の推奨 A——bot はログインしていないのと見分けられない）。
-   */
-  readonly launchFailed?: (() => void) | undefined;
 }
 
 /** 報告スレッドの作業の前の指示（F8）の頼み方。 */
@@ -143,14 +138,6 @@ export function workFailedText(issueNumber: number): string {
   return `Claude Code に課題 #${issueNumber} の対応を頼めませんでした。\`spin-slackbot check\` で設定を確かめ、課題を確かめてから、もう一度依頼してください`;
 }
 
-/**
- * claude -p の -p の後ろに足す指定: bot が起動の前に決めたセッションの ID を渡す（F2 の入出力・Q-R-049）。権限は広げない。
- * ID を起動の前に決めるので、時間の上限・止める処理で途中で止めた実行や、bot が途中で終わった実行でも、ログに ID が残る。
- */
-export function printArgs(sessionId: string): string[] {
-  return ["--session-id", sessionId];
-}
-
 /** claude --cloud の出力から、作ったクラウドのセッションの ID（最初の `session_…`）を読む。読めなければ undefined。 */
 export function cloudSessionId(stdout: string): string | undefined {
   // 数字を 1 つ以上含むものだけを ID とする（`session_id`・`session_url` のような名前の語を ID と読まない）。
@@ -206,18 +193,16 @@ export class Worker {
     if (item.channel.mode === "local") this.log(`セッションの ID: ${who} session=${sessionId}`);
     let result: RunResult;
     try {
-      result =
-        item.channel.mode === "cloud"
-          ? await this.deps.claude.cloud(prompt, { cwd: item.channel.workdir })
-          : await this.deps.claude.print(
-              prompt,
-              item.signal === undefined
-                ? { cwd: item.channel.workdir, args: printArgs(sessionId) }
-                : { cwd: item.channel.workdir, args: printArgs(sessionId), signal: item.signal },
-            );
+      if (item.channel.mode === "cloud") {
+        result = await this.deps.claude.cloud(prompt, { cwd: item.channel.workdir });
+      } else {
+        const options: ClaudePrintOptions = { cwd: item.channel.workdir, args: localPrintArgs(sessionId, item.channel.claudeArgs) };
+        if (item.signal !== undefined) options.signal = item.signal;
+        result = await this.deps.claude.print(prompt, options);
+      }
     } catch (error) {
       if (item.channel.mode === "cloud") this.log(`セッションの ID を得られなかった: ${who}`);
-      return this.fail(item, `Claude Code を起動できない（${errorText(error)}）: ${where}`, false);
+      return this.fail(item, `Claude Code を起動できない（${errorText(error)}）: ${where}`);
     }
     if (item.channel.mode === "cloud") {
       // cloud はセッションを作る側が ID を決めるので、出力から引く。引けなければ得られなかったと残す。
@@ -227,7 +212,7 @@ export class Worker {
 
     if (item.channel.mode === "cloud") {
       if (result.code !== 0) {
-        return this.fail(item, `claude --cloud がセッションを作れない（${result.code} で終わった。${oneLine(result.stderr)}）: ${where}`, false);
+        return this.fail(item, `claude --cloud がセッションを作れない（${result.code} で終わった。${oneLine(result.stderr)}）: ${where}`);
       }
       // cloud では作業の終わりを知れない。結果が付かなければ F5 が時間の上限で打ち切る（Q-S-004）。
       this.log(`claude --cloud がセッションを作った: ${where}`);
@@ -243,7 +228,7 @@ export class Worker {
     if (found === undefined) {
       if (result.code !== 0) {
         // 0 以外で終わり（ログインしていない、など）、結果のコメントも確かめられない: 起動できなかったものとして返す（F2 のエラー・P-2）。
-        return this.fail(item, `claude -p が ${result.code} で終わり、結果のコメントがあるかを読めない（${oneLine(result.stderr)}）: ${where}`, false);
+        return this.fail(item, `claude -p が ${result.code} で終わり、結果のコメントがあるかを読めない（${oneLine(result.stderr)}）: ${where}`);
       }
       this.log(`claude -p が 0 で終わったが、結果のコメントがあるかを読めない（依頼は対応中のまま）: ${where}`);
       return "結果のコメントが分からない";
@@ -252,8 +237,8 @@ export class Worker {
       this.log(`claude -p が ${result.code} で終わり、結果のコメントがある: ${where}`);
       return "結果のコメントがある";
     }
-    // 0 以外で終わり結果のコメントが無いときは、起動できなかったものとする（ログインしていない claude -p と見分けられない。仕様の穴 Q-D-109 の推奨 A）。
-    return this.fail(item, `claude -p が結果のコメントを付けずに終わった（${result.code} で終わった。${oneLine(result.stderr)}）: ${where}`, result.code === 0);
+    // 結果のコメントが無ければ失敗した（F2 のエラー）。
+    return this.fail(item, `claude -p が結果のコメントを付けずに終わった（${result.code} で終わった。${oneLine(result.stderr)}）: ${where}`);
   }
 
   /** 課題に、その依頼の印の付いたコメント（bot が付けた続きの依頼のコメントを除く）があるか。読めなければ undefined。 */
@@ -290,19 +275,8 @@ export class Worker {
 
   /**
    * 依頼を `失敗した` にして、スレッドに 1 回・課題に 1 回書く。依頼が既に終わりの状態なら何も書かない。
-   * launched は Claude Code を起動できたか——起動できなかったなら item.launchFailed を呼ぶ。
-   * 呼ぶのは依頼の今の状態を見る前: 起動できなかったと分かった後（claude -p が自分で 0 以外で終わった後、課題のコメントを読む間など）に
-   * bot を止めて依頼が `打ち切った` になっていても、起動できなかったことは変わらない（local で claude -p が終わった時点で依頼が既に終わりの状態なら、
-   * 呼び出し元がここに来る前に「終わっていた」で返す——時間の上限・止めるときに止めた実行は起動できていた）。
    */
-  private async fail(item: WorkItem, reason: string, launched: boolean): Promise<WorkOutcome> {
-    if (!launched && item.launchFailed !== undefined) {
-      try {
-        item.launchFailed();
-      } catch (error) {
-        this.log(`起動できなかったことを知らせる口が投げた: channel=${item.channel.id} ts=${item.ts}（${errorText(error)}）`);
-      }
-    }
+  private async fail(item: WorkItem, reason: string): Promise<WorkOutcome> {
     if (TERMINAL_STATES.has(item.state())) {
       this.log(`失敗を書かない（依頼は既に ${item.state()}）: ${reason}`);
       return "終わっていた";

@@ -38,6 +38,7 @@ interface Entry {
   record: RunRecord;
   /** この bot が起こして、まだ呼び出しが終わっていない。 */
   own: boolean;
+  requestStop?: () => void;
   /** 止めようとして止められなかった（止まるまで同じチャンネルの依頼を断る）。 */
   notStopped: boolean;
 }
@@ -137,12 +138,13 @@ export class Leftovers {
         const wrapped: RunOptions = {
           ...options,
           processGroup: true,
-          onSpawn: (pid) => {
-            outer?.(pid);
+          onSpawn: (pid, requestStop) => {
+            outer?.(pid, requestStop);
             entry = {
               record: { pid, channel: channelOf(options?.cwd) ?? "", workdir: options?.cwd ?? "", startedAt: this.clock.now().toISOString() },
               own: true,
               notStopped: false,
+              ...(requestStop === undefined ? {} : { requestStop }),
             };
             this.list.push(entry);
             void this.save();
@@ -207,12 +209,13 @@ export class Leftovers {
   }
 
   /** グループに SIGTERM を送り、待って止まっていなければ SIGKILL を送る。止まったか。 */
-  private async kill(record: RunRecord): Promise<boolean> {
-    this.send(record, "SIGTERM");
+  private async kill(record: RunRecord, requestStop?: () => void): Promise<boolean> {
+    if (requestStop === undefined) this.send(record, "SIGTERM");
+    else requestStop();
     if (!(await this.running(record))) return true;
     await this.clock.sleep(KILL_WAIT_MS);
     if (!(await this.running(record))) return true;
-    this.send(record, "SIGKILL");
+    if (requestStop === undefined) this.send(record, "SIGKILL");
     if (!(await this.running(record))) return true;
     await this.clock.sleep(KILL_WAIT_MS);
     return !(await this.running(record));
@@ -319,7 +322,7 @@ export class Leftovers {
           this.log(`前の bot の claude -p か決められない（始まった時刻が分からない）ので止めずに記録に残す: pid=${r.pid} channel=${r.channel} workdir=${r.workdir}`);
           return;
         }
-        if (await this.kill(r)) {
+        if (await this.kill(r, entry.requestStop)) {
           this.log(`claude -p を止めた: pid=${r.pid} channel=${r.channel} workdir=${r.workdir}`);
           this.remove(entry);
           return;

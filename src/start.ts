@@ -98,7 +98,12 @@ function readSettings(envText: string, channelsText: string): Settings | undefin
     if (id === undefined || repo === undefined || mode === undefined || workdir === undefined) return undefined;
     const m = trimSpace(mode).toLowerCase();
     if (m !== "cloud" && m !== "local") return undefined;
-    channels.push({ id, repo, mode: m, workdir });
+    const channel: ChannelSetting = { id, repo, mode: m, workdir };
+    if (c.claudeArgs !== undefined) {
+      if (m !== "local" || "error" in c.claudeArgs) return undefined;
+      channel.claudeArgs = c.claudeArgs;
+    }
+    channels.push(channel);
   }
   const botToken = env.get("SLACK_BOT_TOKEN");
   const appToken = env.get("SLACK_APP_TOKEN");
@@ -232,12 +237,10 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
         // F1・F4 の返信の後なので、課題へのリンクは返信が届かなかったときだけ結果の返信に付く。
         // 続きの依頼もスレッドの親に返すよう、F4 の写し（src/followup.ts）を使う。
         // F8: 計画の修正の結果のコメントが計画のコメントなら、受付が紐づけの記録に足す（今の計画になる）。
-        // F8: 承認が Claude Code を起動できなければ、受付が報告スレッドを作業の前に戻す（F8-34）。
         const item = resultItemFromRequest(
           request,
           finish,
           (r, comment) => receiver?.reportResult(r, comment),
-          (r) => receiver?.launchFailed(r),
         );
         resultItems.set(itemKey(item.channel.id, item.ts), item);
         void journal.working(request);

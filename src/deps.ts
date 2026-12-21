@@ -164,7 +164,7 @@ export function isSlackRefusal(error: unknown): boolean {
  * onSpawn は子を起こした直後に、その pid（processGroup ならグループの番号と同じ）を受ける。起こせなかったときは呼ばない。
  */
 export interface RunOptions {
-  onSpawn?: (pid: number) => void;
+  onSpawn?: (pid: number, requestStop?: () => void) => void;
   processGroup?: boolean;
 }
 

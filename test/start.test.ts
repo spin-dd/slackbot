@@ -109,6 +109,52 @@ test("C2-2: 実行の方法が無いチャンネルを名指して 1 で終わ�
   assert.equal(r.w.sockets.length, 0);
 });
 
+test("F2-12: start が channels.yml の claude_args を 1 要素ずつローカルの claude -p に渡す", async (t) => {
+  const opts = ["--add-dir", "/work/shared data", "--permission-mode=manual", "--tools", "", "--append-system-prompt", "- Include a summary."];
+  const channels = `${channelsYml([CH_A]).trimEnd()}\n    claude_args: ${JSON.stringify(opts)}\n`;
+  const { w, bot } = await startRunning(t, ENV_OK, channels);
+  await request(w, bot, A, 1, 1);
+  const call = w.procCalls.find((c) => c.command === "claude" && c.args[0] === "-p")!;
+  assert.deepEqual(call.args, ["-p", "--session-id", call.args[2], ...opts]);
+  assert.equal(await bot.stop(), 0);
+});
+
+test("C4-39: 起動の検査で不正な claude_args を拒否し、WebSocket を開かない", async (t) => {
+  const examples = [
+    { mode: "local", args: '"--model sonnet"' },
+    { mode: "local", args: "[--model, 123]" },
+    { mode: "local", args: "[--session-id=example]" },
+    { mode: "local", args: "[--safe-mode]" },
+    { mode: "local", args: "[--help]" },
+    { mode: "local", args: "[--bg]" },
+    { mode: "local", args: "[--background]" },
+    { mode: "local", args: "[--desktop]" },
+    { mode: "local", args: "[--environment, review]" },
+    { mode: "local", args: "[--disable-slash-commands]" },
+    { mode: "local", args: "[--model]" },
+    { mode: "local", args: "[--model, -n, session]" },
+    { mode: "local", args: "[--output-format, yaml]" },
+    { mode: "local", args: "[--output-format, stream-json]" },
+    { mode: "local", args: "[--max-budget-usd, 'zero']" },
+    { mode: "local", args: "[--permission-mode, --model, sonnet]" },
+    { mode: "local", args: "[--permission-mode, manual, --permission-mode=bypassPermissions]" },
+    { mode: "cloud", args: "[--model, sonnet]" },
+  ];
+  for (const { mode, args } of examples) {
+    const channels = `${channelsYml([{ ...CH_A, mode }]).trimEnd()}\n    claude_args: ${args}\n`;
+    const r = await startFails(t, ENV_OK, channels);
+    assert.equal(r.code, EXIT_FAILURE, channels);
+    assert.match(lineOf(r.text, "設定のファイルの読み方"), /claude_args/);
+    assert.equal(r.w.sockets.length, 0);
+    assert.equal(r.w.httpCalls.length, 0);
+  }
+  const invalidYaml = `${channelsYml([CH_A]).trimEnd()}\n    claude_args: [--model, sonnet\n`;
+  const r = await startFails(t, ENV_OK, invalidYaml);
+  assert.equal(r.code, EXIT_FAILURE);
+  assert.match(lineOf(r.text, "設定のファイルの読み方"), /channels\.yml.*YAML/);
+  assert.equal(r.w.httpCalls.length, 0);
+});
+
 test("C2-3: local の作業フォルダが別のリポジトリの clone なら、そのチャンネルを名指して 1", async (t) => {
   const r = await startFails(t, ENV_OK, CHANNELS_OK, (w) => w.git.set("/work/one", "git@github.com:octo/other.git"));
   assert.equal(r.code, EXIT_FAILURE);
@@ -371,6 +417,7 @@ test("C2-28: 許可リストが 1 つの文字列なら channels.yml と許可�
   assert.equal(r.code, EXIT_FAILURE);
   assert.match(lineOf(r.text, "設定のファイルの読み方"), /channels\.yml の allowed_users（許可リスト）が並びでない/);
   assert.equal(r.w.sockets.length, 0);
+  assert.equal(r.w.httpCalls.length, 0);
 });
 
 test("C2-29: .env に = の無い行 SLACK_BOT_TOKEN があれば、.env とその行を名指して 1、トークンの値が出ない", async (t) => {
@@ -700,9 +747,7 @@ test("F7-22: 続きの依頼を課題に書いている途中に Ctrl-C で止�
   assert.equal(abortedComments(w, "octo/one", 1).length, before.comments + 1);
 });
 
-// Q-D-108（確認中）: 仕様は読む途中の指示を名指していない。推奨 A は、続きの依頼を課題に書いている途中で止めたとき（F7-22）と同じ形。
-// 回答が仕様に入って番号が振られたら、名前をその番号に付け替える。
-test("Q-D-108: 紐づいていない報告スレッドの最初の指示で親投稿を読む間に Ctrl-C で止め、3 秒後に読み終えると、計画の修正のコメントが付くまで待ってから止まり、スレッドと課題に「打ち切った」が 1 回ずつ（#229）", async (t) => {
+test("F8-93: 紐づいていない報告スレッドの最初の指示で親投稿を読む間に Ctrl-C で止め、3 秒後に読み終えると、スレッドを課題に紐づけ、計画の修正のコメントが付くまで待ってから止まり、スレッドと課題に「打ち切った」が 1 回ずつ（Q-D-108・#229）", async (t) => {
   const { w, bot } = await startRunning(t);
   // 定期処理が書いた親投稿（課題 #5 へのリンクが 1 つ）のスレッド。今の計画は課題の本文。
   w.parentTexts.set(`${A}:${ts(1)}`, "毎朝の点検 https://github.com/octo/one/issues/5");
@@ -728,6 +773,12 @@ test("Q-D-108: 紐づいていない報告スレッドの最初の指示で親�
   assert.equal(w.claudeRuns.length, 0, "対応を頼まない（指示は打ち切った）");
   assert.equal(abortedPosts(w, A, 1).length, 1, "止まる前にスレッドに 1 回書く");
   assert.equal(abortedComments(w, "octo/one", 5).length, 1, "止まる前に課題に 1 回書く");
+  const bound = JSON.parse(readFileSync(join(w.dir, "report-threads.json"), "utf8")) as { channel: string; ts: string; repo: string; issue: { number: number } }[];
+  assert.deepEqual(
+    bound.map((b) => [b.channel, b.ts, b.repo, b.issue.number]),
+    [[A, ts(1), "octo/one", 5]],
+    "スレッドを課題 #5 に紐づけた",
+  );
   assert.doesNotMatch(bot.output(), /待っても終わらないので/);
   // 指示は終わりの状態（打ち切った）: 次の起動でも書き直さない。
   const again = w.bot();
@@ -738,7 +789,7 @@ test("Q-D-108: 紐づいていない報告スレッドの最初の指示で親�
   assert.equal(abortedComments(w, "octo/one", 5).length, 1);
 });
 
-test("F8-34: 報告スレッドで承認し、PC の claude にログインしていない（claude -p が 1 で終わり結果のコメントが無い）と承認は失敗し、もう一度の「この計画で進めて」は承認として受け付ける（start の結線・時間の上限の口を通す）", async (t) => {
+test("F8-34: 報告スレッドで承認し、PC の claude にログインしていない（claude -p が 1 で終わり結果のコメントが無い）と承認は失敗し、作業の後なので次の「ここも直して」は続きの依頼として受け付ける（start の結線・時間の上限の口を通す）", async (t) => {
   const { w, bot } = await startRunning(t);
   w.parentTexts.set(`${A}:${ts(1)}`, "毎朝の点検 https://github.com/octo/one/issues/5");
   w.ghView = () => ok(JSON.stringify({ body: "計画: 依存を上げる", comments: [] }));
@@ -748,11 +799,12 @@ test("F8-34: 報告スレッドで承認し、PC の claude にログインし�
   assert.equal(approvals().length, 1);
   w.claudeRuns[0]!.exit({ code: 1, stdout: "", stderr: "Invalid API key · Please run /login" });
   await bot.waitFor(() => w.postsTo(A, ts(1)).some((p) => p.text.includes("対応を頼めませんでした")), "承認が失敗したことを返す");
-  w.mention({ channel: A, ts: ts(3), thread_ts: ts(1), text: "<@UBOT> ログインしたので、この計画で進めて" });
-  await bot.waitFor(() => w.claudeRuns.length === 2, "もう一度の承認で claude -p を起こす");
-  assert.equal(approvals().length, 2, "作業の前のままなので、承認として課題に承認のコメントが付く");
-  assert.ok(approvals()[1]!.body.includes("ログインしたので、この計画で進めて"));
-  assert.ok(w.postsTo(A, ts(1)).some((p) => p.text.startsWith("課題 #5 の計画で作業を始めます")));
+  w.mention({ channel: A, ts: ts(3), thread_ts: ts(1), text: "<@UBOT> ここも直して" });
+  await bot.waitFor(() => w.claudeRuns.length === 2, "続きの依頼で claude -p を起こす");
+  assert.equal(approvals().length, 1, "承認のコメントは増えない");
+  const followUps = w.comments.filter((c) => c.repo === "octo/one" && c.number === "5" && c.body.includes("ここも直して"));
+  assert.equal(followUps.length, 1, "続きの依頼のコメントが付く");
+  assert.ok(w.postsTo(A, ts(1)).some((p) => p.text.startsWith("課題 #5 に続きの依頼を書きました")), w.postsTo(A, ts(1)).map((p) => p.text).join("\n"));
   w.claudeRuns[1]!.exit();
   assert.equal(await bot.stop(), 0);
 });

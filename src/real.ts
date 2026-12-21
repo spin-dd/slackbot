@@ -1,5 +1,7 @@
 // 本物の口。テストでは作れない（SLACKBOT_NO_REAL=1 のとき作ると投げる）。
 import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import { win32 } from "node:path";
 import {
   createClaude,
   createGitHub,
@@ -12,6 +14,8 @@ import {
 import type { HttpClient } from "./check.js";
 import type { ProcessTable } from "./lock.js";
 import type { StopSignals } from "./start.js";
+import { runWindowsCommand, windowsStartedAt, type WindowsCommand } from "./windows-process.js";
+import { WINDOWS_JOB_REQUEST, WINDOWS_POWERSHELL, windowsJobArgs, windowsJobRequest, writeWindowsJobInput } from "./windows-job.js";
 
 /** この環境変数が "1" のとき、本物の口を作らない。npm test が付ける。 */
 export const NO_REAL_ENV = "SLACKBOT_NO_REAL";
@@ -39,19 +43,40 @@ export function createRealClock(env: Env = process.env): Clock {
   };
 }
 
-export function createRealProcessRunner(env: Env = process.env): ProcessRunner {
+export function createRealProcessRunner(
+  env: Env = process.env,
+  platform: NodeJS.Platform = process.platform,
+): ProcessRunner {
   assertRealAllowed(env, "プロセスの呼び出し");
   return {
     run(command, args, options = {}) {
       return new Promise<RunResult>((resolve, reject) => {
-        const child = spawn(command, [...args], {
+        const windowsJob = platform === "win32" && options.processGroup === true;
+        const environment = childEnv(options.unsetEnv);
+        // Windows の npm は npm.cmd（バッチ）で、shell: false の spawn では起こせない。node で npm-cli.js を直に動かす。見つからなければ起こせないものとして投げる。
+        let program = command;
+        let programArgs: readonly string[] = args;
+        if (platform === "win32" && !windowsJob) {
+          const resolved = resolveWindowsCommand(command, args, process.execPath, existsSync, env);
+          if (resolved === undefined) {
+            reject(Object.assign(new Error(`${command} を起動できない（Windows では ${command}.cmd を shell なしで起こせず、npm-cli.js も見つからない）`), { code: "ENOENT" }));
+            return;
+          }
+          program = resolved.command;
+          programArgs = resolved.args;
+        }
+        const child = spawn(windowsJob ? WINDOWS_POWERSHELL : program, windowsJob ? windowsJobArgs : [...programArgs], {
           cwd: options.cwd,
-          env: childEnv(options.unsetEnv),
+          env: windowsJob
+            ? { ...(environment ?? process.env), [WINDOWS_JOB_REQUEST]: windowsJobRequest(command, args) }
+            : environment,
           shell: false,
           stdio: ["pipe", "pipe", "pipe"],
-          detached: options.processGroup === true,
+          detached: options.processGroup === true && !windowsJob,
+          windowsHide: platform === "win32",
         });
-        if (child.pid !== undefined) options.onSpawn?.(child.pid);
+        const requestStop = () => child.stdin.end();
+        if (child.pid !== undefined) options.onSpawn?.(child.pid, windowsJob ? requestStop : undefined);
         let stdout = "";
         let stderr = "";
         child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
@@ -61,15 +86,45 @@ export function createRealProcessRunner(env: Env = process.env): ProcessRunner {
         // 子が標準入力を読まずに終わると、書き込みが EPIPE になる。受け手が無いと node ごと落ちるので受ける。
         // EPIPE は子の側の都合なので、結果（終了コードと標準エラー）は close で返す。ほかの失敗は reject する。
         child.stdin.on("error", (error: NodeJS.ErrnoException) => {
-          if (error.code !== "EPIPE") reject(error);
+          if (error.code !== "EPIPE" && !(platform === "win32" && error.code === "EOF")) reject(error);
         });
-        child.stdin.end(options.input ?? "");
-        if (options.signal !== undefined) {
-          stopOnAbort(child, options.signal, (code) => resolve({ code: code ?? 1, stdout, stderr }), options.processGroup === true);
+        if (windowsJob) {
+          const signal = options.signal;
+          child.once("close", () => signal?.removeEventListener("abort", requestStop));
+          if (signal?.aborted) requestStop();
+          else if (!child.stdin.writableEnded) {
+            writeWindowsJobInput(child.stdin, options.input ?? "");
+            signal?.addEventListener("abort", requestStop, { once: true });
+          }
+        } else {
+          child.stdin.end(options.input ?? "");
+          if (options.signal !== undefined) {
+            stopOnAbort(child, options.signal, (code) => resolve({ code: code ?? 1, stdout, stderr }), options.processGroup === true);
+          }
         }
       });
     },
   };
+}
+
+/**
+ * Windows で起こすコマンドを決める。npm だけは npm.cmd（バッチ）なので shell なしでは起こせず、node で npm-cli.js を動かす形に直す:
+ * 環境変数 npm_execpath（npm の下で動いているとき）か、node.exe の隣の node_modules\npm\bin\npm-cli.js。見つからなければ undefined。
+ * npm 以外はそのまま返す（gh・claude・git などは .exe）。
+ */
+export function resolveWindowsCommand(
+  command: string,
+  args: readonly string[],
+  nodePath: string,
+  exists: (path: string) => boolean,
+  env: Env = process.env,
+): { command: string; args: readonly string[] } | undefined {
+  if (command !== "npm") return { command, args };
+  const candidates = [env.npm_execpath, win32.join(win32.dirname(nodePath), "node_modules", "npm", "bin", "npm-cli.js")];
+  for (const cli of candidates) {
+    if (cli !== undefined && cli.toLowerCase().endsWith(".js") && exists(cli)) return { command: nodePath, args: [cli, ...args] };
+  }
+  return undefined;
 }
 
 /** 子に渡す環境。外す変数が無ければ undefined（親の環境をそのまま渡す）。 */
@@ -205,12 +260,17 @@ export function parseEtime(text: string): number | undefined {
   return Number(d ?? 0) * 86_400 + Number(h ?? 0) * 3_600 + Number(mi) * 60 + Number(s);
 }
 
-export function createRealProcessTable(env: Env = process.env): ProcessTable {
+export function createRealProcessTable(
+  env: Env = process.env,
+  platform: NodeJS.Platform = process.platform,
+  windows: WindowsCommand = runWindowsCommand,
+): ProcessTable {
   assertRealAllowed(env, "プロセス表");
   return {
     alive: (pid) => pid > 0 && signalZero(pid),
-    groupAlive: (pgid) => pgid > 0 && signalZero(-pgid),
+    groupAlive: (pgid) => platform !== "win32" && pgid > 0 && signalZero(-pgid),
     startedAt(pid) {
+      if (platform === "win32") return windowsStartedAt(windows, pid);
       return new Promise((resolve) => {
         if (!(pid > 0)) {
           resolve(undefined);
@@ -224,6 +284,7 @@ export function createRealProcessTable(env: Env = process.env): ProcessTable {
     },
     kill(pid, sig, group) {
       if (!(pid > 0)) return;
+      if (platform === "win32" && group) return;
       try {
         process.kill(group ? -pid : pid, sig);
       } catch {

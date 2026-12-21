@@ -72,12 +72,12 @@ function urlKeys(value: unknown, path = ""): string[] {
   ]);
 }
 
-function assertMentionAndScopes(m: ReturnType<typeof manifest>, scopes: string[]): void {
+function assertManifest(m: ReturnType<typeof manifest>, scopes: string[], events: string[]): void {
   // manifest の鍵の並びをまるごと比べ、ほかの受け口（functions・outgoing_domains・function_runtime など）を足しても通らないようにする。
   assert.deepEqual(Object.keys(m.raw).sort(), ["_metadata", "display_information", "features", "oauth_config", "settings"]);
   assert.deepEqual(Object.keys(obj(m.raw["oauth_config"], "oauth_config")), ["scopes"], "oauth_config は bot の権限だけ");
   assert.deepEqual(Object.keys(m.settings).sort(), ["event_subscriptions", "interactivity", "org_deploy_enabled", "socket_mode_enabled", "token_rotation_enabled"]);
-  assert.deepEqual(m.events["bot_events"], ["app_mention"], "受ける知らせは app_mention だけ");
+  assert.deepEqual(m.events["bot_events"], events);
   assert.equal(m.events["user_events"], undefined, "人のイベントを受けない");
   assert.deepEqual(m.settings["interactivity"], { is_enabled: false }, "ボタンなどの操作を受けない");
   assert.deepEqual(Object.keys(m.features), ["bot_user"], "bot のほかの機能（slash コマンドなど）を持たない");
@@ -97,11 +97,11 @@ test("D1-1: .env.example（PC の形とクラウドの形）は欄の名前が�
   }
 });
 
-test("D1-2: PC の形の manifest は Socket Mode で app_mention を受け、bot の権限は 4 つと会話の履歴を読む 2 つだけである", () => {
+test("D1-2: PC の形の manifest は Socket Mode で app_mention・message.channels・message.groups を受け、bot の権限は 4 つと会話の履歴を読む 2 つだけである", () => {
   const m = manifest(PC_MANIFEST);
   assert.equal(m.settings["socket_mode_enabled"], true, "Socket Mode でつなぐ");
   assert.deepEqual(urlKeys(m.raw), [], "送信先の URL を持たない（どこにも URL の鍵が無い）");
-  assertMentionAndScopes(m, PC_BOT_SCOPES);
+  assertManifest(m, PC_BOT_SCOPES, ["app_mention", "message.channels", "message.groups"]);
 });
 
 test("D1-11: クラウドの形の manifest は送信先の URL で app_mention を受け、bot の権限は 4 つだけである", () => {
@@ -109,7 +109,7 @@ test("D1-11: クラウドの形の manifest は送信先の URL で app_mention 
   assert.equal(m.settings["socket_mode_enabled"], false, "Socket Mode を使わない");
   assert.match(String(m.events["request_url"]), /^https:\/\/\S+$/, "送信先の URL（https）");
   assert.deepEqual(urlKeys(m.raw), ["settings.event_subscriptions.request_url"], "URL は Events API の送信先だけ");
-  assertMentionAndScopes(m, BOT_SCOPES);
+  assertManifest(m, BOT_SCOPES, ["app_mention"]);
   // PC の形とは別のアプリ（別の名前の bot）にする（Q-R-019）。
   const pc = manifest(PC_MANIFEST);
   assert.notEqual(m.name, pc.name);
@@ -212,7 +212,7 @@ test("D1-4: README に、用語集と同じ意味の用語の説明・Slack の�
     ["チームなら API キーかチームの契約", ["チームで使うなら、API キーかチームの契約を使う"]],
     ["月額契約のトークンを GitHub に登録するときも同じ", ["月額契約のトークン（`CLAUDE_CODE_OAUTH_TOKEN`）を GitHub に登録するときも同じ"]],
     ["伏せられるのは bot が知っている値だけ", ["結果の要約で伏せられるのは、bot が知っている値"]],
-    ["返事と続きの依頼はスレッドでメンション", ["確認事項への返事や続きの依頼は、スレッドで bot にメンションして書く", "メンションの無い発言は何も起こさない"]],
+    ["返事と続きの依頼は bot が立てた課題のスレッドでメンション（Q-S-054・Q-R-050）", ["確認事項への返事や続きの依頼は、bot が依頼から立てた課題のスレッドでは bot にメンションして書く", "そこではメンションの無い発言は何も起こさない"]],
     ["止まっている間の依頼は拾わない", ["止まっている間の依頼は拾わない", "依頼し直す"]],
     ["動いているあいだの依頼は断られる", ["同じチャンネル（クラウドの形では同じ課題）で依頼が動いているあいだの依頼は断られる", "終わってから依頼し直す"]],
     ["workflow の時間の上限は 60 分より短く", ["workflow の時間の上限は 60 分より短くする"]],
@@ -221,6 +221,10 @@ test("D1-4: README に、用語集と同じ意味の用語の説明・Slack の�
     ["報告スレッドには history の権限を足す（足していなければ課題の無いスレッド。Q-S-074）", ["報告スレッドを使うには、PC の形の Slack のアプリに `channels:history`・`groups:history` を足す", "足していなければ、報告スレッドのメンションには「課題の無いスレッド」が返る"]],
     ["親投稿は課題の URL を本文にちょうど 1 つ書く（Q-S-075）", ["報告スレッドの親投稿は、課題の URL", "本文にちょうど 1 つ書く", "blocks・添付・展開されたプレビューのリンクは数えない"]],
     ["計画の修正のあいだの文書の書き換えはハーネスの権限の設定で拒む（Q-S-075）", ["計画の修正のあいだの文書の書き換えは bot が止めない", "作業のリポジトリのハーネスの権限の設定で拒む"]],
+    ["報告スレッドではメンションの無い返信も指示になる（Q-R-053）", ["報告スレッドでは、メンションの無い返信も指示になる", "bot 宛てでないメモやほかの人への返事も指示として扱われる"]],
+    ["発言の知らせを足す（足していなければメンションの付いた返信だけ。Q-R-052）", ["PC の形の Slack のアプリに発言の知らせ `message.channels`・`message.groups` を足す", "メンションの付いた返信だけが今までどおり動く"]],
+    ["承認の言葉は 4 つで、作業の前でも後でもそれだけなら今の計画を最初から頼み、ほかの文を足すと作業の前は計画の修正・作業の後は続きの依頼（Q-R-051・Q-S-089）", ["承認の言葉は「OK」「この計画で進めて」「進めて」「お願いします」の 4 つ", "作業の前でも後でも、承認の言葉だけなら今の計画を最初から頼む", "作業の前は計画の修正の依頼に、作業の後は続きの依頼になる"]],
+    ["作業の後に確認事項へ返事をするときは、承認の言葉だけにしない（Q-S-089）", ["作業の後に確認事項へ返事をするときは、承認の言葉だけにせず言葉を足す", "今の計画を最初から頼み直す"]],
   ];
   for (const [item, phrases] of items) {
     for (const phrase of phrases) assert.ok(notes.includes(phrase), `注意「${item}」に「${phrase}」が無い`);
@@ -284,7 +288,7 @@ test("D1-8: README の注意に、実行の方法 local と cloud の違いが�
     return r;
   };
   const comment = row("コメントを許す決まりの効き方");
-  assert.ok(comment[LOCAL]!.includes("課題へのコメント（`gh` での書き込み）を許している必要がある"));
+  assert.ok(comment[LOCAL]!.includes("`manual` では `gh` の書き込みをハーネスで許可する"));
   for (const col of [APP, NOAPP]) {
     assert.ok(comment[col]!.includes("「許す」の決まりが効かない"));
     assert.ok(comment[col]!.includes("クラウドのセッションの GitHub へのつなぎ方で決まる"));
@@ -317,4 +321,30 @@ test("D1-7: README に npm install -g と npx の手順と前提が書いてあ�
   assert.ok(install.includes("npm install -g github:spin-dd/slackbot#<タグ>"));
   assert.ok(install.includes("npx github:spin-dd/slackbot"));
   for (const pre of ["Node.js", "git", "PC の形では `gh`"]) assert.ok(install.includes(pre), `前提 ${pre} が無い`);
+});
+
+test("D1-12: docs/INSTALL.md に、PC の形とクラウドの形の手順ごとのコマンドと期待する結果・利用者が操作する段階・`check --offline` の診断があり、README と AGENTS.md から辿れる", () => {
+  const guide = read("docs/INSTALL.md");
+  // 手順ごとに、走らせるコマンドとその結果の文（同じ手順の中）。
+  const forms: [string, string[]][] = [
+    ["## PC の形", ["spin-slackbot init", "作成または既存ファイルの保持が表示されます", "spin-slackbot check --offline", "終了コード 0 を確認します", "spin-slackbot start", "Slack に接続し、依頼を待機します", "gh auth login", "claude auth login", "`SLACK_BOT_TOKEN`"]],
+    ["## クラウドの形", ["spin-slackbot init --cloud", "作成または既存ファイルの保持が表示されれば次に進みます", "spin-slackbot check --cloud --offline", "終了コード 0 を確認します", "spin-slackbot cloud deploy", "表示された受付 URL", "wrangler login", "`GITHUB_TOKEN`"]],
+  ];
+  for (const [heading, needles] of forms) {
+    const text = section(guide, heading);
+    for (const needle of needles) assert.ok(text.includes(needle), `${heading} に ${needle} が無い`);
+    assert.ok(text.includes("```sh"), `${heading} に走らせるコマンドのコードブロックが無い`);
+    assert.ok(text.includes("**人に頼む**"), `${heading} に利用者が操作する段階（人に頼む）が無い`);
+  }
+  assert.ok(read("README.md").includes("(docs/INSTALL.md)"), "README から辿れる");
+  assert.ok(read("AGENTS.md").includes("(docs/INSTALL.md)"), "AGENTS.md から辿れる");
+});
+
+test("D1-13: README の注意に、作業のリポジトリに CLAUDE.md があると AGENTS.md が読まれないことと、CLAUDE.md に @AGENTS.md を書いて読み込む案内がある", () => {
+  const notes = section(read("README.md"), "## 注意");
+  const item = notes.split("\n").find((l) => l.startsWith("- ") && l.includes("`CLAUDE.md`"));
+  assert.ok(item !== undefined, "注意に CLAUDE.md の項目が無い");
+  assert.ok(item.includes("`AGENTS.md` は読まれない"), "AGENTS.md が読まれないこと");
+  assert.ok(item.includes("`@AGENTS.md`"), "@AGENTS.md を書いて読み込む案内");
+  assert.ok(item.includes("が無いときだけ `AGENTS.md` を読む"), "既定では CLAUDE.md が無いときだけ AGENTS.md を読むという条件");
 });

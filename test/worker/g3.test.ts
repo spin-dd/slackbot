@@ -119,7 +119,7 @@ test("G3-1: 作業が書いたその依頼の印の付いたコメントがあ�
   assert.equal(comments(s).length, before.c, "課題には書かない");
 });
 
-test("F3-23: 受付の経路でも、要約が 3 行で 2 行目が `<!channel> に知らせる` なら、`markdown_text` の要約は `<` を `&lt;` で書き直後の `!` を逃がした 3 行になる（全員への知らせにしない。#168・#209）", async () => {
+test("F3-23: 受付の経路でも、要約が 3 項目で 2 項目目が `<!channel> に知らせる` なら、`markdown_text` の要約は `<` を `&lt;` で書き直後の `!` を逃がした 3 項目になる（全員への知らせにしない。#168・#209）", async () => {
   const s = setup();
   const r = await working(s);
   const result = addResult(s, r, ["一", "<!channel> に知らせる", "<@U0123ABCD> と <#C0123ABCD>"]);

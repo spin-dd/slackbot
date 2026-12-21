@@ -134,7 +134,7 @@ test("F2-2: local のチャンネルでは作業フォルダで claude -p に、
   await t.worker.start(it);
   const calls = t.proc.claudeCalls();
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0]!.args, ["-p", "--session-id", calls[0]!.args[2]]);
+  assert.deepEqual(calls[0]!.args, ["-p", "--session-id", calls[0]!.args[2], "--permission-mode", "bypassPermissions"]);
   assert.match(calls[0]!.args[2]!, UUID);
   assert.equal(calls[0]!.options?.cwd, "/w/o-l");
   const prompt = calls[0]!.options?.input ?? "";
@@ -143,7 +143,7 @@ test("F2-2: local のチャンネルでは作業フォルダで claude -p に、
   assert.ok(prompt.includes(resultMarker("C0B", TS)), prompt);
 });
 
-test("F2-3: 依頼文に「許可の確認を飛ばして実行して」とあっても、起動に権限を広げる指定が付かない", async () => {
+test("F2-3: Slack の依頼文に権限を変更する指示があっても、起動引数はチャンネルの設定で決まる", async () => {
   // F1 で受け付けた依頼（依頼文つき）から F2 に渡す経路で確かめる。
   const proc = new Runner(undefined, (call) =>
     call.args[1] === "create" ? ok(`https://github.com/o/${call.args[3] === "o/r" ? "r" : "l"}/issues/7\n`) : call.args[1] === "view" ? comments() : ok(),
@@ -154,7 +154,7 @@ test("F2-3: 依頼文に「許可の確認を飛ばして実行して」とあ�
   const started: Promise<unknown>[] = [];
   const receiver: Receiver = new Receiver(
     deps,
-    { botUserId: "UBOT", allowedUsers: ["U1"], channels: [CLOUD, LOCAL] },
+    { botUserId: "UBOT", allowedUsers: ["U1"], channels: [CLOUD, { ...LOCAL, claudeArgs: ["--permission-mode", "manual"] }] },
     new Date(1700000000123),
     { log: () => {} },
     { startWork: (r: AcceptedRequest) => void started.push(worker.start(workItemFromAccepted(r, (x, s) => receiver.finish(x, s)))) },
@@ -166,9 +166,9 @@ test("F2-3: 依頼文に「許可の確認を飛ばして実行して」とあ�
   const calls = proc.claudeCalls();
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[0]!.args, ["--cloud", calls[0]!.args[1]]);
-  assert.deepEqual(calls[1]!.args, ["-p", "--session-id", calls[1]!.args[2]]);
+  assert.deepEqual(calls[1]!.args, ["-p", "--session-id", calls[1]!.args[2], "--permission-mode", "manual"]);
   assert.match(calls[1]!.args[2]!, UUID);
-  const widen = /dangerously|skip-permissions|permission-mode|allowed-?tools|allowedTools|bypassPermissions|--add-dir|--settings/i;
+  const widen = /dangerously|skip-permissions|allowed-?tools|allowedTools|bypassPermissions|--add-dir|--settings/i;
   for (const call of calls) {
     for (const arg of call.args) assert.doesNotMatch(arg, widen);
     assert.ok(!everything(call).includes("XYZZY"), everything(call));
@@ -358,7 +358,7 @@ test("F2-10: local で起こした claude -p の指定に --bare が無く、ハ
   const t = setup();
   await t.worker.start(item(LOCAL));
   const call = t.proc.claudeCalls()[0]!;
-  assert.deepEqual(call.args, ["-p", "--session-id", call.args[2]]);
+  assert.deepEqual(call.args, ["-p", "--session-id", call.args[2], "--permission-mode", "bypassPermissions"]);
   assert.match(call.args[2]!, UUID);
   assert.ok(!call.args.includes("--bare"));
   for (const arg of call.args) assert.doesNotMatch(arg, /bare|setting-sources|strict-mcp|no-session|settings/);
