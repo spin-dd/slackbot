@@ -84,4 +84,9 @@ Issue #262 の表（原文は Issue 本文と `docs/v1/spec/cli.md` の D1 の�
 
 ## 関門の進捗（再開点）
 
-- 実装中。
+- 実装のコミット: `063ec21843709a38ed253964ec1f341f8bf36d22`。`npm run verify`（run-serial.py 越し）緑（tests 823・pass 819・fail 0・skipped 4）。
+- 周の在り処・base は上のとおり。割り目: 割らない（cruise の周）。
+- 1 パス目（HEAD `063ec21843709a38ed253964ec1f341f8bf36d22` を両方に渡す）:
+  - Verifier 1: 報告 `/tmp/262/gate-262-verifier-1-20261221T073500Z.md`
+  - /code-review 1: 報告 `/tmp/262/gate-262-code-review-1-20261221T073500Z.md`
+- 1 パス目の指摘対応の起点 SHA: `063ec21843709a38ed253964ec1f341f8bf36d22`
