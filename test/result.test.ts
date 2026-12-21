@@ -533,7 +533,7 @@ test("F3-32: 課題を立てたときの返信が届いていなければ、1 �
   assert.equal(resultReplyText(resultHeadline(URL1, ISSUE), []), `**作業結果** · [GitHub の結果コメント](${URL1}) · [課題 #7](${ISSUE.url})`);
 });
 
-test("F3-23: 要約が 3 行で 2 行目が `<!channel> に知らせる` なら、3 行に分け、`<!channel>` を Slack の知らせの書き方にしない", async () => {
+test("F3-23: 要約が 3 項目で 2 項目目が `<!channel> に知らせる` なら、3 項目に分け、`<!channel>` を Slack の知らせの書き方にしない", async () => {
   const { slack, returner } = setup(() => commentsOut([{ body: withMark("一", "<!channel> に知らせる", "三"), url: URL1 }]));
   await returner.poll(makeItem());
   const text = slack.posted[0]!.text;
