@@ -145,4 +145,6 @@ CI（`.github/workflows/ci.yml`）も同じ形で回す: PR と main への push
 - デプロイは無い。GitHub Actions は verify を回す CI（`.github/workflows/ci.yml`）だけで、デプロイ・公開・外への送信はしない。
 - **main へのマージは配布にあたる**——タグ無しの `npx github:spin-dd/slackbot` は既定ブランチ（main）を取るので、マージした中身がそのまま届く。
   タグで入れる `npm install -g github:spin-dd/slackbot#<タグ>` には、タグを打つまで届かない。
+- **main へのマージは cruise の設定に従う**——dev-loop の cruise で回す周の PR は、台帳の線（親 Issue の `cruise:` の行の `マージ`）と台帳の `user_ops` のとおりにマージする。
+  線が `関門を通ればマージ` で `user_ops` に `gh pr merge` が無ければ、関門を通った PR を cruise がマージする。`user_ops` にあれば、利用者が打つ。
 - 版はタグで固定する（要求「入れ方とコマンド」）。`package.json` の `version` は PR ごとには上げない。
