@@ -124,11 +124,24 @@ export type ReportThreadsPort = Pick<ReportThreadIndex, "find" | "findByIssue" |
 /** 報告スレッドで、作業の前に承認とする言葉（指示文がこのどれかだけなら承認。Q-R-051）。 */
 export const APPROVAL_WORDS: readonly string[] = ["OK", "この計画で進めて", "進めて", "お願いします"];
 
-/** 承認の言葉と比べる前に、前後から除く空白と句読点（Q-R-051・F8 の入出力）。 */
-const APPROVAL_EDGES = /^[\s。、.,!?]+|[\s。、.,!?]+$/gu;
+/** 承認の言葉と比べる前に、前後から除く空白と句読点（Q-R-051・Q-S-085・F8 の入出力）。 */
+const APPROVAL_EDGE = /^[\s。、.,!?]$/u;
+
+/**
+ * 前後から除いてよい 1 字か。NFKC で上の 6 字（か空白）のどれか 1 字だけになる文字に限る（全角の `！` など）。
+ * NFKC で 2 字以上になる文字（`…`→`...`・`‼`→`!!`）は除かない（Q-S-085）——だから NFKC の前に 1 字ずつ見る。
+ */
+function isApprovalEdge(ch: string): boolean {
+  return APPROVAL_EDGE.test(ch.normalize("NFKC"));
+}
 
 function approvalKey(text: string): string {
-  return text.normalize("NFKC").replace(APPROVAL_EDGES, "").toLowerCase();
+  const chars = [...text];
+  let start = 0;
+  let end = chars.length;
+  while (start < end && isApprovalEdge(chars[start]!)) start++;
+  while (end > start && isApprovalEdge(chars[end - 1]!)) end--;
+  return chars.slice(start, end).join("").normalize("NFKC").toLowerCase();
 }
 
 /**

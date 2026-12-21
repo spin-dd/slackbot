@@ -1300,6 +1300,27 @@ test("F8-43: 承認の言葉は「OK」「この計画で進めて」「進め�
   }
 });
 
+test("F8-92: 作業の前にメンションせずに「ok?」と返信すると、大文字小文字を区別せず末尾の ? を除いて比べるので、承認として受け付ける", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "ok?")), "承認を書いた");
+  assert.equal(t.started.at(-1)?.report?.kind, "承認");
+});
+
+test("F8-94: 作業の前にメンションせずに「OK…」と返信すると、NFKC で 2 字以上になる … は除かないので、承認とせず計画の修正の依頼として受け付ける", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "OK…")), "計画の修正を書いた");
+  assert.equal(t.started.at(-1)?.report?.kind, "計画の修正");
+});
+
+test("F8-94: NFKC で 2 字以上になる文字（…・‼）は前後から除かず、NFKC で 1 字の句読点になる全角の文字だけを除く", () => {
+  for (const text of ["OK…", "OK‼", "…OK", "‼OK", "この計画で進めて…", "OK!‼"]) {
+    assert.equal(isApproval(text), false, text);
+  }
+  for (const text of ["ＯＫ！", "ＯＫ？", "ＯＫ．", "ＯＫ，", "！ＯＫ", "OK!!", "OK..."]) {
+    assert.equal(isApproval(text), true, text);
+  }
+});
+
 test("F8-44: 作業の前にメンションせずに「OK、ただしテストも足して」と返信すると、承認とせず計画の修正の依頼として受け付ける", async () => {
   const t = await reportThread();
   assert.equal(await t.receiver.handleMention(reply(THREAD_A, "OK、ただしテストも足して")), "計画の修正を書いた");

@@ -747,9 +747,7 @@ test("F7-22: 続きの依頼を課題に書いている途中に Ctrl-C で止�
   assert.equal(abortedComments(w, "octo/one", 1).length, before.comments + 1);
 });
 
-// Q-D-108（確認中）: 仕様は読む途中の指示を名指していない。推奨 A は、続きの依頼を課題に書いている途中で止めたとき（F7-22）と同じ形。
-// 回答が仕様に入って番号が振られたら、名前をその番号に付け替える。
-test("Q-D-108: 紐づいていない報告スレッドの最初の指示で親投稿を読む間に Ctrl-C で止め、3 秒後に読み終えると、計画の修正のコメントが付くまで待ってから止まり、スレッドと課題に「打ち切った」が 1 回ずつ（#229）", async (t) => {
+test("F8-93: 紐づいていない報告スレッドの最初の指示で親投稿を読む間に Ctrl-C で止め、3 秒後に読み終えると、スレッドを課題に紐づけ、計画の修正のコメントが付くまで待ってから止まり、スレッドと課題に「打ち切った」が 1 回ずつ（Q-D-108・#229）", async (t) => {
   const { w, bot } = await startRunning(t);
   // 定期処理が書いた親投稿（課題 #5 へのリンクが 1 つ）のスレッド。今の計画は課題の本文。
   w.parentTexts.set(`${A}:${ts(1)}`, "毎朝の点検 https://github.com/octo/one/issues/5");
@@ -775,6 +773,12 @@ test("Q-D-108: 紐づいていない報告スレッドの最初の指示で親�
   assert.equal(w.claudeRuns.length, 0, "対応を頼まない（指示は打ち切った）");
   assert.equal(abortedPosts(w, A, 1).length, 1, "止まる前にスレッドに 1 回書く");
   assert.equal(abortedComments(w, "octo/one", 5).length, 1, "止まる前に課題に 1 回書く");
+  const bound = JSON.parse(readFileSync(join(w.dir, "report-threads.json"), "utf8")) as { channel: string; ts: string; repo: string; issue: { number: number } }[];
+  assert.deepEqual(
+    bound.map((b) => [b.channel, b.ts, b.repo, b.issue.number]),
+    [[A, ts(1), "octo/one", 5]],
+    "スレッドを課題 #5 に紐づけた",
+  );
   assert.doesNotMatch(bot.output(), /待っても終わらないので/);
   // 指示は終わりの状態（打ち切った）: 次の起動でも書き直さない。
   const again = w.bot();
