@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { EXIT_FAILURE, EXIT_USAGE, USAGE, installedNpmPrefix, main } from "../src/cli.js";
 import type { ProcessRunner } from "../src/deps.js";
+import { createRealStopSignals } from "../src/real.js";
 import type { StopSignals } from "../src/start.js";
 import { FakeProcessRunner } from "./fakes.js";
 
@@ -31,7 +32,10 @@ function updateIo() {
   return { out, io: { stdout: (t: string) => (out.stdout += t), stderr: (t: string) => (out.stderr += t) } };
 }
 
-/** 設定のフォルダに置いた物（ファイルの名前と中身）を、変わったかを比べるために写す。 */
+/**
+ * 設定のフォルダと常駐の設定（macOS の LaunchAgents の plist。service.ts）を置いた一時のホームと、その中の全部（名前と中身）を写す口。
+ * update が成功・失敗・止められたのどれでも、ホームの下を 1 つも変えないことを比べる（C6-2・C6-7・C6-12・C6-13）。
+ */
 function configHome(t: { after(fn: () => void): void }) {
   const home = mkdtempSync(join(tmpdir(), "slackbot-update-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
@@ -40,7 +44,9 @@ function configHome(t: { after(fn: () => void): void }) {
   writeFileSync(join(dir, ".env"), "SLACK_BOT_TOKEN=xoxb-dummy\n");
   writeFileSync(join(dir, "channels.yml"), "allowed_users: [U1]\n");
   writeFileSync(join(dir, "cloud", ".env"), "X=1\n");
-  const snapshot = () => readdirSync(dir, { recursive: true, withFileTypes: true }).map((e) => `${e.parentPath}/${e.name}:${e.isFile() ? readFileSync(join(e.parentPath, e.name), "utf8") : ""}`).sort();
+  mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
+  writeFileSync(join(home, "Library", "LaunchAgents", "dev.spin.slackbot.plist"), "<plist>常駐の設定</plist>\n");
+  const snapshot = () => readdirSync(home, { recursive: true, withFileTypes: true }).map((e) => `${e.parentPath}/${e.name}:${e.isFile() ? readFileSync(join(e.parentPath, e.name), "utf8") : ""}`).sort();
   return { home, snapshot };
 }
 
@@ -54,7 +60,7 @@ test("C6-1: update は指定した公開タグを npm のグローバルの置�
   assert.equal(out.stderr, "");
 });
 
-test("C6-2: update が成功しても、設定のフォルダの中身は変わらない", async (t) => {
+test("C6-2: update が成功しても、設定のフォルダの中身と常駐の設定は変わらない", async (t) => {
   const { home, snapshot } = configHome(t);
   const before = snapshot();
   const proc = new FakeProcessRunner();
@@ -213,6 +219,41 @@ test("C6-13: 止める知らせを受けたとき npm が 0 で終わってし�
   assert.notEqual(code, 0);
   assert.match(out.stderr, /入れ直せたかは分かりません/);
   assert.equal(out.stdout, "");
+});
+
+test("C6-13: 止める知らせを受けた後に npm の呼び出しが投げても、入れ直せたか分からないことを知らせて 0 以外で終わる", async () => {
+  let stopSignal: ((signal: "SIGINT" | "SIGTERM" | "SIGHUP") => void) | undefined;
+  const proc: ProcessRunner = {
+    run: async () => {
+      stopSignal?.("SIGHUP");
+      throw Object.assign(new Error("spawn npm EIO"), { code: "EIO" });
+    },
+  };
+  const { out, io } = updateIo();
+  const code = await main(["update", "v0.2.0"], io, { update: { proc, prefix: "/custom/npm", signals: (h) => ((stopSignal = h), () => {}) } });
+  assert.notEqual(code, 0);
+  assert.match(out.stderr, /入れ直せたかは分かりません/);
+  assert.doesNotMatch(out.stderr, /PATH/);
+  assert.equal(out.stdout, "");
+});
+
+test("C6-13: 本物の止める知らせの口（createRealStopSignals）でも、npm の終わる前の SIGINT で成功として終えず、受け手を外す", async () => {
+  const before = process.listenerCount("SIGINT");
+  const proc: ProcessRunner = {
+    run: (_command, _args, options) =>
+      new Promise((resolve) => {
+        options?.signal?.addEventListener("abort", () => resolve({ code: 1, stdout: "", stderr: "" }));
+        assert.equal(process.listenerCount("SIGINT"), before + 1);
+        // 端末の Ctrl-C が届いたのと同じに、このプロセスの SIGINT の受け手を呼ぶ（プロセスは落とさない）。
+        process.emit("SIGINT");
+      }),
+  };
+  const { out, io } = updateIo();
+  const code = await main(["update", "v0.2.0"], io, { update: { proc, prefix: "/custom/npm", signals: createRealStopSignals({}) } });
+  assert.notEqual(code, 0);
+  assert.match(out.stderr, /もう一度 spin-slackbot update v0\.2\.0 を実行/);
+  assert.equal(out.stdout, "");
+  assert.equal(process.listenerCount("SIGINT"), before);
 });
 
 test("update は追加引数があるとき npm を実行しない", async () => {
