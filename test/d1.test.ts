@@ -330,6 +330,14 @@ test("D1-12: docs/INSTALL.md に、PC の形とクラウドの形の手順ごと
     for (const needle of needles) assert.ok(text.includes(needle), `${heading} に ${needle} が無い`);
     assert.ok(text.includes("```sh"), `${heading} に走らせるコマンドのコードブロックが無い`);
     assert.ok(text.includes("**人に頼む**"), `${heading} に利用者が操作する段階（人に頼む）が無い`);
+    // 走らせるコマンドのある手順ごとに、コードブロックの直後の段落に期待する結果（表示・確認）の文がある。
+    const steps = text.split(/^(?=\d+\. )/m).filter((st) => /^\d+\. /.test(st) && st.includes("```sh"));
+    assert.ok(steps.length >= 2, `${heading} にコマンドのある手順が 2 つ以上ある`);
+    for (const st of steps) {
+      const after = st.slice(st.lastIndexOf("```") + 3).trim();
+      const result = after.split(/\n\s*\n/)[0] ?? "";
+      assert.ok(/表示|確認/.test(result), `${heading} の手順「${st.slice(0, 30)}…」にコマンドの直後の期待する結果（表示・確認）が無い`);
+    }
   }
   assert.ok(read("README.md").includes("(docs/INSTALL.md)"), "README から辿れる");
   assert.ok(read("AGENTS.md").includes("(docs/INSTALL.md)"), "AGENTS.md から辿れる");
