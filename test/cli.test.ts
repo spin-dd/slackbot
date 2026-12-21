@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { EXIT_FAILURE, EXIT_USAGE, USAGE, installedNpmPrefix, main } from "../src/cli.js";
 import type { ProcessRunner } from "../src/deps.js";
 import { createRealStopSignals } from "../src/real.js";
+import { SERVICE_LABEL } from "../src/service.js";
 import type { StopSignals } from "../src/start.js";
 import { FakeProcessRunner } from "./fakes.js";
 
@@ -45,7 +46,7 @@ function configHome(t: { after(fn: () => void): void }) {
   writeFileSync(join(dir, "channels.yml"), "allowed_users: [U1]\n");
   writeFileSync(join(dir, "cloud", ".env"), "X=1\n");
   mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
-  writeFileSync(join(home, "Library", "LaunchAgents", "dev.spin.slackbot.plist"), "<plist>常駐の設定</plist>\n");
+  writeFileSync(join(home, "Library", "LaunchAgents", `${SERVICE_LABEL}.plist`), "<plist>常駐の設定</plist>\n");
   const snapshot = () => readdirSync(home, { recursive: true, withFileTypes: true }).map((e) => `${e.parentPath}/${e.name}:${e.isFile() ? readFileSync(join(e.parentPath, e.name), "utf8") : ""}`).sort();
   return { home, snapshot };
 }
@@ -177,7 +178,7 @@ test("C6-12: 同じタグで続けて 2 回走らせても、どちらも同じ 
   assert.deepEqual(snapshot(), before);
 });
 
-test("C6-13: npm が終わる前に止める知らせを受けたら、入れ直せたか分からないことともう一度の実行を知らせて 0 以外で終わり、設定は変わらない", async (t) => {
+test("C6-13: npm が終わる前に止める知らせを受けたら、入れ直せたか分からないことともう一度の実行を知らせて 0 以外で終わり、設定は変わらない", { timeout: 5000 }, async (t) => {
   const { home, snapshot } = configHome(t);
   const before = snapshot();
   let stopSignal: ((signal: "SIGINT" | "SIGTERM" | "SIGHUP") => void) | undefined;
@@ -221,7 +222,7 @@ test("C6-13: 止める知らせを受けたとき npm が 0 で終わってし�
   assert.equal(out.stdout, "");
 });
 
-test("C6-13: 止める知らせを受けた後に npm の呼び出しが投げても、入れ直せたか分からないことを知らせて 0 以外で終わる", async () => {
+test("C6-13: 止める知らせを受けた後に npm の呼び出しが投げても、入れ直せたか分からないことを知らせて 0 以外で終わる", { timeout: 5000 }, async () => {
   let stopSignal: ((signal: "SIGINT" | "SIGTERM" | "SIGHUP") => void) | undefined;
   const proc: ProcessRunner = {
     run: async () => {
@@ -237,15 +238,20 @@ test("C6-13: 止める知らせを受けた後に npm の呼び出しが投げ�
   assert.equal(out.stdout, "");
 });
 
-test("C6-13: 本物の止める知らせの口（createRealStopSignals）でも、npm の終わる前の SIGINT で成功として終えず、受け手を外す", async () => {
-  const before = process.listenerCount("SIGINT");
+test("C6-13: 本物の止める知らせの口（createRealStopSignals）でも、npm の終わる前の SIGINT で成功として終えず、3 つの受け手を外す", { timeout: 5000 }, async () => {
+  const names = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  const counts = () => names.map((n) => process.listenerCount(n));
+  const before = counts();
+  const beforeInt = process.listeners("SIGINT");
   const proc: ProcessRunner = {
     run: (_command, _args, options) =>
       new Promise((resolve) => {
         options?.signal?.addEventListener("abort", () => resolve({ code: 1, stdout: "", stderr: "" }));
-        assert.equal(process.listenerCount("SIGINT"), before + 1);
-        // 端末の Ctrl-C が届いたのと同じに、このプロセスの SIGINT の受け手を呼ぶ（プロセスは落とさない）。
-        process.emit("SIGINT");
+        assert.deepEqual(counts(), before.map((n) => n + 1));
+        // 端末の Ctrl-C が届いたのと同じに、update が足した SIGINT の受け手だけを呼ぶ（プロセスは落とさず、test runner の受け手は呼ばない）。
+        const added = process.listeners("SIGINT").filter((l) => !beforeInt.includes(l));
+        assert.equal(added.length, 1);
+        (added[0] as () => void)();
       }),
   };
   const { out, io } = updateIo();
@@ -253,7 +259,36 @@ test("C6-13: 本物の止める知らせの口（createRealStopSignals）でも�
   assert.notEqual(code, 0);
   assert.match(out.stderr, /もう一度 spin-slackbot update v0\.2\.0 を実行/);
   assert.equal(out.stdout, "");
-  assert.equal(process.listenerCount("SIGINT"), before);
+  assert.deepEqual(counts(), before);
+});
+
+/** 受け手を外した回数を数える止める知らせの口（成功・失敗・例外の経路でも外すことを見る）。 */
+function countingSignals() {
+  const state = { unsubscribed: 0 };
+  const signals: StopSignals = () => () => {
+    state.unsubscribed += 1;
+  };
+  return { state, signals };
+}
+
+test("C6-1: 成功したときも、止める知らせの受け手を外す", async () => {
+  const { state, signals } = countingSignals();
+  assert.equal(await main(["update", "v0.2.0"], updateIo().io, { update: { proc: new FakeProcessRunner(), prefix: "/custom/npm", signals } }), 0);
+  assert.equal(state.unsubscribed, 1);
+});
+
+test("C6-7: npm が 0 以外で終わったときも、止める知らせの受け手を外す", async () => {
+  const { state, signals } = countingSignals();
+  const proc = new FakeProcessRunner(() => ({ code: 1, stdout: "", stderr: "" }));
+  assert.equal(await main(["update", "v9.9.9"], updateIo().io, { update: { proc, prefix: "/custom/npm", signals } }), EXIT_FAILURE);
+  assert.equal(state.unsubscribed, 1);
+});
+
+test("C6-8: npm の呼び出しが投げたときも、止める知らせの受け手を外す", async () => {
+  const { state, signals } = countingSignals();
+  const proc: ProcessRunner = { run: async () => { throw Object.assign(new Error("spawn npm ENOENT"), { code: "ENOENT" }); } };
+  assert.equal(await main(["update", "v0.2.0"], updateIo().io, { update: { proc, prefix: "/custom/npm", signals } }), EXIT_FAILURE);
+  assert.equal(state.unsubscribed, 1);
 });
 
 test("update は追加引数があるとき npm を実行しない", async () => {
