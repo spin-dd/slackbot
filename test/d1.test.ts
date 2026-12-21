@@ -318,3 +318,29 @@ test("D1-7: README に npm install -g と npx の手順と前提が書いてあ�
   assert.ok(install.includes("npx github:spin-dd/slackbot"));
   for (const pre of ["Node.js", "git", "PC の形では `gh`"]) assert.ok(install.includes(pre), `前提 ${pre} が無い`);
 });
+
+test("D1-12: docs/INSTALL.md に、PC の形とクラウドの形の手順ごとのコマンドと期待する結果・利用者が操作する段階・`check --offline` の診断があり、README と AGENTS.md から辿れる", () => {
+  const guide = read("docs/INSTALL.md");
+  // 手順ごとに、走らせるコマンドとその結果の文（同じ手順の中）。
+  const forms: [string, string[]][] = [
+    ["## PC の形", ["spin-slackbot init", "作成または既存ファイルの保持が表示されます", "spin-slackbot check --offline", "終了コード 0 を確認します", "spin-slackbot start", "Slack に接続し、依頼を待機します", "gh auth login", "claude auth login", "`SLACK_BOT_TOKEN`"]],
+    ["## クラウドの形", ["spin-slackbot init --cloud", "作成または既存ファイルの保持が表示されれば次に進みます", "spin-slackbot check --cloud --offline", "終了コード 0 を確認します", "spin-slackbot cloud deploy", "表示された受付 URL", "wrangler login", "`GITHUB_TOKEN`"]],
+  ];
+  for (const [heading, needles] of forms) {
+    const text = section(guide, heading);
+    for (const needle of needles) assert.ok(text.includes(needle), `${heading} に ${needle} が無い`);
+    assert.ok(text.includes("```sh"), `${heading} に走らせるコマンドのコードブロックが無い`);
+    assert.ok(text.includes("**人に頼む**"), `${heading} に利用者が操作する段階（人に頼む）が無い`);
+  }
+  assert.ok(read("README.md").includes("(docs/INSTALL.md)"), "README から辿れる");
+  assert.ok(read("AGENTS.md").includes("(docs/INSTALL.md)"), "AGENTS.md から辿れる");
+});
+
+test("D1-13: README の注意に、作業のリポジトリに CLAUDE.md があると AGENTS.md が読まれないことと、CLAUDE.md に @AGENTS.md を書いて読み込む案内がある", () => {
+  const notes = section(read("README.md"), "## 注意");
+  const item = notes.split("\n").find((l) => l.startsWith("- ") && l.includes("`CLAUDE.md`"));
+  assert.ok(item !== undefined, "注意に CLAUDE.md の項目が無い");
+  assert.ok(item.includes("`AGENTS.md` は読まれない"), "AGENTS.md が読まれないこと");
+  assert.ok(item.includes("`@AGENTS.md`"), "@AGENTS.md を書いて読み込む案内");
+  assert.ok(item.includes("が無いときだけ `AGENTS.md` を読む"), "既定では CLAUDE.md が無いときだけ AGENTS.md を読むという条件");
+});
