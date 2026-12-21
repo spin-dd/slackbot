@@ -197,8 +197,29 @@ export function mentionFromEnvelope(envelope: Record<string, unknown>): MentionE
 }
 
 /**
+ * Socket Mode の envelope から発言の知らせ（message.channels・message.groups）を写す（F8・Issue #225）。message でなければ undefined。
+ * 振り分け（スレッドの中か・許可リストか・種類）は受付（src/accept.ts）が決める。ここは形を写すだけ。
+ */
+export function messageFromEnvelope(envelope: Record<string, unknown>): MentionEvent | undefined {
+  const payload = envelope.payload as Record<string, unknown> | undefined;
+  const event = payload?.event as Record<string, unknown> | undefined;
+  if (event === undefined || event === null || event.type !== "message") return undefined;
+  if (event.channel_type !== "channel" && event.channel_type !== "group") return undefined;
+  const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+  return {
+    channel: str(event.channel),
+    user: str(event.user),
+    text: str(event.text),
+    ts: str(event.ts) ?? "",
+    threadTs: str(event.thread_ts),
+    via: "message",
+    subtype: str(event.subtype),
+  };
+}
+
+/**
  * Socket Mode の接続。apps.connections.open（アプリのトークン）で URL を取り、WebSocket を開き、hello でつながったとする。
- * events_api は envelope_id を送り返して受け取りを知らせ、app_mention なら onMention に渡す。
+ * events_api は envelope_id を送り返して受け取りを知らせ、app_mention と発言の知らせ（公開・非公開のチャンネル）なら onMention に渡す。
  * disconnect・閉じた・誤りのときは、待ち（1 秒から倍にして 30 秒まで）を置いてつなぎ直す。close を呼ぶまで続ける。
  */
 export class SocketMode {
@@ -350,8 +371,8 @@ export class SocketMode {
       }
     }
     if (envelope.type !== "events_api") return;
-    const mention = mentionFromEnvelope(envelope);
-    if (mention !== undefined) this.onMention(mention);
+    const event = mentionFromEnvelope(envelope) ?? messageFromEnvelope(envelope);
+    if (event !== undefined) this.onMention(event);
   }
 
   /** つなぎ直す。待ちは 1 秒から倍にして 30 秒まで。close されたら止める。 */

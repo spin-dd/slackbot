@@ -231,26 +231,13 @@ export class ReportThreadIndex {
   }
 
   /**
-   * 作業の後に進めて保存する（承認で Claude Code を起動する直前）。紐づいていなければ何もしない。
-   * 起動できなかったと分かったら launchFailed で作業の前に戻す——起動できたかは claude -p が終わるまで分からないので、
-   * 実行中に bot が落ちても作業の後が残るよう、起動の前に進めておく（F8 の状態遷移: 作業の後は起動できた後で、その後は戻らない）。
+   * 作業の後に進めて保存する（承認で Claude Code を起動する処理を始めるとき）。紐づいていなければ何もしない。
+   * 作業の後は起動しようとした後で、起動できたか・止まり方・結果のコメントの有無では戻さない（F8 の状態遷移・Q-S-089）。
    */
   startWork(channel: string, ts: string): void {
     const e = this.entry(channel, ts);
     if (e === undefined || e.phase === "作業の後") return;
     e.phase = "作業の後";
-    this.save();
-  }
-
-  /**
-   * 承認が Claude Code を起動できなかった（`失敗した`）とき、startWork で進めた作業の後を作業の前に戻して保存する（F8 の入出力・F8-34）。
-   * 呼ぶかは受付（`Receiver.launchFailed`）が決める——承認の後に同じスレッドの指示を受け付けていたら呼ばない。
-   * 紐づいていなければ何もしない。
-   */
-  launchFailed(channel: string, ts: string): void {
-    const e = this.entry(channel, ts);
-    if (e === undefined || e.phase === "作業の前") return;
-    e.phase = "作業の前";
     this.save();
   }
 

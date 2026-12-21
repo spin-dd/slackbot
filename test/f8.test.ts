@@ -3,8 +3,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  APPROVAL_WORDS,
   REPLIES,
   Receiver,
+  isApproval,
   approvalBody,
   followUpBody,
   type AcceptSettings,
@@ -20,7 +22,7 @@ import { PLAN_MARKER, ReportThreadIndex, hasPlanMarker, issueLinks, reportThread
 import { NOT_STOPPED_REPLY } from "../src/limit.js";
 import { ResultReturner } from "../src/result.js";
 import { SUMMARY_MARK, Worker, resultMarker, workPrompt } from "../src/work.js";
-import { createSlackWebClient, mentionFromEnvelope } from "../src/slack-real.js";
+import { createSlackWebClient, mentionFromEnvelope, messageFromEnvelope } from "../src/slack-real.js";
 import type { HttpClient, HttpRequest, HttpResponse } from "../src/check.js";
 import { ThreadIndex } from "../src/threads.js";
 import { FakeClock, FakeProcessRunner, FakeSlack } from "./fakes.js";
@@ -592,16 +594,16 @@ test("F8-3: 計画の修正の後に Claude Code が計画の目印つきの結�
   assert.equal(t.started.at(-1)?.report?.planUrl, c);
 });
 
-test("F8-4: 作業の前・今の計画が計画のコメント C のとき「この計画で進めて」を含むメンションをすると、課題に承認と C へのリンクが書かれ、「承認を受け付けた」が返り、チャンネルの作業フォルダで C に沿って対応を頼む", async () => {
+test("F8-4: 作業の前・今の計画が計画のコメント C のとき「この計画で進めて」とメンションをすると、課題に承認と C へのリンクが書かれ、「承認を受け付けた」が返り、チャンネルの作業フォルダで C に沿って対応を頼む", async () => {
   const t = await reportThread();
   const c = await revisePlan(t);
-  const event = inThread(THREAD_A, "<@UBOT> よさそう。この計画で進めてください");
+  const event = inThread(THREAD_A, "<@UBOT> この計画で進めて");
   const before = commentCalls(t).length;
   assert.equal(await t.receiver.handleMention(event), "承認を書いた");
   const comments = commentCalls(t).slice(before);
   assert.equal(comments.length, 1);
   const link = await t.slack.permalink("C0B", event.ts);
-  assert.equal(comments[0]?.options?.input, approvalBody(" よさそう。この計画で進めてください", c, link), "承認と承認した計画へのリンク");
+  assert.equal(comments[0]?.options?.input, approvalBody(" この計画で進めて", c, link), "承認と承認した計画へのリンク");
   assert.deepEqual(t.slack.posted.at(-1), { channel: "C0B", threadTs: THREAD_A, text: REPLIES.approved(N, c) });
   assert.equal(REPLIES.approved(N, c), `課題 #${N} の計画で作業を始めます <${c}>`);
   const request = t.started.at(-1) as AcceptedRequest;
@@ -620,7 +622,7 @@ test("F8-4: 作業の前・今の計画が計画のコメント C のとき「�
   assert.ok(!run?.options?.input?.includes("この計画で進めて"), "依頼文を含めない");
 });
 
-test("F8-5: 作業の前・計画のコメントが無いとき「この計画で進めて」を含むメンションをすると、課題の本文の計画を承認した計画として対応を頼む", async () => {
+test("F8-5: 作業の前・計画のコメントが無いとき「この計画で進めて」とメンションをすると、課題の本文の計画を承認した計画として対応を頼む", async () => {
   const t = await reportThread();
   t.proc.body = "本文の計画";
   t.proc.addComment(`人のコメント\n${PLAN_MARKER}`); // bot が計画のコメントと見分けていないコメントは計画にならない
@@ -644,7 +646,7 @@ test("F8-6: F8-4 の承認（今の計画は計画のコメント C）を受け�
   assert.deepEqual(t.slack.posted.at(-1), { channel: "C0B", threadTs: THREAD_A, text: REPLIES.planChanged(c) }, "今の計画（C）へのリンク");
   assert.equal(
     REPLIES.planChanged(c),
-    `承認の後に計画が変わりました。計画を確かめて、もう一度「この計画で進めて」とメンションしてください <${c}>`,
+    `承認の後に計画が変わりました。計画を確かめて、もう一度承認の言葉（「OK」など）だけを返信してください <${c}>`,
   );
   const request = t.receiver.requests().at(-1);
   assert.equal(request?.state, "断った", "`課題に書いた` から `断った` で終わる");
@@ -689,13 +691,20 @@ test("F8-7: 承認の作業が結果を返した後に「ここも直して」�
   assert.equal(request.followUpCommentUrl, commentUrl);
 });
 
-test("F8-8: 承認の作業が時間の上限で打ち切られた後に「この計画で進めて」を含むメンションをすると、作業の後なので続きの依頼として受ける", async () => {
+test("F8-8: 承認の作業が時間の上限で打ち切られ実行も止まった後・今の計画は計画のコメント C で「この計画で進めて」とメンションすると、作業の後でも承認として C に沿って最初から対応を頼む", async () => {
   const t = await reportThread();
+  const c = await revisePlan(t);
   assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
   t.receiver.finish(t.started.at(-1) as AcceptedRequest, "打ち切った");
-  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> もう一度この計画で進めて")), "続きの依頼を書いた");
-  assert.equal(t.started.at(-1)?.report, undefined);
   assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の後", "打ち切っても戻らない");
+  const event = inThread(THREAD_A, "<@UBOT> この計画で進めて");
+  assert.equal(await t.receiver.handleMention(event), "承認を書いた", "続きの依頼にならない");
+  const approvals = commentCalls(t).filter((x) => x.options?.input?.includes("承認した計画: "));
+  assert.equal(approvals.length, 2, "課題に承認のコメントが付く");
+  assert.equal(approvals.at(-1)?.options?.input, approvalBody(" この計画で進めて", c, await t.slack.permalink("C0B", event.ts)));
+  assert.deepEqual(t.slack.posted.at(-1), { channel: "C0B", threadTs: THREAD_A, text: REPLIES.approved(N, c) });
+  assert.deepEqual(t.started.at(-1)?.report, { kind: "承認", planUrl: c });
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の後");
 });
 
 test("F8-9: 同じチャンネルの依頼が対応中のとき報告スレッドで計画の修正を頼むと、課題に書かず「断った」を返す", async () => {
@@ -863,11 +872,11 @@ class Claude implements ProcessRunner {
   }
 }
 
-/** 受付が対応を頼んだ承認を、本物の F2（Worker）で起動させる。起動できなければ受付の launchFailed が呼ばれる（src/start.ts の結線と同じ）。 */
+/** 受付が対応を頼んだ承認を、本物の F2（Worker）で起動させる（src/start.ts の結線と同じ）。 */
 async function launch(t: Setup, request: AcceptedRequest, claudeResult: RunResult) {
   const claude = new Claude(claudeResult);
   const worker = new Worker({ ...t.deps, claude: createClaude(claude) }, t.logger);
-  const outcome = await worker.start(workItemFromRequest(request, (r, st) => t.receiver.finish(r, st), (r) => t.receiver.launchFailed(r)));
+  const outcome = await worker.start(workItemFromRequest(request, (r, st) => t.receiver.finish(r, st)));
   return { outcome, claude };
 }
 
@@ -1090,7 +1099,7 @@ test("F8-32: 報告スレッド A が紐づいている課題 #N をリンクす
   assert.ok(added[0]?.includes("同じ発言") && added[0].includes(event.ts));
 });
 
-test("F8-34: 作業の前・承認で Claude Code を起動できず（claude にログインしていない）承認が失敗したで終わった後、「この計画で進めて」を含むメンションをすると、作業の前のままなので承認として受け付ける", async () => {
+test("F8-34: 作業の前に承認し、起動した Claude Code が自分でエラーで終わり（claude にログインしていない）結果のコメントが付かず承認が失敗したで終わった後、「ここも直して」とメンションすると、作業の後なので続きの依頼として受け付ける", async () => {
   const t = await reportThread();
   assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
   const approval = t.started.at(-1) as AcceptedRequest;
@@ -1098,76 +1107,115 @@ test("F8-34: 作業の前・承認で Claude Code を起動できず（claude �
   assert.equal(outcome, "失敗した");
   assert.equal(claude.calls.length, 1);
   assert.equal(approval.state, "失敗した");
-  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前", "起動できなかったので作業の前のまま");
-  const approvalsBefore = commentCalls(t).filter((c) => c.options?.input?.includes("承認した計画: ")).length;
-  const event = inThread(THREAD_A, "<@UBOT> ログインしたので、この計画で進めて");
-  assert.equal(await t.receiver.handleMention(event), "承認を書いた");
-  const approvals = commentCalls(t).filter((c) => c.options?.input?.includes("承認した計画: "));
-  assert.equal(approvals.length, approvalsBefore + 1, "課題に承認のコメントが付く");
-  assert.equal(approvals.at(-1)?.options?.input, approvalBody(" ログインしたので、この計画で進めて", ISSUE_URL, await t.slack.permalink("C0B", event.ts)));
-  assert.deepEqual(t.slack.posted.at(-1), { channel: "C0B", threadTs: THREAD_A, text: REPLIES.approved(N, ISSUE_URL) }, "「承認を受け付けた」が返る");
-  assert.equal(t.started.at(-1)?.report?.kind, "承認");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の後", "起動しようとしたので作業の後（起動できたかでは戻さない）");
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここも直して")), "続きの依頼を書いた");
+  assert.equal(t.started.at(-1)?.report, undefined, "計画の修正にしない");
 });
 
-test("F8-34: 承認で claude を起こせない（コマンドが無い）・claude -p が 0 以外で終わり課題のコメントも読めないときも、作業の前のまま", async () => {
-  // コマンドが無い。
-  const a = await reportThread();
-  assert.equal(await a.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
-  const noCommand = new (class implements ProcessRunner {
-    async run(): Promise<RunResult> {
-      throw Object.assign(new Error("spawn claude ENOENT"), { code: "ENOENT" });
-    }
-  })();
-  const workerA = new Worker({ ...a.deps, claude: createClaude(noCommand) }, a.logger);
-  const approvalA = a.started.at(-1) as AcceptedRequest;
-  assert.equal(await workerA.start(workItemFromRequest(approvalA, (r, st) => a.receiver.finish(r, st), (r) => a.receiver.launchFailed(r))), "失敗した");
-  assert.equal(a.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前");
-
-  // 0 以外で終わり、課題のコメントも読めない（Q-D-010）。
-  let failView = false;
-  const b = await reportThread({ respond: (call) => (failView && call.args[1] === "view" ? { code: 1, stdout: "", stderr: "HTTP 502" } : undefined) });
-  assert.equal(await b.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
-  failView = true;
-  assert.equal((await launch(b, b.started.at(-1) as AcceptedRequest, NOT_LOGGED_IN)).outcome, "失敗した");
-  assert.equal(b.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前");
-});
-
-test("F8-34: 起動できた承認は作業の後に進み、戻らない——0 で終わって結果のコメントが無い（失敗した）・0 以外で終わっても結果のコメントがある（Q-D-109 の推奨 A の境の陽性対照）", async () => {
-  // 0 で終わり、結果のコメントが無い: 起動したが結果を付けずに終わった（失敗した）。作業の後のまま。
-  const t = await reportThread();
-  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
-  const approval = t.started.at(-1) as AcceptedRequest;
-  assert.equal((await launch(t, approval, { code: 0, stdout: "done", stderr: "" })).outcome, "失敗した");
-  assert.equal(approval.state, "失敗した");
-  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の後", "起動できたので作業の後");
-  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "続きの依頼を書いた", "作業の後なので続きの依頼");
-
-  // 0 以外で終わったが、結果のコメントがある: 起動できた。
-  const u = await reportThread();
-  assert.equal(await u.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
-  const approvalU = u.started.at(-1) as AcceptedRequest;
-  u.proc.addComment(resultBody(approvalU, false, "作業"));
-  assert.equal((await launch(u, approvalU, { code: 1, stdout: "", stderr: "後片付けで落ちた" })).outcome, "結果のコメントがある");
-  assert.equal(u.reportThreads.find("C0B", THREAD_A)?.phase, "作業の後");
-
-  // 起動できなかったことを知らせる口は、承認でない依頼（計画の修正）では何もしない。
-  const v = await reportThread();
-  assert.equal(await v.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここを計画に追加して")), "計画の修正を書いた");
-  assert.equal((await launch(v, v.started.at(-1) as AcceptedRequest, NOT_LOGGED_IN)).outcome, "失敗した");
-  assert.equal(v.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前");
-});
-
-test("F8-34: 作業の前に戻したことは、bot を起動し直しても保つ", async () => {
+test("F8-34: 承認の作業が失敗したで終わった後でも、作業の後のままであることは bot を起動し直しても保つ", async () => {
   const reportFile = new MemoryFile();
   const t = await reportThread({ reportFile });
   assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
   await launch(t, t.started.at(-1) as AcceptedRequest, NOT_LOGGED_IN);
   await t.reportThreads.saved();
   const reopened = await ReportThreadIndex.open(reportFile, { log: () => {} });
-  assert.equal(reopened.find("C0B", THREAD_A)?.phase, "作業の前");
+  assert.equal(reopened.find("C0B", THREAD_A)?.phase, "作業の後");
 });
 
-test("F8-35: 紐づけた報告スレッド・作業の前・同じチャンネルの依頼が対応中のとき「この計画で進めて」を含むメンションをすると、課題に承認のコメントを書かず、作業を頼まず「断った」を返す", async () => {
+test("F8-91: 承認の作業が結果を返した後・今の計画は計画のコメント C で「この計画で進めて」とメンションすると、承認として受け付け C に沿って最初から対応を頼む（続きの依頼にならない）", async () => {
+  const t = await reportThread();
+  const c = await revisePlan(t);
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
+  const approval = t.started.at(-1) as AcceptedRequest;
+  t.proc.addComment(resultBody(approval, false, "作業"));
+  assert.equal(await returnResult(t, approval), "返した");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の後");
+  const event = inThread(THREAD_A, "<@UBOT> この計画で進めて");
+  assert.equal(await t.receiver.handleMention(event), "承認を書いた");
+  const approvals = commentCalls(t).filter((x) => x.options?.input?.includes("承認した計画: "));
+  assert.equal(approvals.at(-1)?.options?.input, approvalBody(" この計画で進めて", c, await t.slack.permalink("C0B", event.ts)));
+  assert.deepEqual(t.slack.posted.at(-1), { channel: "C0B", threadTs: THREAD_A, text: REPLIES.approved(N, c) });
+  assert.deepEqual(t.started.at(-1)?.report, { kind: "承認", planUrl: c });
+  assert.ok(workPrompt(workItemFromRequest(t.started.at(-1) as AcceptedRequest, () => {})).includes(`承認した計画 ${c}`));
+});
+
+test("F8-98: 作業の前・承認の後に起動の直前の読み直しで「計画が変わった」を返して Claude Code を起動しなかった後、「ここも直して」とメンションすると、作業の前のままなので計画の修正の依頼として受け付ける", async () => {
+  const t = await reportThread();
+  // 「承認を受け付けた」を返す間（起動の前）に、課題の本文が書き換えられる（F8-6 と同じ）。
+  t.slack.failPost = (m) => {
+    if (m.text.startsWith(`課題 #${N} の計画で作業を始めます`)) t.proc.body = "書き換えた本文";
+    return false;
+  };
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "計画が変わった");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前");
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここも直して")), "計画の修正を書いた", "続きの依頼にしない");
+  assert.equal(t.started.at(-1)?.report?.kind, "計画の修正");
+});
+
+test("F8-99: 作業の前・承認を課題に書いた後、Claude Code を起動する前に bot を止めはじめて承認が打ち切ったで終わった後、bot を起動し直して「ここも直して」とメンションすると、作業の前のままなので計画の修正の依頼として受け付ける", async () => {
+  const reportFile = new MemoryFile();
+  const t = await reportThread({ reportFile });
+  // 課題に承認のコメントを書いた後、「承認を受け付けた」を返す間（起動の前）に止める処理が承認を `打ち切った` にする（Q-D-108 の止まりはじめ）。
+  t.slack.failPost = (m) => {
+    if (m.text.startsWith(`課題 #${N} の計画で作業を始めます`)) {
+      const approval = t.receiver.requests().at(-1);
+      if (approval !== undefined) t.receiver.finish(approval, "打ち切った");
+    }
+    return false;
+  };
+  const startedBefore = t.started.length;
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
+  assert.equal(t.receiver.requests().at(-1)?.state, "打ち切った");
+  assert.equal(t.started.length, startedBefore, "Claude Code を起動しない");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前");
+  await t.reportThreads.saved();
+
+  const again = await setup({ reportFile });
+  assert.equal(again.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前", "起動し直しても作業の前のまま");
+  assert.equal(await again.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここも直して")), "計画の修正を書いた", "続きの依頼にしない");
+  assert.equal(again.started.at(-1)?.report?.kind, "計画の修正");
+});
+
+test("F8-100: 作業の前・承認の後に起動の直前に課題を読めず Claude Code を起動しなかった後、「ここも直して」とメンションすると、作業の前のままなので計画の修正の依頼として受け付ける", async () => {
+  let failRead = false;
+  const t = await reportThread({
+    respond: (call) => (failRead && call.args[1] === "view" && call.args.includes("body,comments") ? { code: 1, stdout: "", stderr: "HTTP 502" } : undefined),
+  });
+  // 「承認を受け付けた」を返す間（起動の前）から、課題を読めなくなる。
+  t.slack.failPost = (m) => {
+    if (m.text.startsWith(`課題 #${N} の計画で作業を始めます`)) failRead = true;
+    return false;
+  };
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "報告スレッドを読めなかった");
+  assert.equal(t.receiver.requests().at(-1)?.state, "失敗した");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前");
+  failRead = false;
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここも直して")), "計画の修正を書いた", "続きの依頼にしない");
+  assert.equal(t.started.at(-1)?.report?.kind, "計画の修正");
+});
+
+test("F8-101: 作業の前・承認で claude のコマンドが無く起動できず承認が失敗したで終わった後、今の計画は計画のコメント C で「この計画で進めて」とメンションすると、承認として受け付け C に沿って最初から対応を頼む", async () => {
+  const t = await reportThread();
+  const c = await revisePlan(t);
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
+  const noCommand = new (class implements ProcessRunner {
+    async run(): Promise<RunResult> {
+      throw Object.assign(new Error("spawn claude ENOENT"), { code: "ENOENT" });
+    }
+  })();
+  const worker = new Worker({ ...t.deps, claude: createClaude(noCommand) }, t.logger);
+  const approval = t.started.at(-1) as AcceptedRequest;
+  assert.equal(await worker.start(workItemFromRequest(approval, (r, st) => t.receiver.finish(r, st))), "失敗した");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の後", "起動しようとしたので作業の後");
+  const event = inThread(THREAD_A, "<@UBOT> この計画で進めて");
+  assert.equal(await t.receiver.handleMention(event), "承認を書いた", "続きの依頼にならない");
+  const approvals = commentCalls(t).filter((x) => x.options?.input?.includes("承認した計画: "));
+  assert.equal(approvals.at(-1)?.options?.input, approvalBody(" この計画で進めて", c, await t.slack.permalink("C0B", event.ts)));
+  assert.deepEqual(t.slack.posted.at(-1), { channel: "C0B", threadTs: THREAD_A, text: REPLIES.approved(N, c) });
+  assert.deepEqual(t.started.at(-1)?.report, { kind: "承認", planUrl: c });
+});
+
+test("F8-35: 紐づけた報告スレッド・作業の前・同じチャンネルの依頼が対応中のとき「この計画で進めて」とメンションをすると、課題に承認のコメントを書かず、作業を頼まず「断った」を返す", async () => {
   const t = await reportThread();
   await revisePlan(t);
   assert.equal(await t.receiver.handleMention({ channel: "C0B", user: "U1", text: "<@UBOT> 別の依頼", ts: freshTs() }), "課題を立てた");
@@ -1199,158 +1247,388 @@ test("F8-36: F8-9 の後・同じチャンネルの対応中だった依頼が�
   assert.equal(t.reportThreads.find("C0B", THREAD_A)?.issue.number, N);
 });
 
-test("F8-34: 承認の claude -p が 0 以外で終わった後、結果のコメントを読む間に bot を止めて承認が打ち切ったになっても、起動できなかったので作業の前に戻す", async () => {
-  let approval: AcceptedRequest | undefined;
-  let viewing = false;
-  const t = await reportThread({
-    respond: (call) => {
-      // 承認の後、F2 が結果のコメントを読む間に止めはじめる（止める処理が受付の状態を `打ち切った` にする）。
-      if (viewing && call.args[1] === "view" && approval !== undefined) t.receiver.finish(approval, "打ち切った");
-      return undefined;
-    },
-  });
-  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
-  approval = t.started.at(-1) as AcceptedRequest;
-  viewing = true;
-  assert.equal((await launch(t, approval, NOT_LOGGED_IN)).outcome, "終わっていた");
-  assert.equal(approval.state, "打ち切った");
-  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前", "起動できなかったので作業の前に戻す");
-});
+// ---- メンションの無い返信（Issue #225・Q-R-050〜053。F8-41〜55・F8-76〜78・F8-84） ----
 
-test("F8-34: 承認の claude -p が終わる前に時間の上限か止める処理で承認が打ち切ったになったら（起動できていた）、0 以外で終わっても作業の後のまま", async () => {
-  const t = await reportThread();
-  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
-  const approval = t.started.at(-1) as AcceptedRequest;
-  const claude = new (class implements ProcessRunner {
-    async run(): Promise<RunResult> {
-      t.receiver.finish(approval, "打ち切った"); // 実行中に打ち切られ、止められて 0 以外で終わる
-      return { code: 143, stdout: "", stderr: "" };
-    }
-  })();
-  const worker = new Worker({ ...t.deps, claude: createClaude(claude) }, t.logger);
-  assert.equal(await worker.start(workItemFromRequest(approval, (r, st) => t.receiver.finish(r, st), (r) => t.receiver.launchFailed(r))), "終わっていた");
-  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の後");
-});
-
-test("F8-34: 承認の対応を頼む口が投げたら（Claude Code を起動できていない）、作業の前に戻す", async () => {
-  const t = await setup();
-  parent(t.slack, THREAD_A, `定期処理の結果 ${LINK_N}`);
-  // 対応を頼む口が投げる受付を作り直す（同じ記録・同じ偽物）。
-  const receiver = new Receiver(t.deps, SETTINGS, START, t.logger, {
-    threads: await ThreadIndex.open(new MemoryFile(), t.logger),
-    reportThreads: t.reportThreads,
-    startWork: () => {
-      throw new Error("頼めない");
-    },
-  });
-  assert.equal(await receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
-  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前");
-  assert.ok(t.logs.some((l) => l.includes("対応を頼む口が投げた")));
-});
-
-test("F8-34: 承認が時間の上限で打ち切られた後に同じスレッドの続きの依頼を受け付けていたら、承認の起動できなかったことが後から分かっても作業の前に戻さない", async () => {
-  const t = await reportThread();
-  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
-  const approval = t.started.at(-1) as AcceptedRequest;
-  // F2 が結果のコメントを読む gh issue view を、門で止める（その間に上限で打ち切り、続きの依頼を受け付ける）。
-  let viewing!: () => void;
-  const viewStarted = new Promise<void>((resolve) => (viewing = resolve));
-  let open!: () => void;
-  const gate = new Promise<void>((resolve) => (open = resolve));
-  const gated: ProcessRunner = {
-    run: async (command, args, options) => {
-      if (args[1] === "view") {
-        viewing();
-        await gate;
-      }
-      return t.proc.run(command, args, options);
-    },
-  };
-  const claude: ProcessRunner = { run: async () => NOT_LOGGED_IN };
-  const worker = new Worker({ ...t.deps, github: createGitHub(gated), claude: createClaude(claude) }, t.logger);
-  const running = worker.start(workItemFromRequest(approval, (r, st) => t.receiver.finish(r, st), (r) => t.receiver.launchFailed(r)));
-  await viewStarted;
-  t.receiver.finish(approval, "打ち切った"); // F5 の時間の上限
-  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここも直して")), "続きの依頼を書いた", "作業の後なので続きの依頼");
-  open();
-  assert.equal(await running, "終わっていた");
-  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の後", "続きの依頼を受け付けた後なので戻さない");
-});
-
-test("F8-34: 作業の後の続きの依頼の claude -p が 0 以外で終わり結果のコメントが無くても、作業の後のまま", async () => {
-  const t = await reportThread();
-  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
-  const approval = t.started.at(-1) as AcceptedRequest;
-  t.proc.addComment(resultBody(approval, false, "作業"));
-  assert.equal((await launch(t, approval, { code: 0, stdout: "", stderr: "" })).outcome, "結果のコメントがある");
-  t.receiver.finish(approval, "結果を返した");
-  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここも直して")), "続きの依頼を書いた");
-  const followUp = t.started.at(-1) as AcceptedRequest;
-  assert.equal(followUp.report, undefined);
-  assert.equal((await launch(t, followUp, NOT_LOGGED_IN)).outcome, "失敗した");
-  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の後");
-});
-
-/** 承認を本物の F2 で起動し、claude -p はログインしていないで終わり、結果のコメントを読む gh issue view を門で止める。門を開けると F2 が終わる。 */
-async function launchGated(t: Setup, approval: AcceptedRequest) {
-  let viewing!: () => void;
-  const viewStarted = new Promise<void>((resolve) => (viewing = resolve));
-  let open!: () => void;
-  const gate = new Promise<void>((resolve) => (open = resolve));
-  const gated: ProcessRunner = {
-    run: async (command, args, options) => {
-      if (args[1] === "view") {
-        viewing();
-        await gate;
-      }
-      return t.proc.run(command, args, options);
-    },
-  };
-  const claude: ProcessRunner = { run: async () => NOT_LOGGED_IN };
-  const worker = new Worker({ ...t.deps, github: createGitHub(gated), claude: createClaude(claude) }, t.logger);
-  const running = worker.start(workItemFromRequest(approval, (r, st) => t.receiver.finish(r, st), (r) => t.receiver.launchFailed(r)));
-  await viewStarted;
-  return {
-    finish: async () => {
-      open();
-      return running;
-    },
-  };
+/** 報告スレッドの中の、メンションの無い返信（発言の知らせ message で届く）。 */
+function reply(threadTs: string, text: string, over: Partial<MentionEvent> = {}): MentionEvent {
+  return inThread(threadTs, text, { via: "message", ...over });
 }
 
-test("F8-34: 同じスレッドで先に計画の修正を終えた後の承認が起動できなかったら、作業の前に戻す（先の指示は承認の後の指示に数えない）", async () => {
+/** 承認を受け付けさせ、作業の結果を返させて、報告スレッドを作業の後に進める。 */
+async function finishApproval(t: Setup): Promise<void> {
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "OK")), "承認を書いた");
+  const approval = t.started.at(-1) as AcceptedRequest;
+  t.proc.addComment(resultBody(approval, false, "作業"));
+  assert.equal(await returnResult(t, approval), "返した");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の後");
+}
+
+test("F8-41: 報告スレッドで許可リストの人がメンションせずに「ここを計画に追加して」と返信すると、親投稿を読んで課題 #N に紐づけ、計画の修正の依頼として受け付ける", async () => {
+  const t = await reportThread();
+  const event = reply(THREAD_A, "ここを計画に追加して");
+  assert.equal(await t.receiver.handleMention(event), "計画の修正を書いた");
+  assert.deepEqual(t.slack.reads, [{ channel: "C0B", ts: THREAD_A }]);
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.issue.number, N);
+  assert.equal(commentCalls(t).at(-1)?.options?.input, followUpBody("ここを計画に追加して", await t.slack.permalink("C0B", event.ts)));
+  const commentUrl = t.proc.comments.at(-1)?.url as string;
+  assert.deepEqual(t.slack.posted, [{ channel: "C0B", threadTs: THREAD_A, text: REPLIES.planWritten(N, commentUrl) }]);
+  assert.deepEqual(t.started.at(-1)?.report, { kind: "計画の修正", planUrl: ISSUE_URL });
+});
+
+test("F8-42: 作業の前・今の計画が計画のコメント C のとき、メンションせずに「OK」と返信すると、承認として受け付け、C に沿って対応を頼む", async () => {
+  const t = await reportThread();
+  const c = await revisePlan(t);
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "OK")), "承認を書いた");
+  assert.deepEqual(t.started.at(-1)?.report, { kind: "承認", planUrl: c });
+  assert.deepEqual(t.slack.posted.at(-1), { channel: "C0B", threadTs: THREAD_A, text: REPLIES.approved(N, c) });
+  assert.ok(workPrompt(workItemFromRequest(t.started.at(-1) as AcceptedRequest, () => {})).includes(`承認した計画 ${c}`));
+});
+
+test("F8-43: 作業の前にメンションせずに「ｏｋ！」と返信すると、承認として受け付ける（NFKC・大文字小文字・句読点）", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "ｏｋ！")), "承認を書いた");
+  assert.equal(t.started.at(-1)?.report?.kind, "承認");
+});
+
+test("F8-43: 承認の言葉は「OK」「この計画で進めて」「進めて」「お願いします」の 4 つで、前後の空白と句読点を除いて比べる", () => {
+  assert.deepEqual(APPROVAL_WORDS, ["OK", "この計画で進めて", "進めて", "お願いします"]);
+  for (const text of ["OK", " ok ", "Ok。", "ＯＫ", "ｏｋ！", "この計画で進めて", "この計画で進めて。", "進めて!", "お願いします、", "\u3000お願いします\u3000", "!?OK?!"]) {
+    assert.equal(isApproval(text), true, text);
+  }
+  for (const text of ["OK、ただしテストも足して", "この計画で進めてください", "OK って書けば実行されますか", "進めないで", "", "  ", "O K"]) {
+    assert.equal(isApproval(text), false, text);
+  }
+});
+
+test("F8-92: 作業の前にメンションせずに「ok?」と返信すると、大文字小文字を区別せず末尾の ? を除いて比べるので、承認として受け付ける", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "ok?")), "承認を書いた");
+  assert.equal(t.started.at(-1)?.report?.kind, "承認");
+});
+
+test("F8-94: 作業の前にメンションせずに「OK…」と返信すると、NFKC で 2 字以上になる … は除かないので、承認とせず計画の修正の依頼として受け付ける", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "OK…")), "計画の修正を書いた");
+  assert.equal(t.started.at(-1)?.report?.kind, "計画の修正");
+});
+
+test("F8-94: NFKC で 2 字以上になる文字（…・‼）は前後から除かず、NFKC で 1 字の句読点になる全角の文字だけを除く", () => {
+  for (const text of ["OK…", "OK‼", "…OK", "‼OK", "この計画で進めて…", "OK!‼"]) {
+    assert.equal(isApproval(text), false, text);
+  }
+  for (const text of ["ＯＫ！", "ＯＫ？", "ＯＫ．", "ＯＫ，", "！ＯＫ", "OK!!", "OK..."]) {
+    assert.equal(isApproval(text), true, text);
+  }
+});
+
+test("F8-44: 作業の前にメンションせずに「OK、ただしテストも足して」と返信すると、承認とせず計画の修正の依頼として受け付ける", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "OK、ただしテストも足して")), "計画の修正を書いた");
+  assert.equal(t.started.at(-1)?.report?.kind, "計画の修正");
+});
+
+test("F8-45: 作業の前に「この計画で進めてください、急ぎで」とメンションすると、承認とせず計画の修正の依頼として受け付ける", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めてください、急ぎで")), "計画の修正を書いた");
+  assert.equal(t.started.at(-1)?.report?.kind, "計画の修正");
+});
+
+test("F8-46: 「OK」とメンションした発言が、メンションの知らせと発言の知らせの 2 つで届いても、承認のコメントは 1 件・作業は 1 回で、2 つ目には何も書かない", async () => {
+  for (const order of ["message が先", "app_mention が先"] as const) {
+    const t = await reportThread();
+    const mention = inThread(THREAD_A, "<@UBOT> OK");
+    const message: MentionEvent = { ...mention, via: "message" };
+    const [a, b] = order === "message が先" ? [message, mention] : [mention, message];
+    assert.equal(await t.receiver.handleMention(a), "承認を書いた", order);
+    const posted = t.slack.posted.length;
+    assert.equal(await t.receiver.handleMention(b), "同じ発言", order);
+    assert.equal(commentCalls(t).length, 1, order);
+    assert.equal(t.started.length, 1, order);
+    assert.equal(t.slack.posted.length, posted, `${order}: 2 つ目には何も書かない`);
+  }
+});
+
+test("F8-47: bot が依頼から立てた課題 #N のスレッドで、許可リストの人がメンションせずに「ここも直して」と返信しても、何もせず何も書かない", async () => {
+  const t = await setup();
+  const ownTs = freshTs();
+  assert.equal(await t.receiver.handleMention({ channel: "C0B", user: "U1", text: "<@UBOT> README を直して", ts: ownTs }), "課題を立てた");
+  const calls = t.proc.calls.length;
+  const posted = t.slack.posted.length;
+  assert.equal(await t.receiver.handleMention(reply(ownTs, "ここも直して")), "通常返信の対象外");
+  assert.equal(t.proc.calls.length, calls);
+  assert.equal(t.slack.posted.length, posted);
+  assert.deepEqual(t.slack.reads, [], "親投稿も読まない");
+});
+
+test("F8-48: 設定したチャンネルで、許可リストの人がスレッドの外にメンションの無い投稿をしても、何もせず何も書かない", async () => {
+  const t = await setup();
+  const ts = freshTs();
+  assert.equal(await t.receiver.handleMention({ channel: "C0B", user: "U1", text: `定期処理 ${LINK_N}`, ts, via: "message" }), "通常返信の対象外");
+  assert.equal(await t.receiver.handleMention({ channel: "C0B", user: "U1", text: "おはよう", ts: freshTs(), threadTs: undefined, via: "message" }), "通常返信の対象外");
+  assert.deepEqual(t.slack.posted, []);
+  assert.deepEqual(t.slack.reads, []);
+  assert.equal(t.proc.calls.length, 0);
+});
+
+test("F8-49: 報告スレッドで、許可リストに無い人がメンションせずに「OK」と返信しても、何もせず何も書かない", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "OK", { user: "U9" })), "通常返信の対象外");
+  assert.deepEqual(t.slack.posted, []);
+  assert.deepEqual(t.slack.reads, []);
+  assert.equal(t.proc.calls.length, 0);
+});
+
+test("F8-50: 報告スレッドに bot の発言が付いても、許可リストの人が前の返信を書き換えても・消しても、何もせず何も書かない", async () => {
+  const t = await reportThread();
+  const events: MentionEvent[] = [
+    reply(THREAD_A, "課題 #5 に計画の修正の依頼を書きました", { user: "UBOT" }),
+    reply(THREAD_A, "ボットの投稿", { user: "UJOB", subtype: "bot_message" }),
+    reply(THREAD_A, "OK", { subtype: "message_changed" }),
+    reply(THREAD_A, "", { user: undefined, subtype: "message_deleted" }),
+  ];
+  for (const e of events) assert.equal(await t.receiver.handleMention(e), "通常返信の対象外", JSON.stringify(e));
+  assert.deepEqual(t.slack.posted, []);
+  assert.deepEqual(t.slack.reads, []);
+  assert.equal(t.proc.calls.length, 0);
+});
+
+test("F8-51: 親投稿に課題へのリンクが無いスレッドで、許可リストの人がメンションせずに返信しても、何も書かない（「課題の無いスレッド」も返さない）", async () => {
+  const t = await setup();
+  parent(t.slack, THREAD_A, "今日のお昼どうする？");
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "カレー")), "通常返信の対象外");
+  assert.deepEqual(t.slack.posted, []);
+  assert.equal(t.proc.calls.length, 0);
+  // 親投稿が bot へのメンションのスレッド（依頼のスレッド。記録が無くても）も同じ。
+  parent(t.slack, THREAD_B, `<@UBOT> ${LINK_N} を調べて`);
+  assert.equal(await t.receiver.handleMention(reply(THREAD_B, "OK")), "通常返信の対象外");
+  assert.deepEqual(t.slack.posted, []);
+});
+
+test("F8-52: 実行の方法が cloud のチャンネルで、親投稿に課題 #N へのリンクが 1 つのスレッドに、許可リストの人がメンションせずに返信しても、何も書かない", async () => {
+  const t = await setup();
+  parent(t.slack, THREAD_A, `定期処理 <https://github.com/o/a/issues/${N}>`, "C0A");
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "ここを計画に追加して", { channel: "C0A" })), "通常返信の対象外");
+  assert.deepEqual(t.slack.posted, []);
+  assert.deepEqual(t.slack.reads, []);
+  assert.equal(t.proc.calls.length, 0);
+});
+
+test("F8-53: 紐づけた報告スレッドで、同じチャンネルの依頼が対応中にメンションせずに「ここを計画に追加して」と返信すると、課題に書かず「断った」を返す", async () => {
   const t = await reportThread();
   await revisePlan(t);
-  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
-  assert.equal((await launch(t, t.started.at(-1) as AcceptedRequest, NOT_LOGGED_IN)).outcome, "失敗した");
-  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前");
-});
-
-test("F8-34: 承認が打ち切られた後に、別のスレッドの依頼と同じスレッドの断った指示があっても、承認が起動できなかったら作業の前に戻す", async () => {
-  const t = await reportThread();
-  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
-  const approval = t.started.at(-1) as AcceptedRequest;
-  const gated = await launchGated(t, approval);
-  t.receiver.finish(approval, "打ち切った");
-  // 同じチャンネルの別のスレッドの依頼（新しい依頼）を受け付け、対応中のまま。
   assert.equal(await t.receiver.handleMention({ channel: "C0B", user: "U1", text: "<@UBOT> 別の依頼", ts: freshTs() }), "課題を立てた");
-  // 同じスレッドの指示は、その依頼が動いているので断る。
-  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここも直して")), "断った");
-  assert.equal(await gated.finish(), "終わっていた");
-  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前");
+  const before = commentCalls(t).length;
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "ここを計画に追加して")), "断った");
+  assert.equal(commentCalls(t).length, before, "課題に書かない");
+  assert.deepEqual(t.slack.posted.at(-1), { channel: "C0B", threadTs: THREAD_A, text: REPLIES.refused });
 });
 
-test("F8-34: 承認が打ち切られた後に、同じスレッドの指示が課題に書く前に失敗していても、承認が起動できなかったら作業の前に戻す", async () => {
-  let failComment = false;
-  const t = await reportThread({
-    respond: (call) => (failComment && call.args[1] === "comment" ? { code: 1, stdout: "", stderr: "HTTP 502" } : undefined),
-  });
-  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> この計画で進めて")), "承認を書いた");
-  const approval = t.started.at(-1) as AcceptedRequest;
-  const gated = await launchGated(t, approval);
-  t.receiver.finish(approval, "打ち切った");
-  failComment = true;
-  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここも直して")), "続きの依頼を書けなかった");
-  assert.equal(await gated.finish(), "終わっていた");
-  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.phase, "作業の前");
+test("F8-54: 承認の作業が結果を返した後に bot を止め、止めていたあいだの返信には何もせず、起動後のメンションの無い「ここも直して」を続きの依頼として同じ課題に積む", async () => {
+  const reportFile = new MemoryFile();
+  const first = await reportThread({ reportFile });
+  await finishApproval(first);
+  await first.reportThreads.saved();
+
+  const slack = new FakeSlack();
+  const again = await setup({ reportFile, slack });
+  // 止めていたあいだの返信（起動した時刻より前）が、送り直しで届く。
+  assert.equal(await again.receiver.handleMention(reply(THREAD_A, "止めている間のメモ", { ts: "1699999999.000001" })), "古い発言");
+  assert.deepEqual(again.proc.writes(), []);
+  const event = reply(THREAD_A, "ここも直して");
+  assert.equal(await again.receiver.handleMention(event), "続きの依頼を書いた");
+  assert.deepEqual(slack.reads, [], "紐づけを保ち、親投稿を読み直さない");
+  const comment = commentCalls(again).at(-1);
+  assert.deepEqual(comment?.args.slice(0, 5), ["issue", "comment", String(N), "--repo", "o/b"]);
+  assert.equal(again.started.at(-1)?.report, undefined, "続きの依頼");
+  // 処理した返信の送り直しはもう一度動かさない。
+  assert.equal(await again.receiver.handleMention({ ...event }), "同じ発言");
+  assert.equal(again.started.length, 1);
+});
+
+test("F8-55: 発言の知らせが無いアプリでは、メンションの無い返信は届かず、続けてメンションした返信は今までどおり受け付ける", async () => {
+  const t = await reportThread();
+  // 発言の知らせ（message.channels）が無ければ、メンションの無い返信は受付に渡らない（Socket Mode は app_mention だけを渡す）。
+  const envelope = {
+    type: "events_api",
+    envelope_id: "e1",
+    payload: { event: { type: "app_mention", channel: "C0B", user: "U1", text: "<@UBOT> ここを計画に追加して", ts: freshTs(), thread_ts: THREAD_A } },
+  };
+  const mention = mentionFromEnvelope(envelope) as MentionEvent;
+  assert.equal(await t.receiver.handleMention(mention), "計画の修正を書いた");
+  assert.equal(commentCalls(t).length, 1);
+});
+
+test("F8-76: 作業の前にメンションせずに、ファイルを付けて「OK」と返信すると（file_share）、承認として受け付ける", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "OK", { subtype: "file_share" })), "承認を書いた");
+  assert.equal(t.started.at(-1)?.report?.kind, "承認");
+});
+
+test("F8-76: チャンネルにも送った返信（thread_broadcast）も新しい発言として受け付ける", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "ここを計画に追加して", { subtype: "thread_broadcast" })), "計画の修正を書いた");
+});
+
+test("F8-77: 前の返信「メモ」を受け付けて計画の修正が結果を返した後、その返信を書き換えて bot へのメンションと「OK」を足しても、何もせず何も書かない", async () => {
+  const t = await reportThread();
+  const memo = reply(THREAD_A, "メモ");
+  assert.equal(await t.receiver.handleMention(memo), "計画の修正を書いた");
+  const request = t.started.at(-1) as AcceptedRequest;
+  t.proc.addComment(resultBody(request, true, "計画 C"));
+  assert.equal(await returnResult(t, request), "返した");
+  const posted = t.slack.posted.length;
+  const writes = t.proc.writes().length;
+  assert.equal(await t.receiver.handleMention({ ...memo, text: "<@UBOT> OK", subtype: "message_changed" }), "通常返信の対象外");
+  assert.equal(t.slack.posted.length, posted);
+  assert.equal(t.proc.writes().length, writes);
+});
+
+test("F8-78: 親投稿に課題 #N へのリンクが 1 つの紐づけていないスレッドで、Slack が親投稿の読み取りに応えないとき、メンションの無い返信には何も書かず、ログに 1 行残す", async () => {
+  const slack = new FakeSlack();
+  slack.readMessage = async () => {
+    throw new Error("timeout");
+  };
+  const t = await setup({ slack });
+  const logs = t.logs.length;
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "ここを計画に追加して")), "通常返信の対象外");
+  assert.deepEqual(t.slack.posted, []);
+  assert.equal(t.proc.calls.length, 0);
+  assert.equal(t.logs.length - logs, 1, t.logs.join("\n"));
+});
+
+test("F8-84: 承認の作業が結果を返した後にメンションせずに「ここも直して」と返信すると、頼み文のリンクと対応する範囲はその続きの依頼のコメントで、今の計画・前の結果を書き足さない", async () => {
+  const t = await reportThread();
+  const c = await revisePlan(t);
+  await finishApproval(t);
+  const previous = t.proc.comments.at(-1)?.url as string;
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "ここも直して")), "続きの依頼を書いた");
+  const request = t.started.at(-1) as AcceptedRequest;
+  const commentUrl = t.proc.comments.at(-1)?.url as string;
+  const prompt = workPrompt(workItemFromRequest(request, () => {}));
+  assert.ok(prompt.includes(`続きの依頼のコメント ${commentUrl}`), prompt);
+  assert.ok(prompt.includes("対応する範囲は、この続きの依頼のコメントだけ"), prompt);
+  assert.ok(!prompt.includes(c), "今の計画を書き足さない");
+  assert.ok(!prompt.includes(previous), "前の結果を書き足さない");
+});
+
+test("F8-85: 作業の前に許可リストの人が Slack のアプリ経由で自分の名義で「OK」と返信すると（発言の知らせに bot_id が付く）、メンバー ID が許可リストにあるので承認として受け付ける", async () => {
+  const t = await reportThread();
+  // Socket Mode は bot_id を受付に渡さない（形を写すだけ）——見分けはメンバー ID だけで決まる。
+  const envelope = {
+    type: "events_api",
+    envelope_id: "e1",
+    payload: { event: { type: "message", channel_type: "channel", channel: "C0B", user: "U1", bot_id: "B0APP", text: "OK", ts: freshTs(), thread_ts: THREAD_A } },
+  };
+  const event = messageFromEnvelope(envelope) as MentionEvent;
+  assert.equal(await t.receiver.handleMention(event), "承認を書いた");
+  assert.equal(t.started.at(-1)?.report?.kind, "承認");
+});
+
+test("F8-86: 紐づけていない雑談のスレッドで、メンションの無い返信「メモ」に何も書かなかった後、その返信を書き換えて bot へのメンションと「OK」を足しても、何もせず何も書かない", async () => {
+  for (const via of ["message_changed", "app_mention"] as const) {
+    const t = await setup();
+    parent(t.slack, THREAD_A, "今日のお昼どうする？");
+    const memo = reply(THREAD_A, "メモ");
+    assert.equal(await t.receiver.handleMention(memo), "通常返信の対象外", via);
+    // 書き換えの知らせは種類が message_changed。書き換えで届く app_mention は元の発言と同じ時刻。
+    const edited: MentionEvent =
+      via === "message_changed" ? { ...memo, text: "<@UBOT> OK", subtype: "message_changed" } : { channel: memo.channel, user: memo.user, text: "<@UBOT> OK", ts: memo.ts, threadTs: THREAD_A };
+    assert.notEqual(await t.receiver.handleMention(edited), "承認を書いた", via);
+    assert.deepEqual(t.slack.posted, [], `${via}: 何も書かない`);
+    assert.equal(t.proc.calls.length, 0, `${via}: GitHub に何もしない`);
+  }
+});
+
+test("F8-87: 紐づけていない、親投稿に課題 #N へのリンクが 1 つのスレッドで Slack が親投稿の読み取りに失敗を返すと（権限の不足でない）、メンションの返信には課題に書かず紐づけず失敗の文を返し、次のメンションで読み直す", async () => {
+  const slack = new FakeSlack();
+  parent(slack, THREAD_A, `定期処理 ${LINK_N}`);
+  const read = slack.readMessage.bind(slack);
+  let failing = true;
+  slack.readMessage = async (channel, ts) => {
+    if (failing) throw new Error("ratelimited");
+    return read(channel, ts);
+  };
+  const t = await setup({ slack });
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここを直して")), "報告スレッドを読めなかった");
+  assert.deepEqual(t.slack.posted, [{ channel: "C0B", threadTs: THREAD_A, text: REPLIES.reportFailed }]);
+  assert.deepEqual(t.proc.writes(), []);
+  assert.equal(t.reportThreads.find("C0B", THREAD_A), undefined);
+  assert.equal(t.receiver.requests().at(-1)?.state, "失敗した");
+  failing = false;
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> ここを直して")), "計画の修正を書いた");
+  assert.equal(t.reportThreads.find("C0B", THREAD_A)?.issue.number, N);
+});
+
+test("F8-88: 作業の前に許可リストの人が Slack のアプリ経由で自分の名義で「OK」と返信すると（種類が bot_message で、メンバー ID が付く）、承認として受け付ける", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "OK", { subtype: "bot_message" })), "承認を書いた");
+  assert.equal(t.started.at(-1)?.report?.kind, "承認");
+});
+
+test("F8-89: 作業の前に、発言した人のメンバー ID が付いていない発言（種類 bot_message）で「OK」が届いても、bot の発言として何もせず何も書かない", async () => {
+  const t = await reportThread();
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "OK", { user: undefined, subtype: "bot_message" })), "通常返信の対象外");
+  assert.deepEqual(t.slack.posted, []);
+  assert.deepEqual(t.slack.reads, []);
+  assert.equal(t.proc.calls.length, 0);
+});
+
+test("F8-51: 雑談のスレッドへのメンションの無い返信は、親投稿を読む間も同じチャンネルを塞がず、その間に届いた依頼を断らない", async () => {
+  const slack = new FakeSlack();
+  parent(slack, THREAD_A, "今日のお昼どうする？");
+  const read = slack.readMessage.bind(slack);
+  let open: () => void = () => {};
+  const gate = new Promise<void>((resolve) => (open = resolve));
+  slack.readMessage = async (channel, ts) => {
+    await gate;
+    return read(channel, ts);
+  };
+  const t = await setup({ slack });
+  const chatting = t.receiver.handleMention(reply(THREAD_A, "カレー"));
+  assert.equal(t.receiver.busy("C0B"), false, "親投稿を読む間も塞がない");
+  assert.equal(await t.receiver.handleMention({ channel: "C0B", user: "U1", text: "<@UBOT> README を直して", ts: freshTs() }), "課題を立てた");
+  open();
+  assert.equal(await chatting, "通常返信の対象外");
+});
+
+test("F8-51: 報告スレッドでないと分かったスレッドへのメンションの無い返信は、2 回目から親投稿を読み直さない（メンションの付いた返信は読む）", async () => {
+  const t = await setup();
+  parent(t.slack, THREAD_A, "今日のお昼どうする？");
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "カレー")), "通常返信の対象外");
+  assert.equal(await t.receiver.handleMention(reply(THREAD_A, "ラーメン")), "通常返信の対象外");
+  assert.equal(t.slack.reads.length, 1, "親投稿は 1 回だけ読む");
+  assert.deepEqual(t.slack.posted, []);
+  assert.equal(await t.receiver.handleMention(inThread(THREAD_A, "<@UBOT> 計画を直して")), "課題の無いスレッド");
+  assert.equal(t.slack.reads.length, 2, "メンションの付いた返信は親投稿を読む");
+});
+
+test("F8-41: メンションの無い返信は、報告スレッドと分かってから同じチャンネルを塞ぐ（読む間に届いた依頼が先なら、その返信を断る）", async () => {
+  const slack = new FakeSlack();
+  parent(slack, THREAD_A, `定期処理の結果 ${LINK_N}`);
+  const read = slack.readMessage.bind(slack);
+  let open: () => void = () => {};
+  const gate = new Promise<void>((resolve) => (open = resolve));
+  slack.readMessage = async (channel, ts) => {
+    await gate;
+    return read(channel, ts);
+  };
+  const t = await setup({ slack });
+  const instruction = t.receiver.handleMention(reply(THREAD_A, "ここを計画に追加して"));
+  assert.equal(await t.receiver.handleMention({ channel: "C0B", user: "U1", text: "<@UBOT> README を直して", ts: freshTs() }), "課題を立てた");
+  open();
+  assert.equal(await instruction, "断った");
+  assert.deepEqual(t.slack.posted.at(-1), { channel: "C0B", threadTs: THREAD_A, text: REPLIES.refused });
+  assert.equal(t.reportThreads.find("C0B", THREAD_A), undefined, "断った指示では紐づけない");
+});
+
+test("F8-46: メンションの付いた発言の 1 つ目の知らせで課題を作れなかったら、もう一方の知らせは同じ発言として何も書かず、同じ種類の知らせの送り直しだけを受け付け直す", async () => {
+  let failing = true;
+  const t = await setup({ respond: (call) => (call.args[1] === "create" && failing ? { code: 1, stdout: "", stderr: "HTTP 401" } : undefined) });
+  const mention: MentionEvent = { channel: "C0B", user: "U1", text: "<@UBOT> README を直して", ts: freshTs() };
+  assert.equal(await t.receiver.handleMention({ ...mention, via: "message" }), "課題を作れなかった");
+  assert.equal(await t.receiver.handleMention(mention), "同じ発言", "app_mention の知らせは同じ発言");
+  assert.equal(t.slack.posted.filter((m) => m.text === REPLIES.createFailed).length, 1, "失敗の文は 1 回");
+  assert.equal(t.proc.calls.filter((c) => c.args[1] === "create").length, 1, "課題を作るのも 1 回");
+  failing = false;
+  assert.equal(await t.receiver.handleMention({ ...mention, via: "message" }), "課題を立てた", "同じ種類の送り直しは受け付け直す");
 });

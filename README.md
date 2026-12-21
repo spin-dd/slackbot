@@ -161,8 +161,8 @@ npx github:spin-dd/slackbot init
 
 1. <https://api.slack.com/apps> を開き、「Create New App」→「From an app manifest」を選ぶ。
 2. 使うワークスペースを選び、「YAML」のタブにリポジトリの [`slack-manifest.yml`](slack-manifest.yml) の中身を貼って「Next」→「Create」を押す。
-   Socket Mode で `app_mention`（bot へのメンション）を受け、bot の権限が `app_mentions:read`・`chat:write`・`channels:read`・`groups:read`・`channels:history`・`groups:history` だけのアプリができる。
-   `channels:history`（公開のチャンネル）・`groups:history`（非公開のチャンネル）は、定期処理の報告スレッドで指示を受けるときに親投稿を読むのに使う（実行の方法が `local` のチャンネルだけ）。
+   Socket Mode で `app_mention`（bot へのメンション）と発言の知らせ `message.channels`（公開のチャンネル）・`message.groups`（非公開のチャンネル）を受け、bot の権限が `app_mentions:read`・`chat:write`・`channels:read`・`groups:read`・`channels:history`・`groups:history` だけのアプリができる。
+   発言の知らせは、定期処理の報告スレッドでメンションの無い返信を受けるのに使う。`channels:history`・`groups:history` は、その発言の知らせを受けるのと、報告スレッドの親投稿を読むのに使う（実行の方法が `local` のチャンネルだけ）。
    前の版の manifest でアプリを作ってあれば、manifest を貼り直してアプリを入れ直す（下の 4 の「Install App」）。
 3. アプリのトークンを取る: 左の「Basic Information」→「App-Level Tokens」→「Generate Token and Scopes」で、名前を付け、スコープに `connections:write` を足して「Generate」を押す。
    出た `xapp-` で始まる値を、`~/.config/slackbot/.env` の `SLACK_APP_TOKEN` に書く。
@@ -353,7 +353,7 @@ v0.3.0 に更新すると、権限モードを省略したローカルチャン�
 - **月額契約のトークン（`CLAUDE_CODE_OAUTH_TOKEN`）を GitHub に登録するときも同じ**で、依頼できる人を本人 1 人にし、本人のために使う範囲にとどめる。
 - **結果の要約で伏せられるのは、bot が知っている値（bot の設定のトークン・鍵など）だけである。** 作業のリポジトリやほかの場所の秘密は、bot が知らないので伏せられない。秘密を課題に書かせないよう、ハーネスで決めておく。
 - **作業のリポジトリに `CLAUDE.md` があると、`AGENTS.md` は読まれない。** Claude Code は既定では、`CLAUDE.md`（`.claude/CLAUDE.md`・`CLAUDE.local.md` も同じ）が無いときだけ `AGENTS.md` を読む。作業のルールを `AGENTS.md` に書いているリポジトリに `CLAUDE.md` もあるなら、`CLAUDE.md` に `@AGENTS.md` と 1 行書いて読み込ませる。
-- **確認事項への返事や続きの依頼は、スレッドで bot にメンションして書く。** メンションの無い発言は何も起こさない。
+- **確認事項への返事や続きの依頼は、bot が依頼から立てた課題のスレッドでは bot にメンションして書く。** そこではメンションの無い発言は何も起こさない（報告スレッドは下の項目）。
 - **bot が止まっている間の依頼は拾わない。** 動かし直した後に、もう一度依頼し直す。
 - **同じチャンネル（クラウドの形では同じ課題）で依頼が動いているあいだの依頼は断られる。** 終わってから依頼し直す。
 - **workflow の時間の上限は 60 分より短くする。** 受付は作業を頼んでから 60 分で作業の終わりを待つのをやめ、失敗にする。
@@ -364,6 +364,10 @@ v0.3.0 に更新すると、権限モードを省略したローカルチャン�
 - **報告スレッドの親投稿は、課題の URL（`https://github.com/<owner>/<name>/issues/<番号>`）を本文にちょうど 1 つ書く。** blocks・添付・展開されたプレビューのリンクは数えない。
   本文のリンクは `<URL>` でも `<URL|表示の文字>` でもよく（表示の文字の中の URL は数えない）、URL の後ろの `#…`・`?…` と owner・name の大文字小文字は問わない。親投稿が bot へのメンション（依頼）のスレッドは報告スレッドにならない。
 - **計画の修正のあいだの文書の書き換えは bot が止めない。** bot は頼み文で文書を編集しないよう頼むだけなので、止めたいなら作業のリポジトリのハーネスの権限の設定で拒む。
+- **報告スレッドでは、メンションの無い返信も指示になる。** 許可リストの人の返信は、bot 宛てでないメモやほかの人への返事も指示として扱われる。
+- **報告スレッドのメンションの無い返信を使うには、PC の形の Slack のアプリに発言の知らせ `message.channels`・`message.groups` を足す。** 足していなければ、メンションの付いた返信だけが今までどおり動く。
+- **承認の言葉は「OK」「この計画で進めて」「進めて」「お願いします」の 4 つ。** 前後の空白と句読点は除いて比べる。作業の前でも後でも、承認の言葉だけなら今の計画を最初から頼む。ほかの文を足すと（「OK、ただしテストも足して」など）、作業の前は計画の修正の依頼に、作業の後は続きの依頼になる。
+- **作業の後に確認事項へ返事をするときは、承認の言葉だけにせず言葉を足す。** 承認の言葉だけなら返事にならず、今の計画を最初から頼み直す。
 
 ### 実行の方法ごとの違い
 

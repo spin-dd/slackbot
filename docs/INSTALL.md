@@ -102,6 +102,8 @@ Windows の PowerShell では、以下の手順の各段階で次のコマンド
 
    [PC 用マニフェスト](../slack-manifest.yml)から Slack アプリを作成します。アプリレベルトークンには `connections:write` を指定します。Slack の画面で発行した bot トークンを `.env` の `SLACK_BOT_TOKEN`、アプリレベルトークンを `SLACK_APP_TOKEN` に入力します。bot を対象チャンネルに招待し、メンバー ID・チャンネル ID・作業用 GitHub リポジトリを確認します。[Slack の画面での操作](../README.md#1-slack-のアプリを作るslack-の画面)
 
+   既存の PC 用アプリでは「App Manifest」で購読イベントとスコープを更新します。非公開チャンネルのメッセージには `message.groups` と `groups:history` が必要です。スコープを追加した場合は「Install App」から再インストールします。
+
 3. bot のリポジトリとは別のディレクトリに、対象の作業用リポジトリを `gh repo clone OWNER/REPO` で clone します。そのルートで `pwd` を実行し、表示された絶対パスを `workdir` に指定します。確認した ID・リポジトリ・実行方法を `channels.yml` に入力し、作業用リポジトリに必要な権限を設定します。[チャンネル設定の例](../README.md#チャンネルの設定) · [権限設定の例](../README.md#ハーネスの書き方の例)
 
    v0.3.0 以降のローカル実行は、`claude_args` で権限モードを指定しない場合に `bypassPermissions` を使用します。操作の許可範囲を Claude Code の設定で管理するには、起動前に `claude_args: [--permission-mode, manual]` を指定します。[実行方法と権限設定](../README.md#実行の方法ごとの違い)

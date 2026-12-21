@@ -148,6 +148,51 @@ test("Socket Mode: アプリのトークンで apps.connections.open を呼び�
   s.mode.close();
 });
 
+const threadReply = {
+  type: "message",
+  channel_type: "group",
+  channel: "G-PRIVATE",
+  user: "U-OWNER",
+  text: "この条件を計画に追加して",
+  ts: "1797485000.000001",
+  thread_ts: "1797484999.000000",
+};
+
+function deliverEvent(sockets: FakeSockets, envelopeId: string, event: object): void {
+  sockets.last().handlers.message(JSON.stringify({ type: "events_api", envelope_id: envelopeId, payload: { event } }));
+}
+
+test("F8-41: Socket Mode は公開・非公開のチャンネルの発言の知らせを受け取りを知らせて受付に渡し、振り分けは受付に任せる（DM は渡さない）", async () => {
+  const s = socketMode();
+  assert.equal(await s.mode.connect(), "つながった");
+  deliverEvent(s.sockets, "private", threadReply);
+  deliverEvent(s.sockets, "public", { ...threadReply, channel: "C-PUBLIC", channel_type: "channel", subtype: "file_share" });
+  deliverEvent(s.sockets, "changed", { type: "message", channel_type: "channel", channel: "C-PUBLIC", subtype: "message_changed", ts: "1797485000.000002" });
+  deliverEvent(s.sockets, "dm", { ...threadReply, channel_type: "im" });
+  const reply = { channel: "G-PRIVATE", user: "U-OWNER", text: threadReply.text, ts: threadReply.ts, threadTs: threadReply.thread_ts, via: "message", subtype: undefined };
+  assert.deepEqual(s.mentions, [
+    reply,
+    { ...reply, channel: "C-PUBLIC", subtype: "file_share" },
+    { channel: "C-PUBLIC", user: undefined, text: undefined, ts: "1797485000.000002", threadTs: undefined, via: "message", subtype: "message_changed" },
+  ]);
+  assert.deepEqual(
+    s.sockets.last().sent.map((text) => JSON.parse(text)),
+    ["private", "public", "changed", "dm"].map((id) => ({ envelope_id: id })),
+  );
+  s.mode.close();
+});
+
+test("F8-46: メンションの付いた返信の発言の知らせと app_mention は、どちらも受付に渡す（同じ発言の 1 回だけの受け付けは受付が決める）", async () => {
+  const s = socketMode();
+  assert.equal(await s.mode.connect(), "つながった");
+  const text = "<@UBOT> OK";
+  deliverEvent(s.sockets, "message", { ...threadReply, text });
+  deliverEvent(s.sockets, "mention", { ...threadReply, text, type: "app_mention" });
+  const base = { channel: threadReply.channel, user: threadReply.user, text, ts: threadReply.ts, threadTs: threadReply.thread_ts };
+  assert.deepEqual(s.mentions, [{ ...base, via: "message", subtype: undefined }, base]);
+  s.mode.close();
+});
+
 test("Socket Mode: disconnect・切れたときはつなぎ直す。待ちは 1 秒から倍にして 30 秒まで、つながったら 1 秒に戻る", async () => {
   const s = socketMode({ appReply: (n) => (n >= 2 && n <= 8 ? { status: 503, body: "" } : json({ ok: true, url: `wss://example/${n}` })) });
   assert.equal(await s.mode.connect(), "つながった");
