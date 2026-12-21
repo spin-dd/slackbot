@@ -1,5 +1,7 @@
 // 本物の口。テストでは作れない（SLACKBOT_NO_REAL=1 のとき作ると投げる）。
 import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import { win32 } from "node:path";
 import {
   createClaude,
   createGitHub,
@@ -51,7 +53,19 @@ export function createRealProcessRunner(
       return new Promise<RunResult>((resolve, reject) => {
         const windowsJob = platform === "win32" && options.processGroup === true;
         const environment = childEnv(options.unsetEnv);
-        const child = spawn(windowsJob ? WINDOWS_POWERSHELL : command, windowsJob ? windowsJobArgs : [...args], {
+        // Windows の npm は npm.cmd（バッチ）で、shell: false の spawn では起こせない。node で npm-cli.js を直に動かす。見つからなければ起こせないものとして投げる。
+        let program = command;
+        let programArgs: readonly string[] = args;
+        if (platform === "win32" && !windowsJob) {
+          const resolved = resolveWindowsCommand(command, args, process.execPath, existsSync, env);
+          if (resolved === undefined) {
+            reject(Object.assign(new Error(`${command} を起動できない（Windows では ${command}.cmd を shell なしで起こせず、npm-cli.js も見つからない）`), { code: "ENOENT" }));
+            return;
+          }
+          program = resolved.command;
+          programArgs = resolved.args;
+        }
+        const child = spawn(windowsJob ? WINDOWS_POWERSHELL : program, windowsJob ? windowsJobArgs : [...programArgs], {
           cwd: options.cwd,
           env: windowsJob
             ? { ...(environment ?? process.env), [WINDOWS_JOB_REQUEST]: windowsJobRequest(command, args) }
@@ -91,6 +105,26 @@ export function createRealProcessRunner(
       });
     },
   };
+}
+
+/**
+ * Windows で起こすコマンドを決める。npm だけは npm.cmd（バッチ）なので shell なしでは起こせず、node で npm-cli.js を動かす形に直す:
+ * 環境変数 npm_execpath（npm の下で動いているとき）か、node.exe の隣の node_modules\npm\bin\npm-cli.js。見つからなければ undefined。
+ * npm 以外はそのまま返す（gh・claude・git などは .exe）。
+ */
+export function resolveWindowsCommand(
+  command: string,
+  args: readonly string[],
+  nodePath: string,
+  exists: (path: string) => boolean,
+  env: Env = process.env,
+): { command: string; args: readonly string[] } | undefined {
+  if (command !== "npm") return { command, args };
+  const candidates = [env.npm_execpath, win32.join(win32.dirname(nodePath), "node_modules", "npm", "bin", "npm-cli.js")];
+  for (const cli of candidates) {
+    if (cli !== undefined && cli.toLowerCase().endsWith(".js") && exists(cli)) return { command: nodePath, args: [cli, ...args] };
+  }
+  return undefined;
 }
 
 /** 子に渡す環境。外す変数が無ければ undefined（親の環境をそのまま渡す）。 */
