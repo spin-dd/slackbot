@@ -166,7 +166,7 @@ test("F4-1: 課題 #N のスレッドで続きを頼むと、課題 #N にコメ
     const commentUrl = `https://github.com/${repo}/issues/${N}#issuecomment-${100 + t.proc.calls.indexOf(comments[0]!) + 1}`;
 
     // スレッドの親に「課題 #N に続きの依頼を書きました <コメントへのリンク>」が返る。
-    assert.deepEqual(t.slack.posted.at(-1), { channel, threadTs: PARENT, text: `課題 #${N} に続きの依頼を書きました <${commentUrl}>` });
+    assert.deepEqual(t.slack.posted.at(-1), { channel, threadTs: PARENT, text: `課題 #${N} に続きの依頼を書きました <${commentUrl}>\n\n追記した依頼\n> テストも足して` });
 
     // 依頼は対応中で、F2 に渡る。そのチャンネルの実行の方法で、続きの依頼のコメントを範囲にした頼み文で頼む。
     assert.equal(t.started.length, 2);

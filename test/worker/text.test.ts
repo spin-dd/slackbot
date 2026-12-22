@@ -42,6 +42,49 @@ test("I12: 受付の依頼文・題・本文は PC の形と同じ（乱数の 2
   assert.equal(wk.TITLE_LIMIT, pc.TITLE_LIMIT);
 });
 
+test("F1-44: 課題の本文は「## 依頼内容」の下に依頼文、「## Slack」の下に元のスレッドへのリンクを書く（PC の形と受付で同じ。Q-D-111）", () => {
+  const expected = "## 依頼内容\n\nREADME を直して\n\n## Slack\n\n[元のスレッド](<https://example.slack.com/thread>)\n";
+  assert.equal(pc.issueBody("README を直して", "https://example.slack.com/thread"), expected);
+  assert.equal(wk.issueBody("README を直して", "https://example.slack.com/thread"), expected);
+});
+
+test("F1-45: 課題の本文の依頼文は、Slack のメールアドレスのリンクの表記を外してアドレスを表示する（Markdown の行はそのまま。Q-D-111）", () => {
+  const input = " メールは <mailto:sample@example.com|sample@example.com>\n\n- 確認";
+  const expected = "## 依頼内容\n\n メールは sample@example.com\n\n- 確認\n\n## Slack\n\n[元のスレッド](<https://example.slack.com/thread>)\n";
+  assert.equal(pc.issueBody(input, "https://example.slack.com/thread"), expected);
+  assert.equal(wk.issueBody(input, "https://example.slack.com/thread"), expected);
+});
+
+const FOLLOW_UP_LINK = "https://github.com/o/r/issues/12#issuecomment-3";
+
+test("F4-18: 続きの依頼を受け付けた返信は、リンクの後に空行・「追記した依頼」・依頼文の引用を返す（PC の形と受付で同じ。Q-D-110）", () => {
+  const expected = `課題 #12 に続きの依頼を書きました <${FOLLOW_UP_LINK}>\n\n追記した依頼\n> テストも足して`;
+  assert.equal(pc.REPLIES.followUpWritten(12, FOLLOW_UP_LINK, " テストも足して "), expected);
+  assert.equal(wk.REPLIES.followUpWritten(12, FOLLOW_UP_LINK, " テストも足して "), expected);
+});
+
+test("F4-19: 返信の引用は & < > を書き換え、メンションもチャンネルへの通知も起こさない（Q-D-110）", () => {
+  for (const f of [pc.REPLIES.followUpWritten, wk.REPLIES.followUpWritten]) {
+    const text = f(12, FOLLOW_UP_LINK, "対象は <@U1> & <!channel>");
+    assert.ok(text.endsWith("\n> 対象は &lt;@U1&gt; &amp; &lt;!channel&gt;"), text);
+    assert.ok(!/<@U1>|<!channel>/.test(text), text);
+  }
+});
+
+test("F4-20: 依頼文が 601 文字なら、返信の引用は先頭 600 文字で末尾に「…」が付く（サロゲートペアを 1 文字に数える。Q-D-110）", () => {
+  const request = "𠮷".repeat(600) + "x";
+  for (const f of [pc.REPLIES.followUpWritten, wk.REPLIES.followUpWritten]) {
+    assert.equal(f(12, FOLLOW_UP_LINK, request), `課題 #12 に続きの依頼を書きました <${FOLLOW_UP_LINK}>\n\n追記した依頼\n> ${"𠮷".repeat(600)}…`);
+  }
+});
+
+test("F4-21: 依頼文が 600 文字ちょうどなら、返信の引用は全文で「…」は付かない（Q-D-110）", () => {
+  const request = "a".repeat(600);
+  for (const f of [pc.REPLIES.followUpWritten, wk.REPLIES.followUpWritten]) {
+    assert.equal(f(12, FOLLOW_UP_LINK, request), `課題 #12 に続きの依頼を書きました <${FOLLOW_UP_LINK}>\n\n追記した依頼\n> ${request}`);
+  }
+});
+
 test("I12: 境目の例——256 文字ちょうどの題は切らず、257 文字なら 256 文字に切る（サロゲートペアを含む）", () => {
   const fill = (k: number) => "𠮷".repeat(k - Array.from(wk.TITLE_PREFIX).length);
   assert.equal(Array.from(wk.issueTitle(fill(256))).length, 256);
@@ -197,7 +240,11 @@ test("G3: 受付の要約の逃がし方は、行をまたぐフェンス・字�
 
 test("G4 の文: 「断った」「続きの依頼を書きました」・続きの依頼のコメントの本文・続きの依頼の作業を頼む文は PC の形と同じ", () => {
   assert.equal(wk.REPLIES.refused, pc.REPLIES.refused);
-  assert.equal(wk.REPLIES.followUpWritten(12, "https://github.com/o/r/issues/12#issuecomment-3"), pc.REPLIES.followUpWritten(12, "https://github.com/o/r/issues/12#issuecomment-3"));
+  const followUpLink = "https://github.com/o/r/issues/12#issuecomment-3";
+  const followUpText = "続きをお願いします\n対象は <@U1> & <!channel>";
+  const followUpNotice = `課題 #12 に続きの依頼を書きました <${followUpLink}>\n\n追記した依頼\n> 続きをお願いします\n> 対象は &lt;@U1&gt; &amp; &lt;!channel&gt;`;
+  assert.equal(wk.REPLIES.followUpWritten(12, followUpLink, followUpText), followUpNotice);
+  assert.equal(pc.REPLIES.followUpWritten(12, followUpLink, followUpText), followUpNotice);
   for (const text of ["", " 続き", "a\nb", "@ claude"]) assert.equal(wk.followUpBody(text, "https://x.slack.com/p1"), pc.followUpBody(text, "https://x.slack.com/p1"));
   // 作業を頼むコメント（受付）は PC の形の頼み文から「作業のリポジトリ <repo> の」を除き、先頭に @claude を置いた文（共通「許す操作」）。
   const url = "https://github.com/o/r/issues/12#issuecomment-3";

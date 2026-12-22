@@ -757,7 +757,7 @@ export class Receptionist {
       return;
     }
     this.log(`続きの依頼を課題に書いた: ${where} comment=${url}`);
-    await this.requestWork(key, attempt, settled.record, issue, REPLIES.followUpWritten(issue.number, url));
+    await this.requestWork(key, attempt, settled.record, issue, REPLIES.followUpWritten(issue.number, url, first.text));
   }
 
   /**

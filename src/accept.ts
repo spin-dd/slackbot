@@ -184,7 +184,12 @@ export const REPLIES = {
   /** 課題を作れなかったとき（P-2）。パス・トークンを含めない。課題が無いのでリンクは無い。 */
   createFailed: "依頼を課題にできませんでした。`spin-slackbot check` で設定を確かめてから、もう一度依頼してください",
   /** 続きの依頼を受け付けた（F4）。 */
-  followUpWritten: (n: number, commentUrl: string) => `課題 #${n} に続きの依頼を書きました <${commentUrl}>`,
+  followUpWritten(n: number, commentUrl: string, request: string): string {
+    const characters = Array.from(request.trim());
+    const preview = characters.slice(0, 600).join("").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const quoted = preview.split(/\r\n|\n|\r/).map((line) => `> ${line}`).join("\n");
+    return `課題 #${n} に続きの依頼を書きました <${commentUrl}>\n\n追記した依頼\n${quoted}${characters.length > 600 ? "…" : ""}`;
+  },
   /** 続きの依頼を課題に書けなかったとき（P-2・Q-S-059）。パス・トークンを含めない。課題へのリンクを添える。 */
   followUpFailed: (n: number, issueUrl: string) =>
     `続きの依頼を課題 #${n} に書けませんでした。\`spin-slackbot check\` で設定を確かめ、課題を確かめてから、もう一度依頼してください <${issueUrl}>`,
@@ -275,7 +280,8 @@ export function issueTitle(text: string): string {
 
 /** 課題の本文: 依頼文とスレッドへのリンク。 */
 export function issueBody(text: string, threadLink: string): string {
-  return `${text}\n\nSlack のスレッド: ${threadLink}\n`;
+  const request = text.replace(/<mailto:([^|<>\s]+)(?:\|[^<>]*)?>/g, "$1");
+  return `## 依頼内容\n\n${request}\n\n## Slack\n\n[元のスレッド](<${threadLink}>)\n`;
 }
 
 /** 続きの依頼のコメントの本文: 依頼文と、その発言へのリンク（F4 の入出力）。 */
@@ -1035,7 +1041,7 @@ export class Receiver {
     const done: MentionOutcome = report === undefined ? "続きの依頼を書いた" : report === "承認" ? "承認を書いた" : "計画の修正を書いた";
     const notice =
       report === undefined
-        ? REPLIES.followUpWritten(parent.issue.number, commentUrl)
+        ? REPLIES.followUpWritten(parent.issue.number, commentUrl, request.text)
         : report === "承認"
           ? REPLIES.approved(parent.issue.number, plan?.url ?? parent.issue.url)
           : REPLIES.planWritten(parent.issue.number, commentUrl);

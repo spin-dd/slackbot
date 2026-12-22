@@ -428,7 +428,7 @@ test("F1-29: 本文の途中の bot へのメンションは、メンション�
   const t = setup();
   await t.receiver.handleMention(mention("README を直して <@UBOT> 急ぎで"));
   const body = bodyOf(t.proc.calls[0]!);
-  assert.ok(body.startsWith("README を直して  急ぎで\n"), JSON.stringify(body));
+  assert.ok(body.startsWith("## 依頼内容\n\nREADME を直して  急ぎで\n"), JSON.stringify(body));
 });
 
 test("F1-30: 本文が全角空白（U+3000）だけの依頼は、課題を立てず「依頼文が空」を返す", async () => {
@@ -540,7 +540,7 @@ test("F1-42: 末尾に Slack の送信の表示がある依頼は、課題の題
   assert.equal(await t.receiver.handleMention(mention(`<@UBOT> README を直して ${FOOTER} <@U0APP>`)), "課題を立てた");
   const call = t.proc.calls[0]!;
   assert.equal(titleOf(call), "Slack からの依頼: README を直して");
-  assert.ok(bodyOf(call).startsWith(" README を直して\n\nSlack のスレッド: "), bodyOf(call));
+  assert.ok(bodyOf(call).startsWith("## 依頼内容\n\n README を直して\n\n## Slack\n\n"), bodyOf(call));
   assert.ok(!bodyOf(call).includes("使用して送信されました"), bodyOf(call));
   assert.ok(!bodyOf(call).includes("<@U0APP>"), bodyOf(call));
 });
@@ -586,7 +586,7 @@ test("F1-43: 送信の表示の文字が末尾でない依頼は、依頼文と�
   assert.equal(await t.receiver.handleMention(mention(`<@UBOT> ${FOOTER} <@U0APP> の表示を消して`)), "課題を立てた");
   const call = t.proc.calls[0]!;
   assert.equal(titleOf(call), `Slack からの依頼: ${FOOTER} <@U0APP> の表示を消して`);
-  assert.ok(bodyOf(call).startsWith(` ${FOOTER} <@U0APP> の表示を消して\n\n`), bodyOf(call));
+  assert.ok(bodyOf(call).startsWith(`## 依頼内容\n\n ${FOOTER} <@U0APP> の表示を消して\n\n`), bodyOf(call));
 });
 
 test("F1-43: P-K: 送信の表示とメンションの後ろに空白でない文字（幅の無い文字・2 つ目のメンションを含む）が続くと、依頼文は表示の文字を残す（乱数の 2000 例。A3）", () => {
