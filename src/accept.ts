@@ -926,7 +926,7 @@ export class Receiver {
       return "依頼文が空";
     }
     const parallel = this.hooks.parallel;
-    const notStopped = slot !== undefined && parallel?.applies(channel) === true ? parallel.refusal(channel, target.issue.number) : undefined;
+    const notStopped = parallel?.applies(channel) === true ? parallel.refusal(channel, target.issue.number) : undefined;
     if (notStopped !== undefined) {
       release();
       blocked = { why: "同じ課題に止まっていない実行がある", reply: notStopped };

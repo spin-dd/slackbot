@@ -231,8 +231,8 @@ export class World {
     return this.sockets.filter((s) => !s.closed && !s.bot.gone);
   }
 
-  /** 設定したチャンネルで bot にメンションする。届いた接続と envelope_id を返す。 */
-  mention(event: { channel: string; user?: string; text?: string; ts: string; thread_ts?: string }): { socket: FakeSocket; envelopeId: string } {
+  /** 設定したチャンネルで bot にメンションする（type を message にすれば、メンションの無い発言の知らせ）。届いた接続と envelope_id を返す。 */
+  mention(event: { type?: "message"; channel_type?: "channel"; channel: string; user?: string; text?: string; ts: string; thread_ts?: string }): { socket: FakeSocket; envelopeId: string } {
     const socket = this.openSockets().at(-1);
     if (socket === undefined) throw new Error("つながっている bot が無い");
     this.nextEnvelope += 1;

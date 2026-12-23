@@ -986,3 +986,10 @@ test("C4-49: max_parallel が 1 以上の整数でなければ、同時に動か
     assert.equal(line(r, "同時に動かす数")?.status, "誤り", r.stdout);
   }
 });
+
+test("C4-50: max_parallel の値が空なら、書いていないものとして 0 で終わる", async (t) => {
+  for (const value of ["", '""', '" "']) {
+    const r = await check(tempHome(t, pcFiles(undefined, `max_parallel: ${value}\n${PC_CHANNELS}`)), newWorld(), ["check", "--offline"]);
+    assert.equal(r.code, 0, r.stdout);
+  }
+});
