@@ -45,3 +45,9 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run pretest
       - run: node --test .build/test/windows-job.test.js
+      # wrangler は src/wrangler-version.ts の下限。dry-run だけを実行し、Cloudflare に接続しない。
+      - run: npm install --global --engine-strict wrangler@4.74.0
+      - run: node --test .build/test/windows-command.test.js
+        env:
+          SLACKBOT_WRANGLER_DRY_RUN: "1"
+          WRANGLER_SEND_METRICS: "false"
