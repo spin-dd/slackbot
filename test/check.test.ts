@@ -922,6 +922,8 @@ test("C4-43: 許可リストと拒否リストに同じ ID があれば、拒否
   assert.equal(r.code, 0, r.stdout);
   assert.equal(line(r, "拒否リスト")?.status, "注意");
   assert.match(line(r, "拒否リスト")!.text, /u0123456789.*拒否を優先/);
+  const offline = await check(tempHome(t, pcFiles(PC_ENV, `denied_users: [u0123456789]\n${PC_CHANNELS}`)), newWorld(), ["check", "--offline"]);
+  for (const result of [r, offline]) assert.equal(lastLine(result), "通らなかった項目は無い（注意がある）。");
 });
 
 test("C4-44: 引用符の無い * で YAML として読めなければ、\"*\" と書くよう案内する", async (t) => {
