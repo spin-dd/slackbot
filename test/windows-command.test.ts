@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { cpSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -59,7 +60,7 @@ test("C5-29: Windows で npm が作った wrangler.cmd を使い、空白を含�
   writeFileSync(join(config, ".env"), "SLACK_BOT_TOKEN=xoxb-dummy\nSLACK_SIGNING_SECRET=dummy-sign\nGITHUB_TOKEN=github_pat_dummy\nGITHUB_WEBHOOK_SECRET=dummy-hook\n");
   writeFileSync(join(config, "channels.yml"), "allowed_users:\n  - U0123456789\nchannels:\n  - id: C0000000001\n    repo: octo/one\n");
   const worker = join(dir, "worker");
-  cpSync(join(root, "worker"), worker, { recursive: true });
+  await cp(join(root, "worker"), worker, { recursive: true });
   let stdout = "";
   let stderr = "";
   const code = await main(["cloud", "deploy"], { stdout: (s) => (stdout += s), stderr: (s) => (stderr += s) }, {
@@ -102,7 +103,7 @@ test("C4-52: Windows で npm が作った claude.cmd（中身は claude.exe）�
 test("C5-31: Windows で本物の wrangler が、配る受付のソースと作った設定を読み込み、Cloudflare に接続しない dry-run を 0 で終える", { ...windows, skip: process.env.SLACKBOT_WRANGLER_DRY_RUN !== "1" }, async (t) => {
   const dir = tempDir(t);
   const worker = join(dir, "worker");
-  cpSync(join(root, "worker"), worker, { recursive: true });
+  await cp(join(root, "worker"), worker, { recursive: true });
   const config = join(dir, "wrangler.json");
   const secrets = join(dir, "secrets.json");
   const base = JSON.parse(readFileSync(join(worker, "wrangler.json"), "utf8")) as Record<string, unknown>;

@@ -63,6 +63,7 @@ function newWorld(): World {
     ghDown: false,
     missing: new Set(),
     versionFails: new Set(),
+    wranglerVersion: "4.74.0",
     nodeVersion: "22.12.0",
     created: 0,
   };
@@ -873,4 +874,17 @@ test("C4-16: 実行の方法が cloud のチャンネルがあり、authMethod �
   const r = await check(tempHome(t, { ".env": PC_ENV, "channels.yml": channels }), world);
   assert.notEqual(r.code, 0);
   assert.equal(line(r, "Claude Code のログインの種類")?.status, "誤り");
+});
+
+test("C4-51: check --cloud で wrangler が無いか版が古ければ、wrangler を名指して直し方を添え、0 以外で終わる", async (t) => {
+  const missing = newWorld();
+  missing.missing.add("wrangler");
+  const old = newWorld();
+  old.wranglerVersion = "4.73.9";
+  for (const world of [missing, old]) {
+    const r = await check(tempHome(t, cloudFiles()), world, ["check", "--cloud"]);
+    assert.notEqual(r.code, 0);
+    assert.deepEqual(errorItems(r), ["wrangler"]);
+    assert.match(line(r, "wrangler")!.text, /npm install -g --engine-strict wrangler/);
+  }
 });
