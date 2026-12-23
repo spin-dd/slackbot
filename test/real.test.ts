@@ -113,3 +113,11 @@ test("C6-8: Windows で npm を起こせないとき、本物の口は ENOENT �
   const runner = createRealProcessRunner({ npm_execpath: undefined }, "win32");
   await assert.rejects(runner.run("npm", ["--version"]), (e: NodeJS.ErrnoException) => e.code === "ENOENT");
 });
+
+test("足す指定の変数は、外した後の子の環境にだけ入り、親の環境を変えない", async (t) => {
+  t.after(() => delete process.env.SLACKBOT_KEEP);
+  process.env.SLACKBOT_KEEP = "parent";
+  const result = await createRealProcessRunner({}).run(process.execPath, ["-e", printEnv], { unsetEnv: ["SLACKBOT_KEEP"], setEnv: { SLACKBOT_KEEP: "child" } });
+  assert.equal((JSON.parse(result.stdout) as unknown[])[2], "child");
+  assert.equal(process.env.SLACKBOT_KEEP, "parent");
+});

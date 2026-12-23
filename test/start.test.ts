@@ -1398,3 +1398,52 @@ test("I8: プロセス表の kill が投げても（権限が無い、など）�
   w.table.kill = original;
   assert.equal(await again.stop(1_000), 0);
 });
+
+// ---- API 接続モードと許可リストの "*"（#269）----
+
+const API_KEY = "test-api-key-value";
+const EVERYONE_CHANNELS = `auth: api_key\n${channelsYml([CH_A], '["*"]')}    claude_args: [--permission-mode, dontAsk, --max-budget-usd, "5"]\n`;
+
+test("C2-34: API 接続モードなら、claude -p にだけ API キーと子の環境の掃除を渡し、優先される認証を外し、gh には渡さず、出力に値を出さない", async (t) => {
+  const { w, bot } = await startRunning(t, `${ENV_OK}ANTHROPIC_API_KEY=${API_KEY}\n`, EVERYONE_CHANNELS);
+  await request(w, bot, A, 1, 1);
+  const claude = w.claudeRuns[0]!.options!;
+  assert.deepEqual(claude.setEnv, { ANTHROPIC_API_KEY: API_KEY, CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" });
+  for (const name of ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]) {
+    assert.ok(claude.unsetEnv!.includes(name), name);
+  }
+  const gh = w.procCalls.filter((c) => c.command === "gh");
+  assert.ok(gh.length > 0);
+  for (const c of gh) {
+    assert.equal(c.options?.setEnv, undefined);
+    assert.ok(c.options?.unsetEnv?.includes("ANTHROPIC_API_KEY"));
+  }
+  assert.ok(!bot.output().includes(API_KEY));
+  assert.equal(await bot.stop(), 0);
+});
+
+test("C2-35: auth の無い設定では、.env に API キーがあっても claude -p に渡さず、外す変数も今までと同じ", async (t) => {
+  const { w, bot } = await startRunning(t, `${ENV_OK}ANTHROPIC_API_KEY=${API_KEY}\n`);
+  await request(w, bot, A, 1, 1);
+  const claude = w.claudeRuns[0]!.options!;
+  assert.equal(claude.setEnv, undefined);
+  assert.deepEqual(claude.unsetEnv, ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"]);
+  assert.ok(w.procCalls.filter((c) => c.command === "gh").every((c) => c.options?.unsetEnv === undefined));
+  assert.equal(await bot.stop(), 0);
+});
+
+test("C2-36: 許可リストが * で条件を欠けば、全員の許可を名指して止まり、Slack につながない", async (t) => {
+  const r = await startFails(t, ENV_OK, channelsYml([CH_A], '["*"]'));
+  assert.equal(r.code, EXIT_FAILURE);
+  assert.deepEqual(r.items, ["全員の許可"]);
+  assert.equal(r.w.httpCalls.length, 0);
+});
+
+test("C2-37: 許可リストと拒否リストに同じ ID があれば、起動の出力に注意を出し、起動してその人の依頼に反応しない", async (t) => {
+  const { w, bot } = await startRunning(t, ENV_OK, `denied_users: [${USER}]\n${CHANNELS_OK}`);
+  assert.match(bot.err, /\[注意\] 拒否リスト/);
+  w.mention({ channel: A, ts: ts(1) });
+  await bot.waitFor(() => bot.err.includes("反応しない（拒否リストにある）"), "拒否のログ");
+  assert.equal(w.issues.length, 0);
+  assert.equal(await bot.stop(), 0);
+});

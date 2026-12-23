@@ -36,6 +36,11 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | チャンネルの数 | `channels.yml` にチャンネルが 1 つも無い | ○ | C2 |
 | 時間の上限（PC の形） | 書いていない・下の「境界の細部」の形でない | ○ | Q-R-003・Q-S-006 |
 | 許可リスト | 書いていない・空・`@` で始まる値か空白を含む値（名前の書き間違い）がある | ○ | Q-S-010 |
+| 接続 | `auth` の値が `api_key` でない（空は書いていないものとする） | ○ | Q-R-061 |
+| API キー（PC の形） | `auth: api_key` なのに、`.env` の `ANTHROPIC_API_KEY` が無いか空 | ○ | Q-R-061 |
+| 拒否リスト | `*` がある・空の値か、`@` で始まる値か空白を含む値（名前の書き間違い）がある | ○ | Q-R-060 |
+| 全員の許可 | 許可リストに `*` があるのに、下の「許可リストの `*` の条件」を欠く | ○ | Q-S-090 |
+| Slack のメンバーの確認 | 許可リストに `*` があるのに、bot のトークンで `users.info` を呼べない（`users:read` の権限が無い） | ○ | Q-S-090 |
 | チャンネルの ID | 書いていない・`#` で始まる値か空白を含む値（チャンネルの名前の書き間違い）・同じ ID が 2 回ある | ○ | 要求「チャンネルの設定」 |
 | 作業のリポジトリ | 書いていない・`owner/name` の形でない | ○ | 要求「チャンネルの設定」 |
 | 実行の方法（PC の形） | 書いていない・`cloud`・`local` のどちらでもない | ○ | Q-R-002 |
@@ -49,6 +54,17 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | Claude Code のログインの種類（PC の形） | 実行の方法が `cloud` のチャンネルがあるのに、`claude auth status` の `authMethod` が `claude.ai` でない（`claude.ai` 以外の値はどれも誤りとする） | | Q-S-036 |
 | GitHub のトークン（クラウドの形） | 無い・作業のリポジトリの課題を読み書きできない | ○ | Q-R-024 |
 
+**許可リストの `*` は、次の条件がそろったときだけ使える（Q-S-090）**
+
+- `auth: api_key` がある（2 つの形とも）。
+- PC の形では、実行の方法が `cloud` のチャンネルが無く、すべてのチャンネルの `claude_args` に `bypassPermissions` でない権限モードと `--max-budget-usd` がある（権限モードの省略は `bypassPermissions` と同じに扱う）。
+- クラウドの形の権限モードと費用の上限は作業のリポジトリの workflow に書くので、検査しない。
+- 欠けた条件は、1 度にすべて直し方とともに知らせる。
+
+- 接続・API キー・拒否リスト・全員の許可・Slack のメンバーの確認は、関係する設定（`auth`・`denied_users`・許可リストの `*`）があるときだけ確かめ、無ければ項目を出さない。
+- 許可リストと拒否リストに同じ ID があるときは、誤りでなく注意として、拒否を優先することを知らせる。注意だけなら 0 で終わり、C2・C5 も止まらない（Q-R-060）。
+- `channels.yml` に引用符の無い `*` があって YAML として読めないときは、`"*"` と書くよう知らせる。
+- API 接続モードで実行の方法が `cloud` のチャンネルが無ければ、Claude Code のログインとその種類を確かめない（`claude` のコマンドがあるかだけを見る。Q-R-061）。
 - 許可リストとチャンネルの ID の誤りの条件は、名前を書いた書き間違いを見つけるためだけのもので、bot は ID の文字の種類や先頭の文字の決まりを確かめない（Slack の資料に形の決まりが無い）。
 - 許可リスト・チャンネルの ID・実行の方法・作業のリポジトリの値は、英字の大文字小文字を区別せずに比べる（Slack が送るメンバー ID・チャンネルの ID と比べるときも、`cloud`・`local` と比べるときも同じ）。起動の検査で通した値が、依頼のときに黙って一致しないことを作らない（Q-S-045）。
 - 設定のファイルの読み方の誤りでは、読めないファイルと、分かればその行か項目を名指す。
@@ -84,9 +100,9 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 
 - `spin-slackbot init` は PC の形の雛形を `~/.config/slackbot/` に作る。
 - `spin-slackbot init --cloud` はクラウドの形の雛形を `~/.config/slackbot/cloud/` に作る（Q-S-018）。
-- PC の形の `.env` の雛形には `SLACK_BOT_TOKEN`・`SLACK_APP_TOKEN` と時間の上限の欄を置き、時間の上限には 30 分と書いておく（要求「入れ方とコマンド」・Q-R-003・Q-S-006）。
+- PC の形の `.env` の雛形には `SLACK_BOT_TOKEN`・`SLACK_APP_TOKEN`・時間の上限・API キー（`ANTHROPIC_API_KEY`）の欄を置き、時間の上限には 30 分と書いておく（要求「入れ方とコマンド」・Q-R-003・Q-S-006・Q-R-061）。
 - クラウドの形の `.env` の雛形には、Slack のトークンと署名の鍵・GitHub のトークン・GitHub の webhook の鍵の欄を置く（要求「クラウドの形」）。
-- `channels.yml` の雛形には、先頭に許可リストの欄を置き（Q-S-010）、続けてチャンネルの ID・作業のリポジトリと、PC の形なら実行の方法・作業フォルダの欄を、用語の説明つきで置く（要求「設定のわかりやすさ」）。
+- `channels.yml` の雛形には、先頭に許可リストの欄を置き（Q-S-010）、続けて拒否リスト・接続（`auth`）・チャンネルの ID・作業のリポジトリと、PC の形なら実行の方法・作業フォルダの欄を、用語の説明つきで置く（要求「設定のわかりやすさ」）。
 - 雛形の実行の方法の欄は、書き漏れに気づけるよう、書き方の例とともに置く（Q-R-002）。
 - 欄の名前（要求で決まった `SLACK_BOT_TOKEN`・`SLACK_APP_TOKEN` を除く）は実装で決め、仕様は欄の意味と検査の条件だけを決める（Q-S-037）。
 - 実装で決めた欄の名前は、雛形・`.env.example`・README の 3 つで同じにする（Q-S-037）。
@@ -234,6 +250,10 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | C2-31 | `channels.yml` が YAML として読めない・`.env` の時間の上限が書いていない | `spin-slackbot start` | `channels.yml` と時間の上限を名指しし、許可リスト・チャンネルの ID などの `channels.yml` の項目は名指さずに 0 以外で終わる | 設定の検査の項目 |
 | C2-32 | `.env` だけがあり `channels.yml` が無い・`.env` は正しい | `spin-slackbot start` | `channels.yml` が無いことと `spin-slackbot init` を走らせるよう知らせて 0 以外で終わり、チャンネルの数・許可リストなど `channels.yml` の項目は名指さず、Slack につながない | 設定の検査の項目 |
 | C2-33 | `channels.yml` にチャンネルの ID `C012ABCDEF` と `c012abcdef` の 2 つのチャンネルがある | `spin-slackbot start` | 同じ ID が 2 回あるとしてチャンネルの ID を名指しして 0 以外で終わる | 設定の検査の項目・Q-S-045 |
+| C2-34 | PC の形・`auth: api_key`・`.env` に API キーがある | 依頼する | `claude -p` の環境に API キーと `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` があり、優先される認証（`ANTHROPIC_AUTH_TOKEN`・クラウド事業者の指定）と Slack のトークンが無い。`gh` には API キーを渡さず、出力に値が出ない | Q-R-061・原則 P-1 |
+| C2-35 | PC の形・`auth` が無い・`.env` に API キーがある | 依頼する | `claude -p` に API キーを渡さず、外す変数は Slack のトークンだけである | Q-R-061 |
+| C2-36 | 許可リストが `*`・条件を欠く | `spin-slackbot start` | 全員の許可を名指して 0 以外で終わり、Slack につながない | Q-S-090 |
+| C2-37 | 許可リストと拒否リストに同じ ID がある | `spin-slackbot start` の後に、その人が依頼する | 起動のときに注意を知らせて起動し、依頼には反応しない | Q-R-060 |
 
 ## C3 spin-slackbot service install・uninstall
 
@@ -485,6 +505,14 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | C4-37 | PC の形・git が無い・`claude --version` が 0 以外で終わる・ほかは正しい | `spin-slackbot check --offline` | git と `claude` を無いとして誤りに名指し、作業フォルダは確かめず名指さず、ほかの項目は通ったと出し、0 以外で終わる | C4 オフライン診断・C4 呼ぶ側の分岐 |
 | C4-38 | クラウドの形・`GITHUB_TOKEN` が `github_pat_`（接頭辞だけ）・`SLACK_BOT_TOKEN` が `XOXB-abc`・ほかは正しい | `spin-slackbot check --cloud --offline` | GitHub のトークンと bot のトークンの 2 つを誤りとして名指し、トークンの値を出さず、0 以外で終わる | C4 オフライン診断・原則 P-1 |
 | C4-39 | `claude_args` の形式、予約引数、権限モードの値、既知の引数の値、またはチャンネルの実行方法が不正 | `spin-slackbot check --offline` または `spin-slackbot start` | Slack API を呼ばず、`claude_args` の誤りを表示して 0 以外で終わる | 共通「設定の検査の項目」 |
+| C4-40 | `auth` が `api_key` でない値 | `spin-slackbot check --offline` | 接続を名指して 0 以外で終わる | Q-R-061 |
+| C4-41 | PC の形・`auth: api_key`・`.env` に API キーが無い | `spin-slackbot check --offline` | API キーを名指して 0 以外で終わる。書けば通り、値を出さない | Q-R-061 |
+| C4-42 | `denied_users` に `*` か、`@` で始まる値がある | `spin-slackbot check --offline` | 拒否リストを名指して 0 以外で終わる | Q-R-060 |
+| C4-43 | 許可リストと拒否リストに同じ ID がある・ほかは正しい | `spin-slackbot check` | 拒否を優先することを注意として知らせ、0 で終わる | Q-R-060 |
+| C4-44 | `channels.yml` に引用符の無い `*` がある | `spin-slackbot check --offline` | 設定のファイルの読み方を名指し、`"*"` と書くよう知らせて 0 以外で終わる | Q-R-060 |
+| C4-45 | 許可リストが `*`・条件の 1 つを欠く | `spin-slackbot check --offline` | 全員の許可を名指し、欠けた条件と直し方を知らせて 0 以外で終わる。そろえば通る | Q-S-090 |
+| C4-46 | 許可リストが `*`・bot に `users:read` の権限が無い | `spin-slackbot check`・`spin-slackbot check --cloud` | Slack のメンバーの確認を名指し、権限を足して入れ直すよう知らせて 0 以外で終わる | Q-S-090 |
+| C4-47 | API 接続モード・`claude` にログインしていない | `spin-slackbot check` | 実行の方法が `local` だけなら 0 で終わり、`cloud` のチャンネルがあれば Claude Code のログインを名指す | Q-R-061 |
 
 ## C5 spin-slackbot cloud deploy
 
@@ -497,7 +525,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 - 秘密（Slack のトークンと署名の鍵・GitHub のトークンと webhook の鍵）は Worker の秘密（secrets）として載せ、受付のコードと設定の中には書かない（要求「クラウドの形」）。
 - 受付のコードと秘密と `channels.yml` は 1 回の deploy で載せ、一緒に切り替える（版を切り替える前の失敗で前のまま動き続ける約束を守るため。下の「エラー」の Q-D-103）。
 - deploy のために秘密を書く一時のフォルダは OS の一時の置き場所に作り、フォルダも中のファイルも持ち主だけが読める（作業のリポジトリ・cwd・入れた先のフォルダには書かない。C5 の決定で、要求は秘密をリポジトリと受付のコードに出さないことだけを決める）。
-- チャンネルの設定と許可リストは、受付が読める場所に載せる（Q-R-023）。
+- チャンネルの設定・許可リスト・拒否リストは、受付が読める場所に載せる（Q-R-023）。
 - 終わったら、Slack のアプリの送信先と GitHub の webhook に登録する URL を表示する。
 - deploy が通った後、動いている受付は、Cloudflare の既定のとおり、休むか最大 5 分たつまで前のコード・前の秘密・前の `channels.yml` で応えることがある（Q-S-069）。
 - 切り替わる前に受け付けた依頼の続き（応答の後の処理・作業の終わりの知らせ）を前と新しいどちらの版が扱うかは約束しない（Cloudflare は前の版で終えることを保証しない）。
@@ -610,6 +638,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | C5-24 | クラウドの形の設定が正しい・一時のフォルダに設定を書けない | `spin-slackbot cloud deploy` | `wrangler deploy` を呼ばずに、何も載せずに止まったと知らせて 0 以外で終わり、一時のフォルダが残らない | C5 エラー |
 | C5-25 | クラウドの形の設定が正しい | `spin-slackbot cloud deploy` で `wrangler deploy` を呼ぶ時点の、秘密を書いた一時のフォルダとファイルを見る | フォルダは OS の一時の置き場所の下にあり、cwd・作業のリポジトリ・入れた先のフォルダの下に無く、フォルダもファイルも持ち主のほかは読めない | C5 入出力 |
 | C5-26 | クラウドの形の設定が正しい・`wrangler --version` の出力が `4.73.9 (update available 4.80.0)` | `spin-slackbot cloud deploy` | 最初の番号 4.73.9 を読み、版が古いと知らせ、`wrangler deploy` を呼ばずに、何も載せずに止まったと知らせて 0 以外で終わる | C5 エラー・C5 境界の細部 |
+| C5-27 | クラウドの形の設定が正しい・`denied_users` がある | `spin-slackbot cloud deploy` | 拒否リストが許可リストと一緒に受付に載る | Q-R-060 |
 
 ## C6 spin-slackbot update
 
@@ -712,7 +741,9 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 - `.env.example`（PC の形とクラウドの形）: 欄の名前だけを書き、値は書かない（要求「入れ方とコマンド」）。
 - Slack のアプリの manifest（PC の形とクラウドの形の 2 つ）: PC の形は Socket Mode、クラウドの形は送信先の URL で、どちらも `app_mention` を受ける（Q-R-019）。
 - PC の形の manifest だけは、報告スレッドのメンションの無い返信を受ける発言の知らせ `message.channels`・`message.groups` も受ける（`request.md` の F8・Issue #225。契約の正: 連携先の文書 docs.slack.dev:/reference/events/message.channels・/reference/events/message.groups）。
-- manifest の bot の権限は、`app_mention` を受ける `app_mentions:read`・スレッドに返す `chat:write`・チャンネルへの参加を確かめる `channels:read`・`groups:read` だけにする。PC の形だけは、報告スレッドの親投稿を読む `channels:history`・`groups:history` を足す（`request.md` の F8。契約の正: 連携先の文書 docs.slack.dev:/reference/methods/conversations.replies）（契約の正: 連携先の文書 docs.slack.dev:/reference/app-manifest・/reference/events/app_mention・/reference/methods/chat.postMessage。Q-R-009）。
+- manifest の bot の権限は、`app_mention` を受ける `app_mentions:read`・スレッドに返す `chat:write`・チャンネルへの参加を確かめる `channels:read`・`groups:read`・許可リストの `*` で正式メンバーかを確かめる `users:read`（契約の正: 連携先の文書 docs.slack.dev:/reference/methods/users.info。Q-R-060）だけにする。PC の形だけは、報告スレッドの親投稿を読む `channels:history`・`groups:history` を足す（`request.md` の F8。契約の正: 連携先の文書 docs.slack.dev:/reference/methods/conversations.replies）（契約の正: 連携先の文書 docs.slack.dev:/reference/app-manifest・/reference/events/app_mention・/reference/methods/chat.postMessage。Q-R-009）。
+- README の API 接続モード: `auth: api_key` の設定・許可リストの `*` の対象と条件・拒否リスト・API キーより優先される認証があることを書く（Q-R-060・Q-R-061・Q-S-090）。
+- 作業のリポジトリに置く workflow の雛形には、API 接続モードで使う `anthropic_api_key` の行と `--max-budget-usd` の例を、コメントで添える（Q-R-061）。
 - 作業のリポジトリに置く workflow の雛形: `@claude` を付けたコメントで起動し、時間の上限を 30 分にし、許す道具を足す指定を書かない（Q-R-021・Q-R-025）。
 - workflow の雛形は、権限の設定に無い操作を拒みファイルの編集だけを許す指定を書き（Q-S-023）、利用者本人が付けたコメントのときだけ起動し（Q-S-025）、claude-code-action に `github_token` を渡さず（作業のコメントを `claude[bot]` が書くため。`cloud.md` の「結果のコメントの印」・Q-S-067）、作業の終わりの知らせからどの課題のどの依頼の作業かを引けるようにする。
 - `safety/`: 危ないことの確かめの記録（要求「安全」）と、受け入れの条件のうち人が試す確かめ（作業のリポジトリの `AGENTS.md` を変えると結果が変わること・別の PC で README の手順だけで動くこと）の、PC の形（実行の方法 `cloud`・`local` ごと）とクラウドの形ごとの記録（Q-S-030）。
@@ -752,7 +783,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | テストケース | 前提 | 操作・入力 | 期待結果 | 根拠 |
 | --- | --- | --- | --- | --- |
 | D1-1 | リポジトリ | `.env.example` を開く | 欄の名前があり、値が書かれていない | 要求「入れ方とコマンド」 |
-| D1-2 | リポジトリ | PC の形の manifest で Slack のアプリを作る | Socket Mode で `app_mention`・`message.channels`・`message.groups` を受けるアプリができ、bot の権限は `app_mentions:read`・`chat:write`・`channels:read`・`groups:read`・`channels:history`・`groups:history` だけである | Q-R-019・D1 入出力・F8 |
+| D1-2 | リポジトリ | PC の形の manifest で Slack のアプリを作る | Socket Mode で `app_mention`・`message.channels`・`message.groups` を受けるアプリができ、bot の権限は `app_mentions:read`・`chat:write`・`channels:read`・`groups:read`・`channels:history`・`groups:history`・`users:read` だけである | Q-R-019・D1 入出力・F8 |
 | D1-3 | リポジトリ | workflow の雛形を開く | `@claude` で起動し、上限が 30 分で、許す道具を足す指定が無く、権限の設定に無い操作を拒む指定と、利用者本人のコメントだけで起動する条件があり、claude-code-action に `github_token` を渡す指定が無く、作業の終わりの知らせに課題と依頼を引ける値が入る | Q-R-021・Q-R-025・Q-S-023・Q-S-025・Q-S-067 |
 | D1-4 | リポジトリ | README を開く | 用語の説明と、Slack の画面ごとの手順と、注意の項目（D1 の入出力の「README の注意」の全部。PC の形では受け付けた依頼を途中で止める手段が無いこと（クラウドの形の取り消しの手段と分けて）と、`cloud` のセッションを打ち切った後の結果は課題にだけ残ることを含む）がすべてある | 要求「README の注意」・Q-S-038 |
 | D1-5 | リポジトリ | `safety/` を開く | 要求「安全」の項目ごとに、試した結果と、防げなかったものの理由と対応がある | 要求「安全」 |
@@ -760,7 +791,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | D1-8 | リポジトリ | README の注意を開く | 実行の方法 `local` と `cloud` の違い（コメントを許す決まりの効き方・アプリを入れたリポジトリでは push 済みの内容から始まる・アプリが無いと手元をコミットしていない変更ごと束ねて送ることがある・API キーで使えない・確かめずに実行されうる・`cloud` のセッションでは `gh issue`・`gh pr` が拒まれる）が、実行の方法ごとに、アプリの有無の条件を分けて書いてある | Q-S-030・共通「許す操作」 |
 | D1-9 | リポジトリ | README のクラウドの形を開く | GitHub の webhook に `workflow_run` を登録する手順と、workflow の雛形に利用者本人の GitHub のユーザー名を書く手順と、workflow を作業のリポジトリの既定のブランチに置く手順と、Claude の GitHub アプリを作業のリポジトリに入れる手順がある | Q-S-020・Q-S-024・Q-S-025・D1 入出力 |
 | D1-7 | リポジトリ | README を開く | `npm install -g` と `npx` の手順と前提が書いてある | 要求「入れ方とコマンド」 |
-| D1-11 | リポジトリ | クラウドの形の manifest で Slack のアプリを作る | 送信先の URL で `app_mention` を受けるアプリができ、bot の権限は `app_mentions:read`・`chat:write`・`channels:read`・`groups:read` だけである | Q-R-019・D1 入出力 |
+| D1-11 | リポジトリ | クラウドの形の manifest で Slack のアプリを作る | 送信先の URL で `app_mention` を受けるアプリができ、bot の権限は `app_mentions:read`・`chat:write`・`channels:read`・`groups:read`・`users:read` だけである | Q-R-019・D1 入出力 |
 | D1-12 | リポジトリ | `docs/INSTALL.md` を開く | PC の形とクラウドの形の手順ごとに、走らせるコマンドと期待する結果・利用者が操作する段階（ログイン・秘密の入力）・`spin-slackbot check --offline` での診断が書いてあり、README と AGENTS.md から辿れる | D1 入出力・要求「入れ方とコマンド」 |
 | D1-13 | リポジトリ | README の注意を開く | 作業のリポジトリに `CLAUDE.md` があると `AGENTS.md` が読まれないことと、`CLAUDE.md` に `@AGENTS.md` を書いて読み込む案内が書いてある | D1 入出力・要求「作るもの」 |
 

@@ -72,6 +72,7 @@ const WORKER_URL_ALL = /https:\/\/[A-Za-z0-9.-]+\.workers\.dev\b/g;
 /** 受付に載せるチャンネルの設定と許可リスト（channels.yml の欄の名前のまま）。 */
 export interface DeployedSettings {
   allowed_users: string[];
+  denied_users?: string[];
   channels: { id: string; repo: string }[];
 }
 
@@ -79,19 +80,16 @@ export interface DeployedSettings {
 export function settingsFromChannels(text: string): DeployedSettings | undefined {
   const parsed = parseChannels(text);
   if (!parsed.ok) return undefined;
-  const { allowedUsers, channels } = parsed.file;
-  if (!Array.isArray(allowedUsers) || !Array.isArray(channels)) return undefined;
-  const users: string[] = [];
-  for (const u of allowedUsers) {
-    if (typeof u !== "string") return undefined;
-    users.push(trimSpace(u));
-  }
+  const { allowedUsers, deniedUsers = [], channels } = parsed.file;
+  if (!Array.isArray(allowedUsers) || !Array.isArray(deniedUsers) || !Array.isArray(channels)) return undefined;
+  if (![...allowedUsers, ...deniedUsers].every((u) => typeof u === "string")) return undefined;
+  const ids = (list: readonly unknown[]) => list.map((u) => trimSpace(String(u)));
   const list: { id: string; repo: string }[] = [];
   for (const c of channels) {
     if (c.wrongType || typeof c.id !== "string" || typeof c.repo !== "string") return undefined;
     list.push({ id: trimSpace(c.id), repo: trimSpace(c.repo) });
   }
-  return { allowed_users: users, channels: list };
+  return { allowed_users: ids(allowedUsers), ...(deniedUsers.length > 0 ? { denied_users: ids(deniedUsers) } : {}), channels: list };
 }
 
 /** 載せる wrangler の設定を作る。元の設定に、入口の絶対パスとチャンネルの設定の変数を足す（秘密は入れない）。 */
@@ -120,7 +118,7 @@ export function mayHaveSwitched(output: string): boolean {
 /** 起動の検査の結果のうち、通らなかった行。届かなかった項目は誤りとして名指す（cli.md C5「エラー」）。 */
 function failedLines(lines: readonly CheckLine[]): CheckLine[] {
   return lines
-    .filter((l) => l.status !== "通った")
+    .filter((l) => l.status === "誤り" || l.status === "届かなかった")
     .map((l) => (l.status === "届かなかった" ? { ...l, status: "誤り" as const, detail: `届かなかったので確かめられなかった（誤りに数える）: ${l.detail}` } : l));
 }
 
@@ -161,6 +159,8 @@ async function deployOnce(io: CliIo, deps: CloudDeployDeps, stoppedBy: () => str
   // 1. 起動の検査（cli.md「共通」の「設定の検査の項目」の「起動の検査 ○」）。通らなければ何も載せない。
   const result = await runCheck("cloud", deps, { startupOnly: true, signal: stopSignal });
   if (halted()) return EXIT_FAILURE;
+  const notes = result.lines.filter((l) => l.status === "注意");
+  if (notes.length > 0) err(`${notes.map(formatLine).join("\n")}\n`);
   if (!result.ok) {
     const bad = failedLines(result.lines);
     const noFile = bad.some((l) => l.item === "設定のファイル");

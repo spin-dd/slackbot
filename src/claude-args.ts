@@ -62,6 +62,14 @@ export function parseClaudeArguments(items: readonly unknown[]): ClaudeArguments
   return hasPermissionMode ? args : [...DEFAULT_PERMISSION_ARGS, ...args];
 }
 
+/** claude_args の指定の値（`--flag value` と `--flag=value` の両方）。無ければ undefined。 */
+export function claudeArgumentValue(args: readonly string[], flag: string): string | undefined {
+  const index = args.findIndex((arg) => arg === flag || arg.startsWith(`${flag}=`));
+  const arg = args[index];
+  if (arg === undefined) return undefined;
+  return arg === flag ? args[index + 1] : arg.slice(flag.length + 1);
+}
+
 export function localPrintArgs(sessionId: string, args: readonly string[] = DEFAULT_PERMISSION_ARGS): string[] {
   return ["--session-id", sessionId, ...args];
 }

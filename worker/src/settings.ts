@@ -1,6 +1,6 @@
 // 受付が読むチャンネルの設定と許可リスト（cli.md の C5「チャンネルの設定と許可リストは、受付が読める場所に載せる」・Q-R-023）。
 // C5（spin-slackbot cloud deploy）が Worker の平文の変数 SLACKBOT_SETTINGS に JSON で載せる。欄の名前は channels.yml と同じ。
-//   {"allowed_users": ["U…"], "channels": [{"id": "C…", "repo": "owner/name"}]}
+//   {"allowed_users": ["U…"], "denied_users": ["U…"], "channels": [{"id": "C…", "repo": "owner/name"}]}
 // 秘密ではないので secrets にしない（秘密は env.ts の SECRET_NAMES）。
 
 export const SETTINGS_VAR = "SLACKBOT_SETTINGS";
@@ -14,6 +14,7 @@ export interface ChannelSetting {
 
 export interface ReceptionSettings {
   readonly allowedUsers: readonly string[];
+  readonly deniedUsers: readonly string[];
   readonly channels: readonly ChannelSetting[];
 }
 
@@ -38,6 +39,8 @@ export function readSettings(env: Readonly<Record<string, unknown>>): SettingsRe
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { ok: false, reason: `${SETTINGS_VAR} がオブジェクトでない` };
   const obj = parsed as Record<string, unknown>;
   if (!isStringArray(obj["allowed_users"])) return { ok: false, reason: `${SETTINGS_VAR} の allowed_users が文字列の並びでない` };
+  const deniedUsers = obj["denied_users"] ?? [];
+  if (!isStringArray(deniedUsers)) return { ok: false, reason: `${SETTINGS_VAR} の denied_users が文字列の並びでない` };
   const channels = obj["channels"];
   if (!Array.isArray(channels)) return { ok: false, reason: `${SETTINGS_VAR} の channels が並びでない` };
   const out: ChannelSetting[] = [];
@@ -48,5 +51,5 @@ export function readSettings(env: Readonly<Record<string, unknown>>): SettingsRe
     }
     out.push({ id: ch["id"], repo: ch["repo"] });
   }
-  return { ok: true, settings: { allowedUsers: obj["allowed_users"], channels: out } };
+  return { ok: true, settings: { allowedUsers: obj["allowed_users"], deniedUsers, channels: out } };
 }
