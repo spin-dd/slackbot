@@ -241,9 +241,9 @@ test("F9-20: 止まっていない実行のある課題の報告スレッドの�
   await again.untilReady(1_000);
   assert.ok(!stuck.ended);
   const before = w.comments.length;
-  for (const [n, text] of [[11, "<@UBOT> OK"], [12, "OK"]] as const) {
+  for (const [n, event] of [[11, { text: "<@UBOT> OK" }], [12, { type: "message", channel_type: "channel", text: "OK" }]] as const) {
     const replies = w.postsTo(A, ts(9), NOT_STOPPED_REPLY).length;
-    w.mention({ channel: A, ts: ts(n), thread_ts: ts(9), text });
+    w.mention({ channel: A, ts: ts(n), thread_ts: ts(9), ...event });
     await again.waitFor(() => w.postsTo(A, ts(9), NOT_STOPPED_REPLY).length > replies, `依頼 ${n} の断り`);
   }
   assert.equal(w.comments.length, before);

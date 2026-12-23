@@ -518,6 +518,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | C4-47 | API 接続モード・`claude` にログインしていない | `spin-slackbot check` | 実行の方法が `local` だけなら 0 で終わり、`cloud` のチャンネルがあれば Claude Code のログインを名指す | Q-R-061 |
 | C4-48 | `channels.yml` の `auth` の値が空 | `spin-slackbot check` | 書いていないものとして 0 で終わる | 共通「設定の検査の項目」・C4 境界値 |
 | C4-49 | `max_parallel` が 1 以上の整数でない | `spin-slackbot check --offline` | 同時に動かす数を名指して 0 以外で終わる | Q-R-063 |
+| C4-50 | `max_parallel` の値が空 | `spin-slackbot check --offline` | 書いていないものとして 0 で終わる | 共通「設定の検査の項目」 |
 
 ## C5 spin-slackbot cloud deploy
 

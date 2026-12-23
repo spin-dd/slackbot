@@ -239,8 +239,11 @@ export function parseChannels(text: string): ChannelsParse {
       return entry;
     });
   } else channels = { wrongType: true };
-  const auth = scalarField(get("auth"));
-  return { ok: true, file: { auth: typeof auth === "string" && trimSpace(auth) === "" ? undefined : auth, maxParallel: scalarField(get("max_parallel")), allowedUsers, deniedUsers, channels } };
+  const optional = (name: string): Field => {
+    const value = scalarField(get(name));
+    return typeof value === "string" && trimSpace(value) === "" ? undefined : value;
+  };
+  return { ok: true, file: { auth: optional("auth"), maxParallel: optional("max_parallel"), allowedUsers, deniedUsers, channels } };
 }
 
 // ---- 値の形 ----
