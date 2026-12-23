@@ -15,6 +15,8 @@ export interface ChannelSetting {
 export interface ReceptionSettings {
   readonly allowedUsers: readonly string[];
   readonly deniedUsers: readonly string[];
+  /** 課題に依頼者（表示名とメンバー ID）を書くか。API 接続モードだけで真。 */
+  readonly recordRequester: boolean;
   readonly channels: readonly ChannelSetting[];
 }
 
@@ -51,5 +53,5 @@ export function readSettings(env: Readonly<Record<string, unknown>>): SettingsRe
     }
     out.push({ id: ch["id"], repo: ch["repo"] });
   }
-  return { ok: true, settings: { allowedUsers: obj["allowed_users"], deniedUsers, channels: out } };
+  return { ok: true, settings: { allowedUsers: obj["allowed_users"], deniedUsers, recordRequester: obj["auth"] === "api_key", channels: out } };
 }

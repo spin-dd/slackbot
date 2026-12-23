@@ -685,3 +685,36 @@ test("F1-51: 正式メンバーかを確かめている間に、同じチャン�
   assert.equal(await first, "課題を立てた");
   assert.equal(await second, "断った");
 });
+
+const RECORDING: AcceptSettings = { ...SETTINGS, recordRequester: true };
+
+test("F1-52: API 接続モードでは、課題の本文に依頼した人の表示名とメンバー ID を書く", async () => {
+  const t = setup(undefined, RECORDING);
+  const base = t.slack.user;
+  t.slack.user = async (user) => ({ ...(await base(user)), profile: { display_name: "表示名\n@claude `x`" } });
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> README を直して")), "課題を立てた");
+  const body = String(t.proc.calls.find((c) => c.args[1] === "create")?.options?.input);
+  assert.match(body, /\n## 依頼者\n\n`表示名 @ claude 'x'`（U1）\n\n## Slack\n/);
+});
+
+test("F1-53: API 接続モードで表示名を取れなければ、課題の本文にメンバー ID だけを書く", async () => {
+  const unnamed = [
+    () => {
+      throw new Error("missing_scope");
+    },
+    (user: string) => ({ id: user, profile: { display_name: " " } }),
+  ];
+  for (const user of unnamed) {
+    const t = setup(undefined, RECORDING);
+    t.slack.user = user;
+    assert.equal(await t.receiver.handleMention(mention("<@UBOT> README を直して")), "課題を立てた");
+    assert.match(String(t.proc.calls.find((c) => c.args[1] === "create")?.options?.input), /\n## 依頼者\n\nU1\n\n## Slack\n/);
+  }
+});
+
+test("F1-54: ログインで接続する bot では、課題の本文に依頼者を書かず、users.info も呼ばない", async () => {
+  const t = setup();
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> README を直して")), "課題を立てた");
+  assert.doesNotMatch(String(t.proc.calls.find((c) => c.args[1] === "create")?.options?.input), /依頼者/);
+  assert.deepEqual(t.slack.userReads, []);
+});

@@ -12,6 +12,7 @@ import type { ScheduledTick, WorkerDeps } from "./deps.js";
 import { errorText, redact, type Logger } from "./log.js";
 import { codePoints, RESULT_REPLY_LIMIT, resultHeadline, resultReplyText, summaryLines } from "./result.js";
 import type { ChannelSetting, SettingsResult } from "./settings.js";
+import { displayNameOf, requesterText } from "./requester.js";
 import { cutReply, cutText, failedReply, failedText, followUpBody, isBlank, issueBody, issueTitle, REPLIES, requestText, resultMarker, workComment } from "./text.js";
 import { findResultComment, parseWorkRunName, readIssueComments, readWorkflowRun, workOutcome, type IssueCommentLike, type WorkflowRunCompleted } from "./workflow.js";
 
@@ -544,14 +545,37 @@ export class Receptionist {
     return undefined;
   }
 
+  /** 課題に書く依頼者。書かない設定なら undefined（待たない）。 */
+  private requester(user: string): Promise<string> | undefined {
+    return this.settings.ok && this.settings.settings.recordRequester ? this.readRequester(user) : undefined;
+  }
+
+  /** users.info から依頼者を作る。表示名を取れなければメンバー ID だけ。 */
+  private async readRequester(user: string): Promise<string> {
+    let why = "時間切れ";
+    try {
+      const res = await this.withTimeout(MEMBERSHIP_TIMEOUT_MS, this.deps.slack.call("users.info", { user }));
+      if (res !== TIMED_OUT) {
+        if (res.status === 200 && res.body["ok"] === true) return requesterText(user, displayNameOf(res.body["user"]));
+        why = `${res.status} ${String(res.body["error"] ?? "")}`;
+      }
+    } catch (error) {
+      why = errorText(error);
+    }
+    this.log(`依頼した人の表示名を取れないので、メンバー ID だけを書く: user=${user}（${why}）`);
+    return requesterText(user, undefined);
+  }
+
   /** 課題を立てる。立てる直前に記録が自分の回の `受け付けた` でなくなっていたら、立てずに "stale" を返す。 */
   private async createIssue(key: string, r: RequestRecord): Promise<{ number: number; url: string } | undefined | "stale"> {
     const where = `channel=${r.channel} ts=${r.ts} repo=${r.repo}`;
+    const naming = this.requester(r.user);
     const link = await this.permalink(r);
     if (link === undefined) return undefined;
+    const requester = naming === undefined ? undefined : await naming;
     if (!(await this.stillMine(key, attemptOf(r)))) return "stale";
     try {
-      const res = await this.deps.github.request("POST", `/repos/${r.repo}/issues`, { title: issueTitle(r.text), body: issueBody(r.text, link) });
+      const res = await this.deps.github.request("POST", `/repos/${r.repo}/issues`, { title: issueTitle(r.text), body: issueBody(r.text, link, requester) });
       const body = res.body as Record<string, unknown> | null;
       const number = body?.["number"];
       const url = body?.["html_url"];
@@ -709,10 +733,10 @@ export class Receptionist {
   }
 
   /** 課題に続きの依頼のコメントを付ける。付けたらコメントへのリンク、付けられなければ理由をログに残して undefined。本文の長さは受付で比べない（GitHub が断れば失敗）。 */
-  private async commentFollowUp(r: RequestRecord, issueNumber: number, link: string): Promise<string | undefined> {
+  private async commentFollowUp(r: RequestRecord, issueNumber: number, link: string, requester: string | undefined): Promise<string | undefined> {
     const where = `channel=${r.channel} ts=${r.ts} repo=${r.repo} issue=#${issueNumber}`;
     try {
-      const res = await this.deps.github.request("POST", `/repos/${r.repo}/issues/${issueNumber}/comments`, { body: followUpBody(r.text, link) });
+      const res = await this.deps.github.request("POST", `/repos/${r.repo}/issues/${issueNumber}/comments`, { body: followUpBody(r.text, link, requester) });
       const url = (res.body as Record<string, unknown> | null)?.["html_url"];
       if (res.status === 201 && typeof url === "string" && /^https:\/\//.test(url)) return url;
       this.log(
@@ -759,12 +783,14 @@ export class Receptionist {
     const attempt = attemptOf(first);
     const issue = first.issue;
     const where = `channel=${first.channel} ts=${first.ts} issue=#${issue.number}`;
+    const naming = this.requester(first.user);
     const link = await this.permalink(first, "続きの依頼を課題に書けなかった");
+    const requester = naming === undefined ? undefined : await naming;
     if (link !== undefined && !(await this.stillMine(key, attempt))) {
       this.log(`続きの依頼を課題に書かない（見回りが失敗にしたか、同じ発言を受け付け直した後）: ${where}`);
       return;
     }
-    const url = link === undefined ? undefined : await this.commentFollowUp(first, issue.number, link);
+    const url = link === undefined ? undefined : await this.commentFollowUp(first, issue.number, link, requester);
     if (url === undefined) {
       const failed = await this.update(
         key,

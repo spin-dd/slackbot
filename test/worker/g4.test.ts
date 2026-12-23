@@ -626,3 +626,13 @@ test("見回りの続きの依頼（#106。仕様のテストケースに無い�
     assert.equal(issueComments(s, n).slice(c0).map((c) => c.body).join("|"), failedText(parent.issue), "課題にも失敗の文を書く");
   }
 });
+
+test("G4-26: 設定に auth: api_key があれば、続きの依頼のコメントに、続きを頼んだ人の表示名とメンバー ID を書く", async () => {
+  const s = setup({ settings: JSON.stringify({ auth: "api_key", allowed_users: [USER], channels: [{ id: CHANNEL, repo: REPO }] }) });
+  const base = s.deps.slack.respond;
+  s.deps.slack.respond = (call) => (call.method === "users.info" ? { status: 200, body: { ok: true, user: { profile: { display_name: "表示名" } } } } : base(call));
+  await finished(s);
+  const before = comments(s).length;
+  await deliver(s, await slackRequest(followUp(F1)));
+  assert.equal(bodyOf(comments(s)[before]!)["body"], followUpBody(" 続きをして", permalinkOf(F1), `\`表示名\`（${USER}）`));
+});

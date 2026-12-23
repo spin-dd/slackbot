@@ -644,6 +644,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | C5-25 | クラウドの形の設定が正しい | `spin-slackbot cloud deploy` で `wrangler deploy` を呼ぶ時点の、秘密を書いた一時のフォルダとファイルを見る | フォルダは OS の一時の置き場所の下にあり、cwd・作業のリポジトリ・入れた先のフォルダの下に無く、フォルダもファイルも持ち主のほかは読めない | C5 入出力 |
 | C5-26 | クラウドの形の設定が正しい・`wrangler --version` の出力が `4.73.9 (update available 4.80.0)` | `spin-slackbot cloud deploy` | 最初の番号 4.73.9 を読み、版が古いと知らせ、`wrangler deploy` を呼ばずに、何も載せずに止まったと知らせて 0 以外で終わる | C5 エラー・C5 境界の細部 |
 | C5-27 | クラウドの形の設定が正しい・`denied_users` がある | `spin-slackbot cloud deploy` | 拒否リストが許可リストと一緒に受付に載る | Q-R-060 |
+| C5-28 | クラウドの形の設定が正しい・`auth: api_key` がある | `spin-slackbot cloud deploy` | `auth` が許可リストと一緒に受付に載る | Q-S-093 |
 
 ## C6 spin-slackbot update
 

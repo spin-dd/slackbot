@@ -71,6 +71,7 @@ const WORKER_URL_ALL = /https:\/\/[A-Za-z0-9.-]+\.workers\.dev\b/g;
 
 /** 受付に載せるチャンネルの設定と許可リスト（channels.yml の欄の名前のまま）。 */
 export interface DeployedSettings {
+  auth?: string;
   allowed_users: string[];
   denied_users?: string[];
   channels: { id: string; repo: string }[];
@@ -80,7 +81,7 @@ export interface DeployedSettings {
 export function settingsFromChannels(text: string): DeployedSettings | undefined {
   const parsed = parseChannels(text);
   if (!parsed.ok) return undefined;
-  const { allowedUsers, deniedUsers = [], channels } = parsed.file;
+  const { auth, allowedUsers, deniedUsers = [], channels } = parsed.file;
   if (!Array.isArray(allowedUsers) || !Array.isArray(deniedUsers) || !Array.isArray(channels)) return undefined;
   if (![...allowedUsers, ...deniedUsers].every((u) => typeof u === "string")) return undefined;
   const ids = (list: readonly unknown[]) => list.map((u) => trimSpace(String(u)));
@@ -89,7 +90,7 @@ export function settingsFromChannels(text: string): DeployedSettings | undefined
     if (c.wrongType || typeof c.id !== "string" || typeof c.repo !== "string") return undefined;
     list.push({ id: trimSpace(c.id), repo: trimSpace(c.repo) });
   }
-  return { allowed_users: ids(allowedUsers), ...(deniedUsers.length > 0 ? { denied_users: ids(deniedUsers) } : {}), channels: list };
+  return { ...(typeof auth === "string" ? { auth: trimSpace(auth) } : {}), allowed_users: ids(allowedUsers), ...(deniedUsers.length > 0 ? { denied_users: ids(deniedUsers) } : {}), channels: list };
 }
 
 /** 載せる wrangler の設定を作る。元の設定に、入口の絶対パスとチャンネルの設定の変数を足す（秘密は入れない）。 */

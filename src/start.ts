@@ -317,7 +317,7 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
     const reportThreads = await ReportThreadIndex.open(openFile(reportThreadsPath(deps.store.dir)), logger);
     // 受付の gh だけを別のプロセスグループで起こす（#89）。ほかの口（Slack・F2・F3・F5・依頼の記録）は botDeps のまま。
     const acceptDeps: Deps = { ...botDeps, github: createGitHub(ownGroup(ghProc)) };
-    const rx = new Receiver(acceptDeps, { botUserId: bot.userId, teamId: bot.teamId, allowedUsers: settings.allowedUsers, deniedUsers: settings.deniedUsers, channels: settings.channels }, deps.clock.now(), logger, {
+    const rx = new Receiver(acceptDeps, { botUserId: bot.userId, teamId: bot.teamId, allowedUsers: settings.allowedUsers, deniedUsers: settings.deniedUsers, channels: settings.channels, recordRequester: settings.apiKey !== undefined }, deps.clock.now(), logger, {
       threads,
       reportThreads,
       issueWritten: (request) => journal.working(request),

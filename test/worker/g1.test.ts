@@ -1044,3 +1044,17 @@ test("G1-45: 許可リストが * で、正式メンバーかを確かめられ�
     assert.equal(issueCreates(s).length, 0);
   }
 });
+
+test("G1-46: 設定に auth: api_key があれば、課題の本文に依頼した人の表示名とメンバー ID を書き、表示名を取れなければ ID だけを書く", async () => {
+  const settings = JSON.stringify({ auth: "api_key", allowed_users: [USER], channels: [{ id: CHANNEL, repo: REPO }] });
+  for (const [user, expected] of [
+    [{ profile: { display_name: "表示名" } }, `\`表示名\`（${USER}）`],
+    [undefined, USER],
+  ] as const) {
+    const s = setup({ settings });
+    const base = s.deps.slack.respond;
+    s.deps.slack.respond = (call) => (call.method !== "users.info" ? base(call) : { status: 200, body: user === undefined ? { ok: false, error: "missing_scope" } : { ok: true, user } });
+    await deliver(s, await slackRequest(mentionPayload()));
+    assert.match(String(bodyOf(issueCreates(s)[0]!)["body"]), new RegExp(`\\n## 依頼者\\n\\n${expected}\\n`));
+  }
+});

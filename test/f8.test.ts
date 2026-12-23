@@ -1643,3 +1643,11 @@ test("F8-102: 許可リストに * のある bot では、ID のある人でも�
   assert.equal(await t.receiver.handleMention(inThread(P, "<@UBOT> OK")), "承認を書いた");
   assert.equal(t.started.length, 1);
 });
+
+test("F8-103: API 接続モードでは、承認のコメントに、承認した人の表示名とメンバー ID を書く", async () => {
+  const t = await reportThread({ settings: { ...SETTINGS, recordRequester: true } });
+  t.slack.user = (user) => ({ id: user, profile: { display_name: "表示名" } });
+  const event = inThread(THREAD_A, "<@UBOT> この計画で進めて");
+  assert.equal(await t.receiver.handleMention(event), "承認を書いた");
+  assert.match(String(commentCalls(t).at(-1)?.options?.input), new RegExp(`\\n依頼者: \`表示名\`（${event.user}）\\n`));
+});

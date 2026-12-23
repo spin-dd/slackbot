@@ -8,6 +8,7 @@ import { allowsEveryone, decideAccess, membershipOf, type Membership } from "./a
 import { SlackApiError, type Deps } from "./deps.js";
 import { MAX_WAITING_PER_USER, type RequestQueue } from "./queue.js";
 import { ReportThreadIndex, hasPlanMarker, issueLinks, issueUrl, type Plan, type ReportThread } from "./report-threads.js";
+import { displayNameOf, requesterText } from "./requester.js";
 import type { ThreadIndex } from "./threads.js";
 import type { ReportWork } from "./work.js";
 
@@ -40,6 +41,8 @@ export interface AcceptSettings {
   /** bot のワークスペースの ID（許可リストの "*" で、正式メンバーかを見るのに使う）。 */
   teamId?: string | undefined;
   channels: readonly ChannelSetting[];
+  /** 課題に依頼者（表示名とメンバー ID）を書くか。API 接続モードだけで真。 */
+  recordRequester?: boolean | undefined;
 }
 
 /** Slack の app_mention・発言の知らせ（message.channels・message.groups）から受け取るもの（F1・F8 の入出力）。 */
@@ -319,20 +322,20 @@ export function issueTitle(text: string): string {
   return chars.length > TITLE_LIMIT ? chars.slice(0, TITLE_LIMIT).join("") : title;
 }
 
-/** 課題の本文: 依頼文とスレッドへのリンク。 */
-export function issueBody(text: string, threadLink: string): string {
+/** 課題の本文: 依頼文とスレッドへのリンク。requester は、記録するときの依頼者（API 接続モード）。 */
+export function issueBody(text: string, threadLink: string, requester?: string): string {
   const request = text.replace(/<mailto:([^|<>\s]+)(?:\|[^<>]*)?>/g, "$1");
-  return `## 依頼内容\n\n${request}\n\n## Slack\n\n[元のスレッド](<${threadLink}>)\n`;
+  return `## 依頼内容\n\n${request}\n\n${requester === undefined ? "" : `## 依頼者\n\n${requester}\n\n`}## Slack\n\n[元のスレッド](<${threadLink}>)\n`;
 }
 
 /** 続きの依頼のコメントの本文: 依頼文と、その発言へのリンク（F4 の入出力）。 */
-export function followUpBody(text: string, messageLink: string): string {
-  return `${text}\n\nSlack の発言: ${messageLink}\n`;
+export function followUpBody(text: string, messageLink: string, requester?: string): string {
+  return `${text}\n\n${requester === undefined ? "" : `依頼者: ${requester}\n\n`}Slack の発言: ${messageLink}\n`;
 }
 
 /** F8 の承認のコメントの本文: 指示文と、承認した計画へのリンクと、その発言へのリンク（F8 の入出力）。 */
-export function approvalBody(text: string, planUrl: string, messageLink: string): string {
-  return `${text}\n\n承認した計画: ${planUrl}\n\nSlack の発言: ${messageLink}\n`;
+export function approvalBody(text: string, planUrl: string, messageLink: string, requester?: string): string {
+  return `${text}\n\n${requester === undefined ? "" : `依頼者: ${requester}\n\n`}承認した計画: ${planUrl}\n\nSlack の発言: ${messageLink}\n`;
 }
 
 /** Slack の発言の時刻（"1700000000.122999"）をマイクロ秒の整数にする。形が違えば undefined。 */
@@ -1225,6 +1228,7 @@ export class Receiver {
   private async commentFollowUp(request: MutableRequest, repo: string, approvedPlanUrl?: string): Promise<string | undefined> {
     const n = request.issue?.number ?? 0;
     const where = `channel=${request.channel.id} ts=${request.ts} repo=${repo} issue=#${n}`;
+    const naming = this.requester(request.user);
     let link: string;
     try {
       link = await this.deps.slack.permalink(request.channel.id, request.ts);
@@ -1232,10 +1236,11 @@ export class Receiver {
       this.log(`続きの依頼を課題に書けなかった（発言へのリンクを取れない）: ${where}（${errorText(error)}）`);
       return undefined;
     }
+    const requester = naming === undefined ? undefined : await naming;
     let result;
     try {
       result = await this.deps.github.gh(["issue", "comment", String(n), "--repo", repo, "--body-file", "-"], {
-        input: approvedPlanUrl === undefined ? followUpBody(request.text, link) : approvalBody(request.text, approvedPlanUrl, link),
+        input: approvedPlanUrl === undefined ? followUpBody(request.text, link, requester) : approvalBody(request.text, approvedPlanUrl, link, requester),
       });
     } catch (error) {
       this.log(`続きの依頼を課題に書けなかった（gh を走らせられない）: ${where}（${errorText(error)}）`);
@@ -1253,9 +1258,25 @@ export class Receiver {
     return url;
   }
 
+  /** 課題に書く依頼者。書かない設定なら undefined（待たない）。 */
+  private requester(userId: string): Promise<string> | undefined {
+    return this.settings.recordRequester === true ? this.readRequester(userId) : undefined;
+  }
+
+  /** users.info から依頼者を作る。表示名を取れなければメンバー ID だけ。 */
+  private async readRequester(userId: string): Promise<string> {
+    try {
+      return requesterText(userId, displayNameOf(await this.deps.slack.userInfo(userId)));
+    } catch (error) {
+      this.log(`依頼した人の表示名を取れないので、メンバー ID だけを書く: user=${userId}（${errorText(error)}）`);
+      return requesterText(userId, undefined);
+    }
+  }
+
   /** 課題を立てる。立てられなければ理由をログに残して undefined。 */
   private async createIssue(request: MutableRequest): Promise<{ number: number; url: string } | undefined> {
     const where = `channel=${request.channel.id} ts=${request.ts} repo=${request.channel.repo}`;
+    const naming = this.requester(request.user);
     let link: string;
     try {
       link = await this.deps.slack.permalink(request.channel.id, request.ts);
@@ -1263,11 +1284,12 @@ export class Receiver {
       this.log(`課題を作れなかった（スレッドへのリンクを取れない）: ${where}（${errorText(error)}）`);
       return undefined;
     }
+    const requester = naming === undefined ? undefined : await naming;
     let result;
     try {
       result = await this.deps.github.gh(
         ["issue", "create", "--repo", request.channel.repo, "--title", issueTitle(request.text), "--body-file", "-"],
-        { input: issueBody(request.text, link) },
+        { input: issueBody(request.text, link, requester) },
       );
     } catch (error) {
       this.log(`課題を作れなかった（gh を走らせられない）: ${where}（${errorText(error)}）`);

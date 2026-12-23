@@ -108,6 +108,8 @@ Windows の PowerShell では、以下の手順の各段階で次のコマンド
 
    v0.3.0 以降のローカル実行は、`claude_args` で権限モードを指定しない場合に `bypassPermissions` を使用します。操作の許可範囲を Claude Code の設定で管理するには、起動前に `claude_args: [--permission-mode, manual]` を指定します。[実行方法と権限設定](../README.md#実行の方法ごとの違い)
 
+   複数の人が bot を使う場合は、`channels.yml` に `auth: api_key` を指定し、**人に頼む**段階として API キーを `.env` の `ANTHROPIC_API_KEY` に入力してもらいます。`mode: local` のチャンネルでは依頼が課題ごとの worktree で同時に動き、上限を超えた依頼は順番待ちになります。正式メンバーの全員を許可する `allowed_users: ["*"]` は、利用者が[残る危険](../README.md#複数の人に開く前に確かめること)を了承した場合だけ指定します。[API 接続モード](../README.md#api-接続モード)
+
 4. ヘルプに `check --offline` が記載されている場合は、オフライン診断を実行します。
 
    ```sh
@@ -144,4 +146,4 @@ Windows の PowerShell では、以下の手順の各段階で次のコマンド
 
    利用者の了承後に `spin-slackbot check --cloud` で Slack と GitHub のトークンを確認します。`wrangler whoami --json` が `"loggedIn": true` を返すことも確認します。
 
-5. **人に頼む**。デプロイ先を確認して `spin-slackbot cloud deploy` を実行します。表示された受付 URL を Slack の Request URL と GitHub の webhook に登録します。作業用リポジトリに Claude の GitHub アプリと Actions secret `CLAUDE_CODE_OAUTH_TOKEN` を登録し、[workflow の雛形](../cloud/workflow/slackbot.yml)を `.github/workflows/slackbot.yml` に配置します。利用者の GitHub ユーザー名を設定して既定ブランチに反映します。[受付の URL の登録](../README.md#4-受付を-deploy-する) · [GitHub の画面での操作](../README.md#5-作業のリポジトリを用意するgithub-の画面)
+5. **人に頼む**。API 接続モード（`auth: api_key`）では、下の `CLAUDE_CODE_OAUTH_TOKEN` の代わりに `ANTHROPIC_API_KEY` を登録し、workflow の雛形のコメントのとおりに行を置き換えます。デプロイ先を確認して `spin-slackbot cloud deploy` を実行します。表示された受付 URL を Slack の Request URL と GitHub の webhook に登録します。作業用リポジトリに Claude の GitHub アプリと Actions secret `CLAUDE_CODE_OAUTH_TOKEN` を登録し、[workflow の雛形](../cloud/workflow/slackbot.yml)を `.github/workflows/slackbot.yml` に配置します。利用者の GitHub ユーザー名を設定して既定ブランチに反映します。[受付の URL の登録](../README.md#4-受付を-deploy-する) · [GitHub の画面での操作](../README.md#5-作業のリポジトリを用意するgithub-の画面)

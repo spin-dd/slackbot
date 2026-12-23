@@ -93,6 +93,7 @@ interface SetupOptions {
   /** スレッドの記録のファイル。渡さなければ新しい空のもの。null ならスレッドの記録を渡さない。 */
   file?: MemoryFile | null;
   startedAt?: Date;
+  settings?: AcceptSettings;
   /** F5 の断る理由の口（src/limit.ts の Limiter.refusal の代わり）。 */
   refusal?: (channel: { id: string }) => string | undefined;
 }
@@ -108,7 +109,7 @@ async function setup(options: SetupOptions = {}) {
   const started: AcceptedRequest[] = [];
   const file = options.file === undefined ? new MemoryFile() : options.file;
   const threads = file === null ? undefined : await ThreadIndex.open(file, logger);
-  const receiver = new Receiver(deps, SETTINGS, startedAt, logger, {
+  const receiver = new Receiver(deps, options.settings ?? SETTINGS, startedAt, logger, {
     ...(threads === undefined ? {} : { threads }),
     ...(options.refusal === undefined ? {} : { refusal: options.refusal }),
     startWork: (r) => {
@@ -497,4 +498,12 @@ test("スレッドの記録: 課題を立てた後に作業のリポジトリを
   same.text = JSON.stringify([{ channel: "c0a", ts: PARENT, repo: "O/A", issue: { number: N, url: `https://github.com/o/a/issues/${N}` } }]);
   const u = await setup({ file: same, startedAt: RESTART });
   assert.equal(await u.receiver.handleMention(followUp("<@UBOT> 続き", "1700000300.000001")), "続きの依頼を書いた");
+});
+
+test("F4-22: API 接続モードでは、続きの依頼のコメントに、続きを頼んだ人の表示名とメンバー ID を書く", async () => {
+  const t = await setup({ settings: { ...SETTINGS, allowedUsers: ["U1", "U2"], recordRequester: true } });
+  t.slack.user = (user) => ({ id: user, profile: { display_name: `name-${user}` } });
+  await parent(t, true);
+  assert.equal(await t.receiver.handleMention(followUp("<@UBOT> テストも足して", "1700000101.000001", { user: "U2" })), "続きの依頼を書いた");
+  assert.equal(t.proc.comments()[0]!.options?.input, " テストも足して\n\n依頼者: `name-U2`（U2）\n\nSlack の発言: https://example.slack.com/archives/C0A/p1700000101000001\n");
 });
