@@ -236,7 +236,7 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
       return { channel, ts: e.ts, issue: e.issue, threadTs: e.threadTs, ...e.waiting };
     };
     const waiting: WaitingRequest[] = [];
-    for (const e of journal.entries()) {
+    for (const e of [...journal.entries()].sort((a, b) => (a.waiting?.order ?? 0) - (b.waiting?.order ?? 0))) {
       const request = resumable(e);
       if (request === undefined) continue;
       if (decideAccess(settings, request.user) === "許可" || (await isMember(request.user))) waiting.push(request);
@@ -265,6 +265,7 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
         returner.returnResult(resultItems.get(itemKey(item.channel.id, item.ts)) ?? item, comment).catch((error: unknown) => logger.log(`結果を返せなかった: channel=${item.channel.id} ts=${item.ts}（${errorText(error)}）`));
       },
       journal,
+      notStopped: () => queue.pump(),
     });
     const worker = new Worker(limiter.workerDeps(), logger);
     // F9: 課題ごとの worktree と順番待ち（API 接続モードの local のチャンネル）。
@@ -282,6 +283,8 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
       blocked: (request) => request.issue !== undefined && laneRefusal(request.channel, request.issue.number) !== undefined,
       waitUnblocked: () => deps.clock.sleep(CHECK_INTERVAL_MS),
     });
+    // 止まったとき・異常終了したときに残った worktree を、依頼を受け付ける前に片付ける。
+    for (const channel of settings.channels.filter(parallelChannel)) await worktrees.sweep(channel, (issue) => laneRefusal(channel, issue) !== undefined);
     let stopping = false;
     const runItem = (request: AcceptedRequest, channel?: ChannelSetting): Promise<void> => {
       // F1・F4 の返信の後なので、課題へのリンクは返信が届かなかったときだけ結果の返信に付く。
@@ -306,7 +309,10 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
           return;
         }
         if (request.state === "対応中") await runItem(request, lane);
-        if (!stopping && laneRefusal(request.channel, issue) === undefined) await worktrees.cleanup(request.channel, issue);
+        await leftovers.settled(lane.workdir);
+        if (stopping) return;
+        if (queue.holds(request)) await worktrees.cleanup(request.channel, issue);
+        else logger.log(`worktree: 前の実行を止められなかったので残した: issue=#${issue} path=${lane.workdir}`);
       } finally {
         release();
       }
@@ -333,7 +339,7 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
       },
       ...(settings.apiKey === undefined
         ? {}
-        : { parallel: { queue, applies: parallelChannel, refusal: laneRefusal, waiting: (request: AcceptedRequest) => journal.waiting(request) } }),
+        : { parallel: { queue, applies: parallelChannel, refusal: laneRefusal, waiting: (request: AcceptedRequest) => journal.waiting(request, queue.orderOf(request)) } }),
       refusal: (channel) => limiter.refusal(channel) ?? leftovers.refusal(channel),
       // F8: 承認が「計画が変わった」で `断った`（計画を読み直せずに `失敗した`）とき、依頼の記録から外す。
       finished: (request, state) => finish(request, state),

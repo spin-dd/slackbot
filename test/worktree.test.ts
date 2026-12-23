@@ -105,3 +105,12 @@ test("F9-16: 作業が clone に置いた hook を、bot の git は動かさな
   await worktrees.prepare(channel, 1);
   assert.ok(!existsSync(ran));
 });
+
+test("F9-23: 残った worktree の片付けは、このチャンネルの変更の無いものだけを削除し、使っている課題には触れない", async (t) => {
+  const { channel, worktrees } = setup(t);
+  const elsewhere: ChannelSetting = { ...channel, id: "C2" };
+  const [clean, dirty, inUse, another] = [await worktrees.prepare(channel, 1), await worktrees.prepare(channel, 2), await worktrees.prepare(channel, 3), await worktrees.prepare(elsewhere, 4)];
+  writeFileSync(join(dirty, "new.txt"), "x");
+  await worktrees.sweep(channel, (issue) => issue === 3);
+  assert.deepEqual([clean, dirty, inUse, another].map((p) => existsSync(p)), [false, true, true, true]);
+});

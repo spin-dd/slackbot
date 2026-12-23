@@ -79,6 +79,18 @@ export class Worktrees {
     });
   }
 
+  /** このチャンネルの残った worktree を後始末する（起動したとき）。inUse の課題には触れない。投げない。 */
+  async sweep(channel: ChannelSetting, inUse: (issue: number) => boolean): Promise<void> {
+    const listed = await this.inLane(channel.workdir, () => this.git(channel.workdir, ["worktree", "list", "--porcelain", "-z"])).catch(() => undefined);
+    if (listed?.code !== 0) return this.log(`残った worktree を調べられない: channel=${channel.id} workdir=${channel.workdir}`);
+    // git は実体のパスを返すので、置き場所の下の部分だけで比べる。
+    const tail = (path: string) => path.split(/[\\/]/).slice(-3).join("/").toLowerCase();
+    for (const [, path = "", number] of listed.stdout.matchAll(/(?:^|\0)worktree ([^\0]*[\\/]issue-(\d+))(?=\0)/g)) {
+      const issue = Number(number);
+      if (tail(path) === tail(this.pathOf(channel, issue)) && !inUse(issue)) await this.cleanup(channel, issue);
+    }
+  }
+
   private log(line: string): void {
     this.logger.log(`worktree: ${line}`);
   }

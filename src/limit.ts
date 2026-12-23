@@ -46,6 +46,8 @@ export interface LimitOptions {
   onResult(item: WorkItem, comment: ResultComment): void | Promise<void>;
   /** 依頼の記録（F7）。打ち切った依頼を記録から外し、bot が止まっても打ち切りを書き直さない（F5-25）。 */
   readonly journal?: Pick<RequestJournal, "finished"> | undefined;
+  /** claude -p を止められなかったと決めたとき（F9: 別の課題の依頼に枠を渡す）。 */
+  notStopped?(): void;
 }
 
 /** local の claude -p の実行 1 つ。 */
@@ -296,6 +298,7 @@ export class Limiter {
       return;
     }
     run.state = "止められなかった";
+    this.options.notStopped?.();
     this.log(`claude -p を止められなかった（止まるまで同じチャンネルの依頼を断る）: workdir=${run.channel.workdir}（${why}）`);
   }
 

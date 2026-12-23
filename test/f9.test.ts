@@ -1,9 +1,12 @@
 // F9 同時の依頼（docs/v1/spec/request.md の「F9 同時の依頼」）の入口からのテスト。外の世界は test/start-fakes.ts の偽物。
 import assert from "node:assert/strict";
+import { rmSync } from "node:fs";
 import { test } from "node:test";
 import { abortedReply } from "../src/journal.js";
 import { REPLIES } from "../src/accept.js";
-import { PLAN_MARKER } from "../src/report-threads.js";
+import { NOT_STOPPED_REPLY } from "../src/limit.js";
+import { PLAN_MARKER, reportThreadsPath } from "../src/report-threads.js";
+import { SUMMARY_MARK, resultMarker } from "../src/work.js";
 import { CH_A, ENV_OK, USER, World, channelsYml, ok, ts, type Bot, type ClaudeRun } from "./start-fakes.js";
 
 const A = CH_A.id!;
@@ -174,5 +177,97 @@ test("F9-11: 順番を待つあいだに承認した計画が変わったら、�
   first.exit();
   await bot.waitFor(() => w.postsTo(A, ts(9), REPLIES.planChanged("https://github.com/octo/one/issues/77")).length === 1, "計画が変わった", 1_000);
   assert.equal(runOf(w, 10), undefined);
+  assert.equal(await bot.stop(), 0);
+});
+
+test("F9-17: 先に届いた依頼の課題が後から立っても、再起動の後は届いた順に再開する", async (t) => {
+  const { w, bot } = await start(t, settings("max_parallel: 1\n"));
+  await ask(w, bot, USER, 1);
+  await working(w, bot, 1);
+  let open!: () => void;
+  w.ghCreateGate = new Promise((resolve) => (open = resolve));
+  const creates = () => w.procCalls.filter((c) => c.command === "gh" && c.args[1] === "create").length;
+  w.mention({ channel: A, user: OTHER, ts: ts(2) });
+  await bot.waitFor(() => creates() === 2, "依頼 2 の課題の作成");
+  w.ghCreateGate = undefined;
+  await ask(w, bot, THIRD, 3);
+  open();
+  await bot.waitFor(() => w.postsTo(A, ts(2)).length === 1, "依頼 2 への返信");
+  assert.equal(await bot.stop(), 0);
+  const again = (await start(t, settings("max_parallel: 1\n"), w)).bot;
+  await bot.waitFor(() => runOf(w, 2, again) !== undefined || runOf(w, 3, again) !== undefined, "再開");
+  assert.equal(runOf(w, 3, again), undefined);
+  assert.notEqual(runOf(w, 2, again), undefined);
+  assert.equal(await again.stop(), 0);
+});
+
+test("F9-18: 上限で claude -p を止められなくても、別の課題の依頼は動き、同じ課題の依頼は断る", async (t) => {
+  const { w, bot } = await start(t, settings("max_parallel: 1\n"));
+  w.stoppable = false;
+  await ask(w, bot, USER, 1);
+  const stuck = await working(w, bot, 1);
+  w.stoppable = true;
+  await ask(w, bot, USER, 2);
+  await working(w, bot, 2, 30_000);
+  assert.ok(!stuck.ended);
+  assert.equal(await ask(w, bot, OTHER, 3, 1), NOT_STOPPED_REPLY);
+  assert.equal(await bot.stop(), 0);
+});
+
+test("F9-19: 結果の要約では、チャンネルの作業フォルダと worktree のパスを伏せる", async (t) => {
+  const { w, bot } = await start(t);
+  await ask(w, bot, USER, 1);
+  const run = await working(w, bot, 1);
+  const url = "https://github.com/octo/one/issues/1#issuecomment-900";
+  w.ghView = () => ok(JSON.stringify({ comments: [{ url, body: `${SUMMARY_MARK}\n- /work/one と ${run.options!.cwd!} を読んだ\n${resultMarker(A, ts(1))}` }] }));
+  await bot.waitFor(() => w.postsTo(A, ts(1)).some((p) => p.text.includes(url)), "結果の返信", 5_000);
+  const reply = w.postsTo(A, ts(1)).find((p) => p.text.includes(url))!.text;
+  assert.match(reply, /を読んだ/);
+  assert.doesNotMatch(reply, /\/work\/one|worktrees/);
+  assert.equal(await bot.stop(), 0);
+});
+
+test("F9-20: 止まっていない実行のある課題の報告スレッドの最初の指示は、課題に書かずに断る", async (t) => {
+  const { w, bot } = await start(t);
+  w.ghView = () => ok(JSON.stringify({ body: `計画\n${PLAN_MARKER}`, comments: [] }));
+  w.parentTexts.set(`${A}:${ts(9)}`, "<https://github.com/octo/one/issues/77>");
+  w.stoppable = false;
+  w.mention({ channel: A, ts: ts(10), thread_ts: ts(9), text: "<@UBOT> OK" });
+  const stuck = await working(w, bot, 10);
+  assert.equal(await bot.stop(), 0);
+  rmSync(reportThreadsPath(w.dir)); // 紐づいていない状態に戻す
+  const again = w.bot();
+  void again.start();
+  await again.untilReady(1_000);
+  assert.ok(!stuck.ended);
+  const before = w.comments.length;
+  for (const [n, text] of [[11, "<@UBOT> OK"], [12, "OK"]] as const) {
+    const replies = w.postsTo(A, ts(9), NOT_STOPPED_REPLY).length;
+    w.mention({ channel: A, ts: ts(n), thread_ts: ts(9), text });
+    await again.waitFor(() => w.postsTo(A, ts(9), NOT_STOPPED_REPLY).length > replies, `依頼 ${n} の断り`);
+  }
+  assert.equal(w.comments.length, before);
+  assert.equal(await again.stop(), 0);
+});
+
+test("F9-21: bot を止めたときに残った変更の無い worktree は、次の起動で削除する", async (t) => {
+  const { w, bot } = await start(t);
+  await ask(w, bot, USER, 1);
+  await working(w, bot, 1);
+  assert.equal(await bot.stop(), 0);
+  assert.equal(w.worktrees.size, 1);
+  const again = (await start(t, settings(), w)).bot;
+  assert.equal(w.worktrees.size, 0);
+  assert.equal(await again.stop(), 0);
+});
+
+test("F9-22: claude -p の残した子を止められなければ、worktree を残す", async (t) => {
+  const { w, bot } = await start(t);
+  w.stoppable = false;
+  await ask(w, bot, USER, 1);
+  const run = await working(w, bot, 1);
+  run.exitLeavingGroup();
+  await bot.waitFor(() => /残したプロセスを止められなかった/.test(bot.err), "止められない", 1_000);
+  assert.equal(w.worktrees.size, 1);
   assert.equal(await bot.stop(), 0);
 });

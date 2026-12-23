@@ -9,9 +9,11 @@ export const MAX_WAITING_PER_USER = 3;
 
 interface Entry {
   readonly request: AcceptedRequest;
+  /** 受け付けた順の番号。 */
+  readonly order: number;
   /** 枠を持っている（課題を書いている途中か、作業している）。 */
   slot: boolean;
-  /** 作業の後始末が済むまで、依頼が終わりの状態でも枠を持つ。 */
+  /** 作業の後始末が済むまで、依頼が終わりの状態でも枠を持つ（前の実行を止められないときは持たない）。 */
   held: boolean;
   wake?: (turn: boolean) => void;
 }
@@ -32,6 +34,7 @@ function issueKeyOf(request: AcceptedRequest): string | undefined {
 
 export class RequestQueue {
   private readonly entries: Entry[] = [];
+  private entered = 0;
   private closed = false;
   private rechecking = false;
 
@@ -46,7 +49,7 @@ export class RequestQueue {
 
   /** 受け付けた依頼を列の最後に足す。await を挟まない（受け付けた順を保つ）。 */
   enter(request: AcceptedRequest): void {
-    this.entries.push({ request, slot: false, held: false });
+    this.entries.push({ request, order: this.entered++, slot: false, held: false });
     this.pump();
   }
 
@@ -67,6 +70,11 @@ export class RequestQueue {
     return entry === undefined || entry.slot ? undefined : i;
   }
 
+  /** 受け付けた順の番号（記録に残し、起動し直した後の順に使う）。 */
+  orderOf(request: AcceptedRequest): number {
+    return this.entries.find((e) => e.request === request)?.order ?? this.entered;
+  }
+
   /** 順番が来るまで待つ。止まるとき・依頼が先に終わったときは false。 */
   turn(request: AcceptedRequest): Promise<boolean> {
     const entry = this.entries.find((e) => e.request === request);
@@ -74,6 +82,12 @@ export class RequestQueue {
     const waiting = new Promise<boolean>((resolve) => (entry.wake = resolve));
     this.pump();
     return waiting;
+  }
+
+  /** 作業の枠をまだ持っているか。持っていなければ、同じ課題の次の依頼が worktree を使っていることがある。 */
+  holds(request: AcceptedRequest): boolean {
+    this.pump();
+    return this.entries.some((e) => e.request === request && e.held);
   }
 
   /** 作業を始める。返した関数を後始末の後に呼ぶまで、枠と課題を空けない。 */
@@ -96,7 +110,7 @@ export class RequestQueue {
   pump(): void {
     for (let i = this.entries.length - 1; i >= 0; i -= 1) {
       const e = this.entries[i]!;
-      if (e.held || !TERMINAL_STATES.has(e.request.state)) continue;
+      if (!TERMINAL_STATES.has(e.request.state) || (e.held && !this.options.blocked(e.request))) continue;
       this.entries.splice(i, 1);
       e.wake?.(false);
     }
