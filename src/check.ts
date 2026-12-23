@@ -14,6 +14,11 @@ import { MIN_WRANGLER, parseWranglerVersion, supportedWranglerVersion } from "./
 import { EVERYONE, allowsEveryone } from "./access.js";
 import { claudeArgumentValue, parseClaudeArguments, type ClaudeArguments } from "./claude-args.js";
 
+/** channels.yml の max_parallel の値か（1 以上の整数）。 */
+export function isMaxParallel(value: unknown): boolean {
+  return typeof value === "string" && /^[1-9][0-9]{0,2}$/.test(value);
+}
+
 export type CheckForm = "pc" | "cloud";
 
 /** channels.yml の auth の値（API 接続モード）。 */
@@ -81,6 +86,7 @@ const HELP: Readonly<Record<string, string>> = {
   許可リスト: "説明: 依頼できる人の Slack のメンバー ID の一覧（channels.yml の allowed_users）。Slack の画面: その人のプロフィールの「︙」→「メンバー ID をコピー」で取る（名前や @ の付いた値ではない）",
   接続: "説明: Claude Code の接続（channels.yml の auth）。api_key なら Anthropic の API キーで接続し、書かなければ今のログインで接続する",
   "API キー": "説明: API 接続モードの PC の形で claude -p に渡す Anthropic の API キー（.env の ANTHROPIC_API_KEY）。Claude Console の API Keys で取る",
+  同時に動かす数: "説明: API 接続モードの PC の形で、実行の方法が local の依頼を同時に動かす数（channels.yml の max_parallel）。省くと 3",
   拒否リスト: "説明: 依頼を受けない人の Slack のメンバー ID の一覧（channels.yml の denied_users）。許可リストより優先する",
   全員の許可: "説明: 許可リストの \"*\" は、ワークスペースの正式メンバーの全員を許可する。ほかの人の依頼が PC と費用に及ぼす影響を抑える設定がそろったときだけ使える",
   "Slack のメンバーの確認": "説明: 許可リストの \"*\" で、依頼した人が正式メンバーかを確かめる（users.info）のに使う bot の権限",
@@ -164,6 +170,8 @@ export interface ChannelEntry {
 export interface ChannelsFile {
   /** auth。無い・空は undefined。 */
   auth: Field;
+  /** max_parallel。無い・空は undefined。 */
+  maxParallel: Field;
   /** denied_users。無い・空は undefined、並びでなければ wrongType。 */
   deniedUsers: Field[] | undefined | { wrongType: true };
   /** allowed_users。無い・空は undefined、並びでなければ wrongType。 */
@@ -201,7 +209,7 @@ export function parseChannels(text: string): ChannelsParse {
   }
   const root = doc.contents as YamlNode | null;
   if (root === null || (isScalar(root) && (root.value === null || root.value === undefined))) {
-    return { ok: true, file: { auth: undefined, allowedUsers: undefined, deniedUsers: undefined, channels: [] } };
+    return { ok: true, file: { auth: undefined, maxParallel: undefined, allowedUsers: undefined, deniedUsers: undefined, channels: [] } };
   }
   if (!isMap(root)) return { ok: false, reason: "一番上が「名前: 値」の対応表でない" };
   const get = (key: string): unknown => root.get(key, true);
@@ -232,7 +240,7 @@ export function parseChannels(text: string): ChannelsParse {
     });
   } else channels = { wrongType: true };
   const auth = scalarField(get("auth"));
-  return { ok: true, file: { auth: typeof auth === "string" && trimSpace(auth) === "" ? undefined : auth, allowedUsers, deniedUsers, channels } };
+  return { ok: true, file: { auth: typeof auth === "string" && trimSpace(auth) === "" ? undefined : auth, maxParallel: scalarField(get("max_parallel")), allowedUsers, deniedUsers, channels } };
 }
 
 // ---- 値の形 ----
@@ -566,6 +574,10 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
       if (envValue(API_KEY_ENV) === undefined) fail("API キー", `.env の ${API_KEY_ENV} が無いか空`, `.env の ${API_KEY_ENV} に API キーを書く`);
       else pass("API キー");
     }
+  }
+  if (form === "pc" && channels?.maxParallel !== undefined) {
+    if (isMaxParallel(channels.maxParallel)) pass("同時に動かす数");
+    else fail("同時に動かす数", `${names.channels} の max_parallel が 1 以上 999 以下の整数でない`, "同時に動かす数を整数で書く（例: max_parallel: 3）");
   }
   if (channels !== undefined && Array.isArray(channels.deniedUsers)) {
     const denied = channels.deniedUsers.filter((v): v is string | undefined => !isWrong(v));

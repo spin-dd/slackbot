@@ -25,6 +25,8 @@ allowed_users:
 denied_users:
 # 接続: api_key と書くと Anthropic の API キーで接続する（API 接続モード）。空なら今のログインで接続する
 auth:
+# 同時に動かす数: API 接続モードで、実行の方法が local の依頼を同時に動かす数（bot 全体。1 人 1 件まで）。空なら 3
+max_parallel:
 # チャンネルの設定の並び: チャンネルの ID ごとに、作業のリポジトリ・実行の方法・作業フォルダを書く
 channels:
   # チャンネルの ID: bot が依頼を受ける Slack のチャンネルの ID（例: C0123456789）。チャンネルの名前（#…）ではなく ID を書く

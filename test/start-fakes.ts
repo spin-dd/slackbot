@@ -155,6 +155,8 @@ export class World {
   readonly table = new FakeProcessTable();
   /** Slack: ok・届かない（ネットワークが切れている）・トークンを拒む。 */
   slack: "ok" | "down" = "ok";
+  /** users.info の応えに重ねる項目（既定は正式メンバー）。 */
+  member: Record<string, unknown> = {};
   /** Slack が拒むトークン。 */
   readonly rejectedTokens = new Set<string>();
   /** Socket Mode の hello を送るか。 */
@@ -263,7 +265,7 @@ export class World {
       case "auth.test":
         return json(200, { ok: true, user: "mybot", user_id: "UBOT", team_id: "T1" });
       case "users.info":
-        return json(200, { ok: true, user: { id: form.get("user"), team_id: "T1", deleted: false, is_bot: false, is_restricted: false, is_ultra_restricted: false } });
+        return json(200, { ok: true, user: { id: form.get("user"), team_id: "T1", deleted: false, is_bot: false, is_restricted: false, is_ultra_restricted: false, ...this.member } });
       case "apps.connections.open":
         this.nextSocket += 1;
         return json(200, { ok: true, url: `wss://wss-fake.slack.com/link/?ticket=t${this.nextSocket}` });
@@ -327,6 +329,8 @@ export class World {
     this.procCalls.push({ bot, command, args: [...args], options });
     if (command === "git" && args[0] === "-C") {
       const dir = String(args[1]);
+      const worktree = this.gitWorktree(dir, args.slice(2).filter((x, i, rest) => x !== "-c" && rest[i - 1] !== "-c"));
+      if (worktree !== undefined) return worktree;
       const url = this.git.get(dir);
       if (url === undefined) return ng("fatal: not a git repository", 128);
       if (args[2] === "rev-parse") return ok(`${dir}\n`);
@@ -355,6 +359,25 @@ export class World {
     if (command === "claude" && args[0] === "--cloud") return ok();
     if (command === "claude" && args[0] === "-p") return this.claudePrint(bot, args, options);
     return ng(`偽物が知らない呼び出し: ${command} ${args.join(" ")}`, 127);
+  }
+
+  /** 課題ごとの worktree の git（F9）。worktree の中身は持たず、あるかどうかだけを覚える。分離は test/worktree.test.ts が本物の git で確かめる。 */
+  readonly worktrees = new Set<string>();
+  /** git worktree add を失敗させるか。 */
+  failWorktree = false;
+  private gitWorktree(dir: string, args: readonly string[]): RunResult | undefined {
+    const at = (name: string) => args[0] === name;
+    if (args.includes("--git-common-dir")) return this.git.has(dir) || this.worktrees.has(dir) ? ok("/common\n") : ng("fatal: cannot change to", 128);
+    if (at("ls-remote")) return ok("ref: refs/heads/main\tHEAD\n0000\tHEAD\n");
+    if (at("symbolic-ref") || at("show-ref")) return ng("", 1);
+    if (at("fetch") || at("status") || at("rev-list")) return ok();
+    if (!at("worktree")) return undefined;
+    if (args[1] === "add") {
+      if (this.failWorktree) return ng("fatal: could not create work tree dir", 128);
+      this.worktrees.add(String(args.find((x) => x.startsWith("/"))));
+    }
+    if (args[1] === "remove") this.worktrees.delete(String(args[2]));
+    return ok();
   }
 
   private claudePrint(bot: Bot, args: readonly string[], options: RunOptions | undefined): Promise<RunResult> {

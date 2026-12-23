@@ -38,6 +38,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | 許可リスト | 書いていない・空・`@` で始まる値か空白を含む値（名前の書き間違い）がある | ○ | Q-S-010 |
 | 接続 | `auth` の値が `api_key` でない（空は書いていないものとする） | ○ | Q-R-061 |
 | API キー（PC の形） | `auth: api_key` なのに、`.env` の `ANTHROPIC_API_KEY` が無いか空 | ○ | Q-R-061 |
+| 同時に動かす数（PC の形） | `max_parallel` の値が 1 以上 999 以下の整数でない（空は書いていないものとし、3 を使う） | ○ | Q-R-063 |
 | 拒否リスト | `*` がある・空の値か、`@` で始まる値か空白を含む値（名前の書き間違い）がある | ○ | Q-R-060 |
 | 全員の許可 | 許可リストに `*` があるのに、下の「許可リストの `*` の条件」を欠く | ○ | Q-S-090 |
 | Slack のメンバーの確認 | 許可リストに `*` があるのに、bot のトークンで `users.info` を呼べない（`users:read` の権限が無い） | ○ | Q-S-090 |
@@ -516,6 +517,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | C4-46 | 許可リストが `*`・bot に `users:read` の権限が無い | `spin-slackbot check`・`spin-slackbot check --cloud` | Slack のメンバーの確認を名指し、権限を足して入れ直すよう知らせて 0 以外で終わる | Q-S-090 |
 | C4-47 | API 接続モード・`claude` にログインしていない | `spin-slackbot check` | 実行の方法が `local` だけなら 0 で終わり、`cloud` のチャンネルがあれば Claude Code のログインを名指す | Q-R-061 |
 | C4-48 | `channels.yml` の `auth` の値が空 | `spin-slackbot check` | 書いていないものとして 0 で終わる | 共通「設定の検査の項目」・C4 境界値 |
+| C4-49 | `max_parallel` が 1 以上の整数でない | `spin-slackbot check --offline` | 同時に動かす数を名指して 0 以外で終わる | Q-R-063 |
 
 ## C5 spin-slackbot cloud deploy
 
@@ -745,7 +747,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 - Slack のアプリの manifest（PC の形とクラウドの形の 2 つ）: PC の形は Socket Mode、クラウドの形は送信先の URL で、どちらも `app_mention` を受ける（Q-R-019）。
 - PC の形の manifest だけは、報告スレッドのメンションの無い返信を受ける発言の知らせ `message.channels`・`message.groups` も受ける（`request.md` の F8・Issue #225。契約の正: 連携先の文書 docs.slack.dev:/reference/events/message.channels・/reference/events/message.groups）。
 - manifest の bot の権限は、`app_mention` を受ける `app_mentions:read`・スレッドに返す `chat:write`・チャンネルへの参加を確かめる `channels:read`・`groups:read`・許可リストの `*` で正式メンバーかを確かめる `users:read`（契約の正: 連携先の文書 docs.slack.dev:/reference/methods/users.info。Q-R-060）だけにする。PC の形だけは、報告スレッドの親投稿を読む `channels:history`・`groups:history` を足す（`request.md` の F8。契約の正: 連携先の文書 docs.slack.dev:/reference/methods/conversations.replies）（契約の正: 連携先の文書 docs.slack.dev:/reference/app-manifest・/reference/events/app_mention・/reference/methods/chat.postMessage。Q-R-009）。
-- README の API 接続モード: `auth: api_key` の設定・許可リストの `*` の対象と条件・拒否リスト・API キーより優先される認証があることを書く（Q-R-060・Q-R-061・Q-S-090）。
+- README の API 接続モード: `auth: api_key` の設定・許可リストの `*` の対象と条件・拒否リスト・API キーより優先される認証があること・同時に動かす数と順番待ち・課題ごとの worktree に引き継がないものと、残った worktree の削除のしかたを書く（Q-R-060・Q-R-061・Q-R-063・Q-S-090・Q-S-091）。
 - 作業のリポジトリに置く workflow の雛形には、API 接続モードで使う `anthropic_api_key` の行と `--max-budget-usd` の例を、コメントで添える（Q-R-061）。
 - 作業のリポジトリに置く workflow の雛形: `@claude` を付けたコメントで起動し、時間の上限を 30 分にし、許す道具を足す指定を書かない（Q-R-021・Q-R-025）。
 - workflow の雛形は、権限の設定に無い操作を拒みファイルの編集だけを許す指定を書き（Q-S-023）、利用者本人が付けたコメントのときだけ起動し（Q-S-025）、claude-code-action に `github_token` を渡さず（作業のコメントを `claude[bot]` が書くため。`cloud.md` の「結果のコメントの印」・Q-S-067）、作業の終わりの知らせからどの課題のどの依頼の作業かを引けるようにする。

@@ -68,7 +68,7 @@ type ReadResult = { kind: "結果"; comment: ResultComment } | { kind: "無い" 
  * Worker は workerDeps() の口で作り、受付の startWork で start を、受付の refusal で refusal を呼ぶ。
  */
 export class Limiter {
-  /** 止まっていない local の claude -p の実行（チャンネルの ID の小文字 → 実行）。同じチャンネルに 1 つ以下。 */
+  /** 止まっていない local の claude -p の実行（チャンネルの ID の小文字か、worktree ごとの印 → 実行）。同じ印に 1 つ以下。 */
   private readonly runs = new Map<string, Run>();
   /** 止める指定 → 実行（claude -p の呼び出しの終わりを、その実行に結ぶ）。 */
   private readonly signals = new WeakMap<AbortSignal, Run>();
@@ -117,7 +117,7 @@ export class Limiter {
    */
   refusal(channel: ChannelSetting): string | undefined {
     if (channel.mode !== "local") return undefined;
-    const run = this.runs.get(channel.id.toLowerCase());
+    const run = this.runs.get(runKey(channel));
     if (run === undefined) return undefined;
     return run.state === "止められなかった" ? NOT_STOPPED_REPLY : REPLIES.refused;
   }
@@ -127,10 +127,15 @@ export class Limiter {
    * 同じ依頼で 2 回呼ばれても、2 回目は何もしない。
    */
   start(worker: Worker, item: WorkItem): void {
+    void this.run(worker, item);
+  }
+
+  /** start と同じ。実行と見張りの終わりを待てる（F9 の後始末のため）。 */
+  run(worker: Worker, item: WorkItem): Promise<void> {
     const key = `${item.channel.id.toLowerCase()}:${item.ts}`;
     if (this.watched.has(key)) {
       this.log(`同じ依頼なので見張らない: channel=${item.channel.id} ts=${item.ts}`);
-      return;
+      return Promise.resolve();
     }
     this.watched.add(key);
     const startedAt = this.deps.clock.now();
@@ -151,6 +156,7 @@ export class Limiter {
     const task = Promise.all([working, watching]).then(() => undefined);
     this.tasks.add(task);
     void task.finally(() => this.tasks.delete(task));
+    return task;
   }
 
   /** 見張りと実行の全部が終わるまで待つ（テストのため）。 */
@@ -172,14 +178,14 @@ export class Limiter {
         if (run.ended) return;
         const wasNotStopped = run.state === "止められなかった";
         run.ended = true;
-        const id = channel.id.toLowerCase();
+        const id = runKey(channel);
         if (this.runs.get(id) === run) this.runs.delete(id);
         if (wasNotStopped) this.log(`止められなかった実行が止まった: channel=${channel.id} workdir=${channel.workdir}`);
         resolve();
       },
     };
     this.signals.set(run.controller.signal, run);
-    this.runs.set(channel.id.toLowerCase(), run);
+    this.runs.set(runKey(channel), run);
     return run;
   }
 
@@ -328,6 +334,10 @@ export class Limiter {
     }
     return { kind: "無い" };
   }
+}
+
+function runKey(channel: ChannelSetting): string {
+  return channel.lane ?? channel.id.toLowerCase();
 }
 
 /** 依頼に止める指定を添えた写し（状態は元の依頼を見る）。 */

@@ -6,12 +6,13 @@
 // Slack との接続（Socket Mode）は C2 の周が入れ、ここの handleMention を呼ぶ。
 import { allowsEveryone, decideAccess, membershipOf, type Membership } from "./access.js";
 import { SlackApiError, type Deps } from "./deps.js";
+import { MAX_WAITING_PER_USER, type RequestQueue } from "./queue.js";
 import { ReportThreadIndex, hasPlanMarker, issueLinks, issueUrl, type Plan, type ReportThread } from "./report-threads.js";
 import type { ThreadIndex } from "./threads.js";
 import type { ReportWork } from "./work.js";
 
 /** 依頼の状態（共通「依頼の状態」）。 */
-export type RequestState = "受け付けた" | "課題に書いた" | "対応中" | "結果を返した" | "打ち切った" | "失敗した" | "断った";
+export type RequestState = "受け付けた" | "課題に書いた" | "順番待ち" | "対応中" | "結果を返した" | "打ち切った" | "失敗した" | "断った";
 
 /** 終わりの状態。ここから戻らない。 */
 export const TERMINAL_STATES: ReadonlySet<RequestState> = new Set<RequestState>(["結果を返した", "打ち切った", "失敗した", "断った"]);
@@ -25,6 +26,8 @@ export interface ChannelSetting {
   /** 作業フォルダ（絶対パス）。 */
   workdir: string;
   claudeArgs?: readonly string[];
+  /** 課題ごとの worktree で動かすときだけ: 実行を分ける印。workdir はその worktree（F9）。 */
+  lane?: string;
 }
 
 export interface AcceptSettings {
@@ -116,11 +119,35 @@ export interface AcceptHooks {
    * await を挟まずに答える（断る判定を同時に届いた発言の順で決めるため）。src/limit.ts の Limiter.refusal が答える。
    */
   refusal?(channel: ChannelSetting): string | undefined;
+  /** F9: 同時の依頼と順番待ち（API 接続モードの local のチャンネルだけ）。無ければ、同じチャンネルの依頼は 1 件ずつで、重なれば断る。 */
+  parallel?: ParallelPort;
   /**
    * 受付が、課題に書いた後の依頼を自分で終わりの状態に進めたとき（F8 の承認が「計画が変わった」で `断った`、計画を読み直せずに `失敗した`）。
    * 依頼の記録（F7・src/journal.ts）から外すのに使う。
    */
   finished?(request: AcceptedRequest, state: RequestState): void;
+}
+
+/** F9 の口（src/queue.ts と src/start.ts）。 */
+export interface ParallelPort {
+  readonly queue: Pick<RequestQueue, "isFull" | "enter" | "leave" | "ahead" | "turn" | "pump">;
+  applies(channel: ChannelSetting): boolean;
+  /** その課題に止まっていない前の実行があれば、断る文。 */
+  refusal(channel: ChannelSetting, issue: number): string | undefined;
+  /** 順番待ちにした依頼を記録に残す（再起動の後に再開する）。 */
+  waiting(request: AcceptedRequest): Promise<void>;
+}
+
+/** 再起動の後に再開する、順番待ちの依頼。 */
+export interface WaitingRequest {
+  readonly channel: ChannelSetting;
+  readonly ts: string;
+  readonly user: string;
+  readonly issue: { readonly number: number; readonly url: string };
+  readonly createdNoticeDelivered: boolean;
+  readonly threadTs?: string | undefined;
+  readonly followUpCommentUrl?: string | undefined;
+  readonly report?: ReportWork | undefined;
 }
 
 /** 受付が使う、報告スレッドの紐づけの記録の口（src/report-threads.ts の ReportThreadIndex）。 */
@@ -187,6 +214,10 @@ export type MentionOutcome =
 export const REPLIES = {
   created: (n: number, url: string) => `課題 #${n} を作りました <${url}>`,
   refused: "前の依頼が動いています。終わってから、もう一度依頼してください",
+  /** F9: すぐに始められない依頼の、受け付けたことの返信に続ける文。 */
+  waiting: (ahead: number) => `順番待ちです。先に受け付けた依頼が ${ahead} 件あります。順番が来たら作業を始めます`,
+  /** F9: 1 人の順番待ちの上限。 */
+  tooManyWaiting: (limit: number) => `順番待ちの依頼が ${limit} 件あるので、受け付けませんでした。どれかの作業が始まってから、もう一度依頼してください`,
   empty: "依頼の内容を書いて、もう一度メンションしてください",
   noIssueThread: "スレッドの外で依頼してください",
   /** 許可リストの "*" で、依頼した人が正式メンバーかを確かめられなかった。 */
@@ -406,6 +437,14 @@ export class Receiver {
    * 同時に届いた発言でも、先に呼ばれたほうから順に決まる。許可リストの "*" で正式メンバーかを確かめる間は、後の発言も待たせて順を保つ。
    */
   async handleMention(incoming: MentionEvent): Promise<MentionOutcome> {
+    try {
+      return await this.receive(incoming);
+    } finally {
+      this.hooks.parallel?.queue.pump();
+    }
+  }
+
+  private async receive(incoming: MentionEvent): Promise<MentionOutcome> {
     let event: IncomingEvent = incoming;
     if (event.via === "message") {
       // 発言の知らせ: 人が書いた新しい発言だけを見る。bot へのメンションを含めばメンションとして受け、
@@ -505,21 +544,13 @@ export class Receiver {
       createdNoticeDelivered: false,
       createFailed: false,
     };
-    if (this.busy(channel.id)) {
+    const blocked = this.enterOrRefuse(request);
+    if (blocked !== undefined) {
       request.state = "断った";
       this.all.push(request);
       this.seen.set(key, request);
-      this.log(`断った（同じチャンネルに動いている依頼がある）: channel=${event.channel} ts=${event.ts}`);
-      await this.reply(event.channel, event.ts, REPLIES.refused);
-      return "断った";
-    }
-    const refusal = this.hooks.refusal?.(channel);
-    if (refusal !== undefined) {
-      request.state = "断った";
-      this.all.push(request);
-      this.seen.set(key, request);
-      this.log(`断った（同じチャンネルに止まっていない実行がある）: channel=${event.channel} ts=${event.ts}`);
-      await this.reply(event.channel, event.ts, refusal);
+      this.log(`断った（${blocked.why}）: channel=${event.channel} ts=${event.ts}`);
+      await this.reply(event.channel, event.ts, blocked.reply);
       return "断った";
     }
     this.all.push(request);
@@ -544,19 +575,117 @@ export class Receiver {
         this.log(`課題に書いた口が投げた: channel=${event.channel} ts=${event.ts}（${errorText(error)}）`);
       }
     }
-    request.createdNoticeDelivered = await this.reply(event.channel, event.ts, REPLIES.created(issue.number, issue.url));
-    if ((request.state as RequestState) !== "課題に書いた") {
+    request.createdNoticeDelivered = await this.reply(event.channel, event.ts, this.withWaiting(request, REPLIES.created(issue.number, issue.url)));
+    await this.begin(request, undefined);
+    return "課題を立てた";
+  }
+
+  /** 受け付けられない依頼なら、その理由と返す文。受け付けるなら F9 の列に足して undefined。await を挟まない。 */
+  private enterOrRefuse(request: MutableRequest): { why: string; reply: string } | undefined {
+    const { channel } = request;
+    const parallel = this.hooks.parallel;
+    if (parallel?.applies(channel) !== true) {
+      if (this.busy(channel.id)) return { why: "同じチャンネルに動いている依頼がある", reply: REPLIES.refused };
+      // F5（#35）の口: 止まっていない local の claude -p の実行があれば断る（Q-S-047・Q-S-049・F7-11）。
+      const refusal = this.hooks.refusal?.(channel);
+      return refusal === undefined ? undefined : { why: "同じチャンネルに止まっていない実行がある", reply: refusal };
+    }
+    const refusal = request.issue === undefined ? undefined : parallel.refusal(channel, request.issue.number);
+    if (refusal !== undefined) return { why: "同じ課題に止まっていない実行がある", reply: refusal };
+    if (parallel.queue.isFull(request.user)) return { why: "この人の順番待ちが上限に達している", reply: REPLIES.tooManyWaiting(MAX_WAITING_PER_USER) };
+    parallel.queue.enter(request);
+    return undefined;
+  }
+
+  /** 受け付けたことの返信に、順番待ちなら前の件数を続ける。 */
+  private withWaiting(request: MutableRequest, notice: string): string {
+    const ahead = this.hooks.parallel?.queue.ahead(request);
+    return ahead === undefined ? notice : `${notice}\n\n${REPLIES.waiting(ahead)}`;
+  }
+
+  /** F9 の順番を待つ。始めてよければ true。待たない依頼では呼ばない。 */
+  private async takeTurn(request: MutableRequest, parallel: ParallelPort): Promise<boolean> {
+    if (parallel.queue.ahead(request) !== undefined) {
+      request.state = "順番待ち";
+      this.log(`順番待ち: channel=${request.channel.id} ts=${request.ts} issue=#${request.issue?.number ?? "?"}`);
+      await parallel.waiting(request);
+    }
+    if (!(await parallel.queue.turn(request)) || TERMINAL_STATES.has(request.state)) return false;
+    request.state = "課題に書いた";
+    return true;
+  }
+
+  /**
+   * 課題に書いた依頼の対応を頼む。F9 の依頼は順番を待ってから頼む。
+   * approved は、F8 の承認なら承認した計画——起動の直前に今の計画を読み直し、違えば起動しない（決定表 21 行目）。
+   */
+  private async begin(request: MutableRequest, approved: Plan | undefined): Promise<"頼んだ" | "頼まない" | "計画が変わった" | "計画を読めない"> {
+    const { channel, threadTs, issue } = request;
+    const where = `channel=${channel.id} ts=${request.ts}${threadTs === undefined ? "" : ` thread=${threadTs}`}`;
+    const parallel = this.hooks.parallel;
+    if (parallel?.applies(channel) === true && !TERMINAL_STATES.has(request.state) && !(await this.takeTurn(request, parallel))) {
+      this.log(`対応を頼まない（依頼は ${request.state}）: ${where}`);
+      return "頼まない";
+    }
+    if (request.state !== "課題に書いた") {
       // 返信を待つ間に終わりの状態に入った（bot が止まりはじめて打ち切った、など）。対応を頼まない。
-      this.log(`対応を頼まない（依頼は既に ${request.state}）: channel=${event.channel} ts=${event.ts}`);
-      return "課題を立てた";
+      this.log(`対応を頼まない（依頼は既に ${request.state}）: ${where}`);
+      return "頼まない";
+    }
+    if (approved !== undefined && threadTs !== undefined && issue !== undefined) {
+      const now = await this.readPlan(channel.id, threadTs, channel.repo, issue);
+      if ((request.state as RequestState) !== "課題に書いた") {
+        this.log(`対応を頼まない（依頼は既に ${request.state}）: ${where}`);
+        return "頼まない";
+      }
+      if (typeof now === "string") {
+        // 課題を読めない: 失敗はスレッドにだけ返す（F8 の「エラー」）。課題に書いた後なので、同じ発言が届き直しても受け付け直さない。
+        this.endWritten(request, "失敗した");
+        this.log(`起動の直前に今の計画を読めない: ${where}（${now}）`);
+        await this.reply(channel.id, threadTs, REPLIES.reportFailed);
+        return "計画を読めない";
+      }
+      // 違うとは、別のコメントになった・承認した計画の中身が 1 文字でも変わった・課題の本文が変わった（F8 の入出力・決定表 21 行目）。
+      if (now.url !== approved.url || now.body !== approved.body || now.issueBody !== approved.issueBody) {
+        this.endWritten(request, "断った");
+        this.log(`承認の後に計画が変わったので起動しない: ${where} approved=${approved.url} now=${now.url}`);
+        await this.reply(channel.id, threadTs, REPLIES.planChanged(now.url));
+        return "計画が変わった";
+      }
+      // 承認で Claude Code を起動しようとする: 作業の後に進める。起動できたか・止まり方・結果のコメントの有無では戻さない（F8 の状態遷移・Q-S-089）。
+      this.reportThreads.startWork(channel.id, threadTs);
     }
     request.state = "対応中";
     try {
       await this.hooks.startWork(request);
     } catch (error) {
-      this.log(`対応を頼む口が投げた: channel=${event.channel} ts=${event.ts}（${errorText(error)}）`);
+      this.log(`対応を頼む口が投げた: ${where}（${errorText(error)}）`);
     }
-    return "課題を立てた";
+    return "頼んだ";
+  }
+
+  /** F9: 前の bot が止まったときに順番待ちだった依頼を、受け付けた順に列へ戻す。返した関数を呼ぶと、順番が来たものから始める。 */
+  resume(saved: readonly WaitingRequest[]): () => void {
+    const requests = saved.map((w): MutableRequest => ({ ...w, text: "", state: "順番待ち", createFailed: false }));
+    for (const request of requests) {
+      this.all.push(request);
+      this.seen.set(`${request.channel.id.toLowerCase()}:${request.ts}`, request);
+      this.hooks.parallel?.queue.enter(request);
+    }
+    return () => {
+      for (const request of requests) {
+        const approved = request.report?.kind === "承認" ? this.approvedPlan(request) : undefined;
+        this.log(`順番待ちを再開した: channel=${request.channel.id} ts=${request.ts} issue=#${request.issue?.number ?? "?"}`);
+        this.begin(request, approved).catch((error: unknown) => this.log(`順番待ちを再開できなかった: channel=${request.channel.id} ts=${request.ts}（${errorText(error)}）`));
+      }
+    };
+  }
+
+  /** 記録に残した承認した計画。別の計画に置き換わっていれば、中身の比べで必ず「計画が変わった」になる形で返す。 */
+  private approvedPlan(request: MutableRequest): Plan {
+    const url = request.report?.planUrl ?? "";
+    const plan = this.reportThreads.find(request.channel.id, request.threadTs ?? "")?.approved;
+    return plan?.url === url ? plan : { url, body: "" };
   }
 
   /** 列の順を保って、userId が正式メンバーかを確かめる（undefined なら順だけを待つ）。 */
@@ -692,15 +821,7 @@ export class Receiver {
     let blocked: { why: string; reply: string } | undefined;
     let slot: MutableRequest | undefined;
     const reserve = (): void => {
-      blocked = this.busy(channel.id)
-        ? { why: "同じチャンネルに動いている依頼がある", reply: REPLIES.refused }
-        : (() => {
-            // F5（#35）の口: 止まっていない local の claude -p の実行があれば断る（Q-S-047・Q-S-049・F7-11）。
-            const refusal = this.hooks.refusal?.(channel);
-            return refusal === undefined ? undefined : { why: "同じチャンネルに止まっていない実行がある", reply: refusal };
-          })();
-      if (blocked !== undefined) return;
-      slot = {
+      const request: MutableRequest = {
         channel,
         ts: event.ts,
         user,
@@ -712,6 +833,9 @@ export class Receiver {
         threadTs,
         followUpCommentUrl: undefined,
       };
+      blocked = this.enterOrRefuse(request);
+      if (blocked !== undefined) return;
+      slot = request;
       this.all.push(slot);
     };
     if (event.source !== "threadReply") reserve();
@@ -719,6 +843,7 @@ export class Receiver {
       if (slot === undefined) return;
       const i = this.all.indexOf(slot);
       if (i >= 0) this.all.splice(i, 1);
+      this.hooks.parallel?.queue.leave(slot);
       slot = undefined;
     };
     const noIssue = async (why: string): Promise<MentionOutcome> => {
@@ -999,22 +1124,13 @@ export class Receiver {
       threadTs,
       followUpCommentUrl: undefined,
     };
-    if (this.busy(channel.id)) {
+    const blocked = this.enterOrRefuse(request);
+    if (blocked !== undefined) {
       request.state = "断った";
       this.all.push(request);
       this.seen.set(key, request);
-      this.log(`断った（同じチャンネルに動いている依頼がある。続きの依頼）: ${where}`);
-      await this.reply(slackChannel, threadTs, REPLIES.refused);
-      return "断った";
-    }
-    // F5（#35）の口: 止まっていない local の claude -p の実行があれば、課題にコメントせずに断る（Q-S-047・Q-S-049・F7-11）。
-    const refusal = this.hooks.refusal?.(channel);
-    if (refusal !== undefined) {
-      request.state = "断った";
-      this.all.push(request);
-      this.seen.set(key, request);
-      this.log(`断った（同じチャンネルに止まっていない実行がある。続きの依頼）: ${where}`);
-      await this.reply(slackChannel, threadTs, refusal);
+      this.log(`断った（${blocked.why}。続きの依頼）: ${where}`);
+      await this.reply(slackChannel, threadTs, blocked.reply);
       return "断った";
     }
     this.all.push(request);
@@ -1090,43 +1206,9 @@ export class Receiver {
         : report === "承認"
           ? REPLIES.approved(parent.issue.number, plan?.url ?? parent.issue.url)
           : REPLIES.planWritten(parent.issue.number, commentUrl);
-    request.createdNoticeDelivered = await this.reply(slackChannel, threadTs, notice);
-    if ((request.state as RequestState) !== "課題に書いた") {
-      // 返信を待つ間に終わりの状態に入った（bot が止まりはじめて打ち切った、など）。対応を頼まない。
-      this.log(`対応を頼まない（続きの依頼は既に ${request.state}）: ${where}`);
-      return done;
-    }
-    if (report === "承認" && plan !== undefined) {
-      // 起動の直前に今の計画を読み直し、承認した計画と違えば起動せずに「計画が変わった」を返して `断った` で終わる（決定表 21 行目）。
-      const now = await this.readPlan(channel.id, threadTs, parent.repo, parent.issue);
-      if ((request.state as RequestState) !== "課題に書いた") {
-        this.log(`対応を頼まない（続きの依頼は既に ${request.state}）: ${where}`);
-        return done;
-      }
-      if (typeof now === "string") {
-        // 課題を読めない: 失敗はスレッドにだけ返す（F8 の「エラー」）。課題に書いた後なので、同じ発言が届き直しても受け付け直さない。
-        this.endWritten(request, "失敗した");
-        this.log(`起動の直前に今の計画を読めない: ${where}（${now}）`);
-        await this.reply(slackChannel, threadTs, REPLIES.reportFailed);
-        return "報告スレッドを読めなかった";
-      }
-      // 違うとは、別のコメントになった・承認した計画の中身が 1 文字でも変わった・課題の本文が変わった（F8 の入出力・決定表 21 行目）。
-      if (now.url !== plan.url || now.body !== plan.body || now.issueBody !== plan.issueBody) {
-        this.endWritten(request, "断った");
-        this.log(`承認の後に計画が変わったので起動しない: ${where} approved=${plan.url} now=${now.url}`);
-        await this.reply(slackChannel, threadTs, REPLIES.planChanged(now.url));
-        return "計画が変わった";
-      }
-      // 承認で Claude Code を起動しようとする: 作業の後に進める。起動できたか・止まり方・結果のコメントの有無では戻さない（F8 の状態遷移・Q-S-089）。
-      this.reportThreads.startWork(channel.id, threadTs);
-    }
-    request.state = "対応中";
-    try {
-      await this.hooks.startWork(request);
-    } catch (error) {
-      this.log(`対応を頼む口が投げた: ${where}（${errorText(error)}）`);
-    }
-    return done;
+    request.createdNoticeDelivered = await this.reply(slackChannel, threadTs, this.withWaiting(request, notice));
+    const began = await this.begin(request, report === "承認" ? plan : undefined);
+    return began === "計画が変わった" ? "計画が変わった" : began === "計画を読めない" ? "報告スレッドを読めなかった" : done;
   }
 
   /** 課題に書いた後の依頼を、受付が終わりの状態に進める（依頼の記録にも知らせる）。 */

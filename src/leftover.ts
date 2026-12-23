@@ -267,7 +267,8 @@ export class Leftovers {
   refusal(channel: ChannelSetting): string | undefined {
     if (channel.mode !== "local") return undefined;
     const id = channel.id.toLowerCase();
-    return this.list.some((e) => e.notStopped && e.record.channel.toLowerCase() === id) ? NOT_STOPPED_REPLY : undefined;
+    const same = (r: RunRecord) => r.channel.toLowerCase() === id && (channel.lane === undefined || r.workdir === channel.workdir);
+    return this.list.some((e) => e.notStopped && same(e.record)) ? NOT_STOPPED_REPLY : undefined;
   }
 
   /** 見張り: 間隔ごとに、記録の実行（この bot の呼び出し中のものを除く）が止まったかを見て、止まったら外す。見張るものが無くなれば終わる。 */
