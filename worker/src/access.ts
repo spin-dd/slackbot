@@ -24,8 +24,8 @@ export function decideAccess(lists: AccessLists, userId: string): AccessDecision
   return allowsEveryone(lists.allowedUsers) ? "正式メンバーかを確かめる" : "許可リストに無い";
 }
 
-const NON_HUMAN_OR_EXTERNAL = ["deleted", "is_bot", "is_workflow_bot", "is_agentforce_bot", "is_restricted", "is_ultra_restricted", "is_stranger", "is_external"] as const;
-const REQUIRED_FLAGS = ["is_bot", "is_restricted", "is_ultra_restricted"] as const;
+const NON_HUMAN_OR_EXTERNAL = ["deleted", "is_bot", "is_workflow_bot", "is_agentforce_bot", "is_restricted", "is_ultra_restricted", "is_stranger", "is_external", "is_sidekick_bot", "is_profile_only_user", "is_forgotten"] as const;
+const REQUIRED_FLAGS = ["deleted", "is_bot", "is_restricted", "is_ultra_restricted"] as const;
 /** Slackbot は is_bot が false で返る（docs.slack.dev の user object）。 */
 const SLACKBOT_ID = "uslackbot";
 

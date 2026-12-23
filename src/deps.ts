@@ -118,7 +118,7 @@ export function createClaude(proc: ProcessRunner, connection: ClaudeConnection =
       return proc.run("claude", ["-p", ...(options.args ?? [])], runOptions);
     },
     cloud(prompt, options = {}) {
-      const runOptions: RunOptions = { unsetEnv: CLAUDE_UNSET_ENV };
+      const runOptions: RunOptions = { unsetEnv: connection.apiKey === undefined ? CLAUDE_UNSET_ENV : [...CLAUDE_UNSET_ENV, API_KEY_ENV, ...HIGHER_PRIORITY_AUTH_ENV] };
       if (options.cwd !== undefined) runOptions.cwd = options.cwd;
       return proc.run("claude", ["--cloud", prompt], runOptions);
     },

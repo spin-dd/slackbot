@@ -254,6 +254,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | C2-35 | PC の形・`auth` が無い・`.env` に API キーがある | 依頼する | `claude -p` に API キーを渡さず、外す変数は Slack のトークンだけである | Q-R-061 |
 | C2-36 | 許可リストが `*`・条件を欠く | `spin-slackbot start` | 全員の許可を名指して 0 以外で終わり、Slack につながない | Q-S-090 |
 | C2-37 | 許可リストと拒否リストに同じ ID がある | `spin-slackbot start` の後に、その人が依頼する | 起動のときに注意を知らせて起動し、依頼には反応しない | Q-R-060 |
+| C2-38 | PC の形・`auth: api_key`・実行の方法が `cloud` のチャンネル | 依頼する | `claude --cloud` に API キーと、優先される認証の環境変数を渡さない | Q-R-061 |
 
 ## C3 spin-slackbot service install・uninstall
 
@@ -362,6 +363,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | C3-14 | 常駐あり・常駐の設定のファイルを消せない（書き込みの権限が無い） | `spin-slackbot service uninstall` | 消せないことを知らせて 0 以外で終わり、`.env` とチャンネルの設定のファイルは残る | C3 エラー |
 | C3-25 | Linux・npx で取得した slackbot | `spin-slackbot service install` | 対応していないことだけを知らせて 0 以外で終わり、npx で取得したこと（`npm install -g` で入れる案内）は知らせず、常駐の設定はできない | Q-S-015・Q-S-007・C3 入出力 |
 | C3-26 | macOS・npx で取得した slackbot・時間の上限が 0 | `spin-slackbot service install` | npx で取得したことだけを知らせて 0 以外で終わり、設定の誤りは知らせず、常駐の設定はできない | Q-S-015・Q-S-057・C3 入出力 |
+| C3-27 | macOS・常駐なし・許可リストと拒否リストに同じ ID がある（ほかの設定は正しい） | `spin-slackbot service install` | 注意を知らせて 0 で終わり、常駐の設定ができる | Q-R-060・C3 入出力 |
 
 ## C4 spin-slackbot check
 
@@ -513,6 +515,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | C4-45 | 許可リストが `*`・条件の 1 つを欠く | `spin-slackbot check --offline` | 全員の許可を名指し、欠けた条件と直し方を知らせて 0 以外で終わる。そろえば通る | Q-S-090 |
 | C4-46 | 許可リストが `*`・bot に `users:read` の権限が無い | `spin-slackbot check`・`spin-slackbot check --cloud` | Slack のメンバーの確認を名指し、権限を足して入れ直すよう知らせて 0 以外で終わる | Q-S-090 |
 | C4-47 | API 接続モード・`claude` にログインしていない | `spin-slackbot check` | 実行の方法が `local` だけなら 0 で終わり、`cloud` のチャンネルがあれば Claude Code のログインを名指す | Q-R-061 |
+| C4-48 | `channels.yml` の `auth` の値が空 | `spin-slackbot check` | 書いていないものとして 0 で終わる | 共通「設定の検査の項目」・C4 境界値 |
 
 ## C5 spin-slackbot cloud deploy
 

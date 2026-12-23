@@ -231,7 +231,8 @@ export function parseChannels(text: string): ChannelsParse {
       return entry;
     });
   } else channels = { wrongType: true };
-  return { ok: true, file: { auth: scalarField(get("auth")), allowedUsers, deniedUsers, channels } };
+  const auth = scalarField(get("auth"));
+  return { ok: true, file: { auth: typeof auth === "string" && trimSpace(auth) === "" ? undefined : auth, allowedUsers, deniedUsers, channels } };
 }
 
 // ---- 値の形 ----
@@ -937,7 +938,7 @@ export function formatResult(result: CheckResult, form: CheckForm, offline = fal
   const noFile = result.lines.some((l) => l.item === "設定のファイル" && l.status !== "通った");
   out.push(
     result.ok
-      ? (offline ? "ローカルの診断項目はすべて通過しました。" : "全部の項目が通った。")
+      ? (offline ? "ローカルの診断項目はすべて通過しました。" : result.lines.some((l) => l.status === "注意") ? "通らなかった項目は無い（注意がある）。" : "全部の項目が通った。")
       : noFile
         ? `設定のファイルが無い。まず ${initCommandOf(form)} を走らせて雛形を作り、欄を書く。`
         : `通らなかった項目がある。直してから、もう一度 ${checkCommand(form)}${offline ? " --offline" : ""} を走らせる。`,

@@ -633,7 +633,7 @@ test("F1-47: 許可リストが * なら、一覧に無い正式メンバーの�
 });
 
 test("F1-48: 許可リストが * でも、ゲスト・社外の人・bot の依頼には何も返さず、課題も立てず、ログに理由を残す", async () => {
-  for (const over of [{ is_restricted: true }, { is_ultra_restricted: true, is_restricted: true }, { is_bot: true }, { is_stranger: true }, { team_id: "T2" }, { deleted: true }]) {
+  for (const over of [{ is_restricted: true }, { is_ultra_restricted: true, is_restricted: true }, { is_bot: true }, { is_sidekick_bot: true }, { is_profile_only_user: true }, { is_stranger: true }, { team_id: "T2" }, { deleted: true }]) {
     const t = setup(undefined, EVERYONE);
     const base = t.slack.user;
     t.slack.user = async (user) => ({ ...(await base(user)), ...over });
@@ -650,6 +650,7 @@ test("F1-49: 許可リストが * で、正式メンバーかを確かめられ�
       throw new Error("届かない");
     },
     (user: string) => ({ id: user, team_id: "T1" }),
+    (user: string) => ({ id: user, team_id: "T1", is_bot: false, is_restricted: false, is_ultra_restricted: false }),
   ];
   for (const user of unreadable) {
     const t = setup(undefined, EVERYONE);

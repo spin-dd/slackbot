@@ -971,3 +971,8 @@ test("C4-47: API 接続モードで実行の方法が local だけなら、claud
   const mixed = await check(tempHome(t, pcFiles(API_ENV, `auth: api_key\n${PC_CHANNELS}`)), world);
   assert.deepEqual(errorItems(mixed), ["Claude Code のログイン"]);
 });
+
+test("C4-48: auth の値が空なら、書いていないものとして 0 で終わる", async (t) => {
+  const r = await check(tempHome(t, pcFiles(undefined, `auth: ""\n${PC_CHANNELS}`)), newWorld());
+  assert.equal(r.code, 0, r.stdout);
+});

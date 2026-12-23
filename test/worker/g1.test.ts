@@ -998,7 +998,7 @@ function everyone(user: Record<string, unknown> | "down" = {}) {
   s.deps.slack.respond = (call) => {
     if (call.method !== "users.info") return base(call);
     if (user === "down") throw new Error("届かない");
-    return { status: 200, body: { ok: true, user: { id: call.args["user"], team_id: "T1", is_bot: false, is_restricted: false, is_ultra_restricted: false, ...user } } };
+    return { status: 200, body: { ok: true, user: { id: call.args["user"], team_id: "T1", deleted: false, is_bot: false, is_restricted: false, is_ultra_restricted: false, ...user } } };
   };
   return s;
 }

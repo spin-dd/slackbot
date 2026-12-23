@@ -263,7 +263,7 @@ export class World {
       case "auth.test":
         return json(200, { ok: true, user: "mybot", user_id: "UBOT", team_id: "T1" });
       case "users.info":
-        return json(200, { ok: true, user: { id: form.get("user"), team_id: "T1", is_bot: false, is_restricted: false, is_ultra_restricted: false } });
+        return json(200, { ok: true, user: { id: form.get("user"), team_id: "T1", deleted: false, is_bot: false, is_restricted: false, is_ultra_restricted: false } });
       case "apps.connections.open":
         this.nextSocket += 1;
         return json(200, { ok: true, url: `wss://wss-fake.slack.com/link/?ticket=t${this.nextSocket}` });

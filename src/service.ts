@@ -218,7 +218,9 @@ export async function runInstall(io: CliIo, deps: ServiceDeps): Promise<number> 
     err(`設定を確かめている途中で止まった。常駐の設定は作っていない: ${errorText(error)}\n`);
     return EXIT_FAILURE;
   }
-  const bad = lines.filter((l) => l.status !== "通った");
+  const notes = lines.filter((l) => l.status === "注意");
+  if (notes.length > 0) err(`${notes.map(formatLine).join("\n")}\n`);
+  const bad = lines.filter((l) => l.status !== "通った" && l.status !== "注意");
   if (bad.length > 0) {
     const noFile = bad.some((l) => l.item === "設定のファイル");
     err(

@@ -1447,3 +1447,13 @@ test("C2-37: 許可リストと拒否リストに同じ ID があれば、起動
   assert.equal(w.issues.length, 0);
   assert.equal(await bot.stop(), 0);
 });
+
+test("C2-38: API 接続モードの cloud のチャンネルでは、claude --cloud に API キーと優先される認証を渡さない", async (t) => {
+  const { w, bot } = await startRunning(t, `${ENV_OK}ANTHROPIC_API_KEY=${API_KEY}\n`, `auth: api_key\n${channelsYml([{ ...CH_A, mode: "cloud" }])}`);
+  w.mention({ channel: A, ts: ts(1) });
+  const cloud = () => w.procCalls.find((c) => c.command === "claude" && c.args[0] === "--cloud");
+  await bot.waitFor(() => cloud() !== undefined, "claude --cloud");
+  assert.equal(cloud()!.options?.setEnv, undefined);
+  for (const name of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]) assert.ok(cloud()!.options?.unsetEnv?.includes(name), name);
+  assert.equal(await bot.stop(), 0);
+});
