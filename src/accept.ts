@@ -925,6 +925,12 @@ export class Receiver {
       await this.reply(slackChannel, threadTs, REPLIES.empty);
       return "依頼文が空";
     }
+    const parallel = this.hooks.parallel;
+    const notStopped = slot !== undefined && parallel?.applies(channel) === true ? parallel.refusal(channel, target.issue.number) : undefined;
+    if (notStopped !== undefined) {
+      release();
+      blocked = { why: "同じ課題に止まっていない実行がある", reply: notStopped };
+    }
     if (blocked !== undefined || slot === undefined) {
       // 受け付けていないので紐づけない（紐づけは最初の指示を受け付けたときに記録する）。課題に書かない（決定表 20 行目）。
       const request: MutableRequest = {

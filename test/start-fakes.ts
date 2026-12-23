@@ -377,6 +377,7 @@ export class World {
       this.worktrees.add(String(args.find((x) => x.startsWith("/"))));
     }
     if (args[1] === "remove") this.worktrees.delete(String(args[2]));
+    if (args[1] === "list") return ok([dir, ...this.worktrees].map((path) => `worktree ${path}\0HEAD 0000\0\0`).join(""));
     return ok();
   }
 

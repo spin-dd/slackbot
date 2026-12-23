@@ -69,6 +69,8 @@ function errorText(error: unknown): string {
 export class Leftovers {
   private readonly list: Entry[] = [];
   private saving: Promise<void> = Promise.resolve();
+  /** 呼び出しの後の確かめと後始末（作業フォルダ → 終わり）。 */
+  private readonly ending = new Map<string, Promise<void>>();
   private watching = false;
   private closed = false;
 
@@ -152,7 +154,12 @@ export class Leftovers {
         };
         const running = proc.run(command, args, wrapped);
         const ended = () => {
-          if (entry !== undefined) void this.ended(entry);
+          if (entry === undefined) return;
+          const { workdir } = entry.record;
+          const task = this.ended(entry).finally(() => {
+            if (this.ending.get(workdir) === task) this.ending.delete(workdir);
+          });
+          this.ending.set(workdir, task);
         };
         running.then(ended, ended);
         return running;
@@ -184,6 +191,11 @@ export class Leftovers {
     if (!this.list.includes(entry)) return;
     this.remove(entry);
     await this.save();
+  }
+
+  /** その作業フォルダの claude -p が残した子の後始末が終わるまで待つ（F9 の worktree を消す前）。 */
+  async settled(workdir: string): Promise<void> {
+    await this.ending.get(workdir);
   }
 
   /** 記録の実行が生きているか（グループが残っている・先頭の pid が生きていて始まった時刻が合う）。 */

@@ -37,6 +37,6 @@ export function resultItemFromRequest(
   /** F9: 課題ごとの worktree で動かすときの、作業フォルダを差し替えたチャンネルの設定。 */
   channel: ChannelSetting = request.channel,
 ): ResultItem {
-  const item: ResultItem = { ...workItemFromRequest(request, finish), channel, noticeDelivered: request.createdNoticeDelivered };
+  const item: ResultItem = { ...workItemFromRequest(request, finish), channel, workdirs: [request.channel.workdir], noticeDelivered: request.createdNoticeDelivered };
   return resultFound === undefined ? item : { ...item, resultFound: (comment) => resultFound(request, comment) };
 }

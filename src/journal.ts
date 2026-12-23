@@ -40,7 +40,7 @@ export interface JournalEntry {
   issue: { number: number; url: string };
   state: "課題に書いた" | "順番待ち" | "対応中" | "打ち切った";
   /** `順番待ち` のときだけ: 再起動の後に再開するのに使う、依頼した人と頼み方。 */
-  waiting?: { user: string; createdNoticeDelivered: boolean; followUpCommentUrl?: string; report?: ReportWork };
+  waiting?: { order: number; user: string; createdNoticeDelivered: boolean; followUpCommentUrl?: string; report?: ReportWork };
   /** `打ち切った` のときだけ: スレッドに書いたか。 */
   thread?: Delivery;
   /** `打ち切った` のときだけ: 課題に書いたか。 */
@@ -106,6 +106,7 @@ function isWaiting(x: unknown): boolean {
   const w = x as Record<string, unknown>;
   const report = w["report"] as Record<string, unknown> | undefined;
   return (
+    typeof w["order"] === "number" &&
     typeof w["user"] === "string" &&
     typeof w["createdNoticeDelivered"] === "boolean" &&
     (w["followUpCommentUrl"] === undefined || typeof w["followUpCommentUrl"] === "string") &&
@@ -275,11 +276,12 @@ export class RequestJournal {
   }
 
   /** 依頼が `順番待ち` になった（F9）。止まっても打ち切らず、次の起動で再開できるように残す。 */
-  async waiting(request: AcceptedRequest): Promise<void> {
+  async waiting(request: AcceptedRequest, order: number): Promise<void> {
     const found = this.find(request.channel.id, request.ts);
     if (found === undefined || found.state === "打ち切った") return;
     found.state = "順番待ち";
     found.waiting = {
+      order,
       user: request.user,
       createdNoticeDelivered: request.createdNoticeDelivered,
       ...(request.followUpCommentUrl === undefined ? {} : { followUpCommentUrl: request.followUpCommentUrl }),

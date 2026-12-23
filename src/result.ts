@@ -22,6 +22,8 @@ export const RETRY_INTERVAL_MS = 5_000;
 export interface ResultItem extends WorkItem {
   /** 課題を立てたとき（F1）・続きの依頼を受け付けたとき（F4）の返信がスレッドに届いたか。届いていなければ結果の返信に課題へのリンクを添える。無ければ届いたとする。 */
   readonly noticeDelivered?: boolean | undefined;
+  /** channel の作業フォルダのほかに、要約で伏せる作業フォルダ（F9 では、チャンネルに設定した作業フォルダ）。 */
+  readonly workdirs?: readonly string[] | undefined;
   /** 結果のコメントを見つけて `結果を返した` にしたとき（F8: 計画の修正の結果が計画のコメントなら記録する）。 */
   readonly resultFound?: ((comment: IssueComment) => void) | undefined;
 }
@@ -343,7 +345,7 @@ export class ResultReturner {
     }
 
     // 伏せる値（P-1・Q-S-026）: トークン・作業フォルダのパス・ホームのパス。根（`/`）だけのパスは伏せない（全部の `/` が消える）。
-    const paths = [item.channel.workdir, this.settings.homeDir ?? ""].map(trimSlash).filter((p) => p.length > 1);
+    const paths = [item.channel.workdir, ...(item.workdirs ?? []), this.settings.homeDir ?? ""].map(trimSlash).filter((p) => p.length > 1);
     const values = [...this.settings.secrets, ...paths];
     // 1 行目は GitHub が返した URL だけで、PC のパスもトークンも書かないので伏せない（伏せると URL の途中が「（伏せました）」に変わりうる）。
     const headline = resultHeadline(comment.url, item.noticeDelivered === false ? item.issue : undefined);
