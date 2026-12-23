@@ -100,7 +100,7 @@ test("C4-52: Windows で npm が作った claude.cmd（中身は claude.exe）�
   }
 });
 
-test("C5-31: Windows で本物の wrangler が、配る受付のソースと作った設定を読み込み、Cloudflare に接続しない dry-run を 0 で終える", { ...windows, skip: process.env.SLACKBOT_WRANGLER_DRY_RUN !== "1" }, async (t) => {
+test("C5-31: Windows で本物の wrangler が、配る受付のソースと作った設定を読み込み、Cloudflare に接続しない dry-run を 0 で終える", { ...windows, skip: windows.skip || process.env.SLACKBOT_WRANGLER_DRY_RUN !== "1" }, async (t) => {
   const dir = tempDir(t);
   const worker = join(dir, "worker");
   await cp(join(root, "worker"), worker, { recursive: true });
