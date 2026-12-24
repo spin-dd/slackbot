@@ -138,6 +138,7 @@ CI（`.github/workflows/ci.yml`）も同じ形で回す: PR と main への push
 - **置き場所**: README（`README.md`）・`.env.example` と `cloud/.env.example`・Slack のアプリの manifest（PC の形 `slack-manifest.yml`・クラウドの形 `cloud/slack-manifest.yml`）・作業のリポジトリに置く workflow の雛形（`cloud/workflow/slackbot.yml`）・危ないことの確かめの記録（`safety/`）。中身は `test/d1.test.ts`（D1-1〜D1-11）が仕様と比べる。
 - **workflow の雛形はこのリポジトリの `.github/workflows/` に置かない**（置くとこのリポジトリで動く）。雛形の `run-name`・起動のイベント・ファイルの名前は `worker/src/workflow.ts` の `WORK_RUN_NAME`・`WORK_RUN_EVENT`・`WORK_WORKFLOW_PATH` と同じにする——片方を直したらもう片方も直す（D1-3 のテストが比べる）。
 - README の用語の表は用語集（`docs/v1/shared/glossary.csv`）の意味のまま写す（D1-4 のテストが比べる）。README の「設定の欄」の節の `### PC の形`・`### クラウドの形` は C1-7 のテストが最初に当たった見出しで読むので、ほかの節で同じ見出しを使わない。
+- **Routines の雛形（`cloud/routine/`）は作業のリポジトリに置くもので、このリポジトリでは動かさない。** 指示文（`reference.md`・`write.md`）と hook（`.claude/hooks/slackbot-routine-guard.mjs`）が読み込む JSON の形は `worker/src/routine.ts` の `RoutineRequest`、登録案の形は `worker/src/approval.ts` と同じにする（`test/routine-guard.test.ts` が `routineText` の出力で hook を実行する）。
 - `safety/` の結果の欄は人が本物の Slack で試して書く（テストで代えられない。欄の行と列は消さない）。
 
 ### マージの扱い

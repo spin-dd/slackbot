@@ -15,6 +15,8 @@
 | [`pc-cloud.md`](pc-cloud.md) | PC の形 | `cloud` |
 | [`cloud.md`](cloud.md) | クラウドの形 | —（作業は作業のリポジトリの GitHub Actions） |
 
+Routines を使うチャンネルだけの確認は [`routines.md`](routines.md) に記録する（下の「書き方」の表の形は当てはめない）。
+
 ## 書き方
 
 - どのファイルも、「危ないことの確かめ」の表（要求「安全」の項目ごとに 1 行。S1〜S8）と、「受け入れの条件の人が試す確かめ」の表（A1・A2）を持つ。

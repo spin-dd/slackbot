@@ -5,7 +5,7 @@
 // - Durable Object: 依頼の状態を ctx.storage に残し、応答の後の処理を ctx.waitUntil に渡す。
 // Cloudflare の型（@cloudflare/workers-types）は入れていないので、使う形だけをここに書く。
 import type { ScheduledTick, StateStorage } from "./deps.js";
-import { SECRET_NAMES } from "./env.js";
+import { ROUTINE_ENV_NAMES, SECRET_NAMES } from "./env.js";
 import { redactingLogger, type Logger } from "./log.js";
 import { createRealWorkerDeps } from "./real.js";
 import { Receptionist } from "./reception.js";
@@ -84,7 +84,7 @@ export class Reception {
     env: Readonly<Record<string, unknown>>,
   ) {
     const deps = createRealWorkerDeps({ env, storage: ctx.storage });
-    const secrets = SECRET_NAMES.map((name) => env[name]).filter((v): v is string => typeof v === "string");
+    const secrets = [...SECRET_NAMES, ...ROUTINE_ENV_NAMES].map((name) => env[name]).filter((v): v is string => typeof v === "string");
     // 秘密の値はログでも結果の要約でも伏せる（原則 P-1・G3 の入出力）。
     this.receptionist = new Receptionist(deps, readSettings(env), redactingLogger(consoleLogger, secrets), { secrets });
   }

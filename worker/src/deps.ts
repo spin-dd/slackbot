@@ -3,6 +3,8 @@
 // 本物は real.ts の createRealWorkerDeps が作り（Worker の入口だけが呼ぶ）、テストは test/worker/fakes.ts の偽物を渡す。
 // Worker の中で動くので、node の API（node: の読み込み・process・Buffer）を使わない（worker/tsconfig.json の型の検査で落ちる）。
 
+import type { Routines } from "./routine.js";
+
 /** 時計。受付の時計の時刻。 */
 export interface Clock {
   now(): Date;
@@ -109,6 +111,8 @@ export interface WorkerDeps {
   verifySlack: SlackSignatureVerifier;
   verifyGitHub: GitHubSignatureVerifier;
   storage: StateStorage;
+  /** Routines を使うチャンネルがあるときだけ渡す。 */
+  routines?: Routines;
 }
 
 const SLACK_API = "https://slack.com/api/";
