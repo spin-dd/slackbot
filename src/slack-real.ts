@@ -58,8 +58,8 @@ async function call(http: HttpClient, token: string, method: string, body: Recor
 }
 
 export interface SlackWebClient extends SlackClient {
-  /** auth.test: bot 自身のメンバー ID。 */
-  authTest(): Promise<{ userId: string }>;
+  /** auth.test: bot 自身のメンバー ID と、bot のワークスペースの ID。 */
+  authTest(): Promise<{ userId: string; teamId: string | undefined }>;
 }
 
 /** bot のトークンで Web API を呼ぶ Slack の口。 */
@@ -90,7 +90,12 @@ export function createSlackWebClient(http: HttpClient, botToken: string): SlackW
     async authTest() {
       const data = await call(http, botToken, "auth.test", {}, false);
       if (typeof data.user_id !== "string") throw new SlackUnreachableError("user_id が無い応え");
-      return { userId: data.user_id };
+      return { userId: data.user_id, teamId: typeof data.team_id === "string" ? data.team_id : undefined };
+    },
+    async userInfo(user) {
+      const data = await call(http, botToken, "users.info", { user }, false);
+      if (typeof data.user !== "object" || data.user === null) throw new SlackUnreachableError("user が無い応え");
+      return data.user as Record<string, unknown>;
     },
   };
 }

@@ -7,6 +7,7 @@
 // 課題のあるスレッドへのメンション（G4）は続きの依頼として、同じ課題に動いている依頼が無ければ課題にコメントして作業を頼み、あれば断る。
 // 作業が取り消しか時間切れで終わったら（G5）、依頼を `打ち切った` にし、スレッドと課題に「打ち切った」を 1 回ずつ書く（送り直さない）。
 // 外の世界は口（deps.ts の WorkerDeps）だけを通して呼ぶ。
+import { decideAccess, membershipOf, type Membership } from "./access.js";
 import { ApprovalDesk, isMalformedApproval, type Operation, parseApproval, type Proposal, readProposal } from "./approval.js";
 import type { ScheduledTick, WorkerDeps } from "./deps.js";
 import { errorText, redact, type Logger } from "./log.js";
@@ -167,6 +168,8 @@ export const READ_RETRY_INTERVAL_MS = 1_000;
 export const REPLY_RETRY_INTERVAL_MS = 2_000;
 /** スレッドへの結果の返信の 1 回の送信を打ち切るまでの長さ（ミリ秒）。 */
 export const REPLY_TIMEOUT_MS = 10_000;
+/** 正式メンバーかの確認（users.info）を諦めるまでの長さ（ミリ秒。Slack への応答の上限 3 秒に収める）。 */
+export const MEMBERSHIP_TIMEOUT_MS = 2_000;
 
 /**
  * 結果の返信の 1 行目（G3・request.md の F3）。「課題 #N を作りました」が届かなかった依頼なら課題へのリンクを添える（G1 の「呼ぶ側の分岐」・G3 の「エラー」）。
@@ -301,7 +304,9 @@ export class Receptionist {
       this.log(`扱わない種類のイベントには何もしない: ${String(payload["type"])}/${String(event?.["type"] ?? "")}`);
       return { response: empty(200) };
     }
-    const after = await this.serial(() => this.acceptMention(payload, event));
+    // 確認はすぐに始め、判定は届いた順の順番待ちの中で行う。
+    const membership = this.checkMembership(payload, event);
+    const after = await this.serial(async () => this.acceptMention(payload, event, await membership));
     return { response: empty(200), after };
   }
 
@@ -315,8 +320,27 @@ export class Receptionist {
     return Array.isArray(authed) ? str(authed[0]) : undefined;
   }
 
+  /** 許可リストの "*" に当たる人なら、正式メンバーかを users.info で確かめる。確かめの要らない発言は undefined。 */
+  private async checkMembership(payload: Record<string, unknown>, event: Record<string, unknown>): Promise<Membership | undefined> {
+    const user = str(event["user"]);
+    const channel = str(event["channel"])?.toLowerCase();
+    if (!this.settings.ok || user === undefined) return undefined;
+    const settings = this.settings.settings;
+    if (!settings.channels.some((c) => c.id.toLowerCase() === channel) || decideAccess(settings, user) !== "正式メンバーかを確かめる") return undefined;
+    const auths = payload["authorizations"];
+    const teamId = Array.isArray(auths) ? str((auths[0] as Record<string, unknown> | undefined)?.["team_id"]) : undefined;
+    try {
+      const res = await this.withTimeout(MEMBERSHIP_TIMEOUT_MS, this.deps.slack.call("users.info", { user }));
+      if (res !== TIMED_OUT && res.status === 200 && res.body["ok"] === true) return membershipOf(res.body["user"], user, teamId);
+      this.log(`users.info で確かめられなかった: user=${user}（${res === TIMED_OUT ? "時間切れ" : `${res.status} ${String(res.body["error"] ?? "")}`}）`);
+    } catch (error) {
+      this.log(`users.info で確かめられなかった: user=${user}（${errorText(error)}）`);
+    }
+    return "確認できない";
+  }
+
   /** メンション 1 件の判定と記録。応答の後にする処理を返す。判定は保存の操作だけで済ませる（順番待ちの中で呼ぶ）。 */
-  private async acceptMention(payload: Record<string, unknown>, event: Record<string, unknown>): Promise<(() => Promise<void>) | undefined> {
+  private async acceptMention(payload: Record<string, unknown>, event: Record<string, unknown>, membership: Membership | undefined): Promise<(() => Promise<void>) | undefined> {
     const channel = str(event["channel"]);
     const user = str(event["user"]);
     const ts = str(event["ts"]);
@@ -351,10 +375,21 @@ export class Receptionist {
       this.log(`反応しない（チャンネルが設定に無い）: ${where}`);
       return undefined;
     }
-    if (!settings.allowedUsers.some((u) => u.toLowerCase() === user.toLowerCase())) {
-      await seen("許可リストに無い");
-      this.log(`反応しない（許可リストに無い）: ${where}`);
+    const access = decideAccess(settings, user);
+    if (access === "拒否リストにある" || access === "許可リストに無い") {
+      await seen(access);
+      this.log(`反応しない（${access}）: ${where}`);
       return undefined;
+    }
+    if (access === "正式メンバーかを確かめる" && membership !== "正式メンバー") {
+      if (membership === "正式メンバーでない") {
+        await seen("正式メンバーでない");
+        this.log(`反応しない（許可リストが "*" で、正式メンバーでない）: ${where}`);
+        return undefined;
+      }
+      await seen("正式メンバーか確認できない");
+      this.log(`作業を始めない（正式メンバーか確認できない）: ${where}`);
+      return () => this.reply(channel, threadTs ?? ts, REPLIES.memberUnknown).then(() => undefined);
     }
 
     if (threadTs !== undefined && threadTs !== ts) {

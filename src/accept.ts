@@ -4,6 +4,7 @@
 // 課題のあるスレッドへのメンションは F4（docs/v1/spec/request.md の「F4 続きの依頼を受け付ける」）として、同じ課題に続きの依頼のコメントを付けて F2 の口に渡す。
 // 依頼の記録の無いスレッドへのメンションは、親投稿を読み、報告スレッドなら F8（docs/v1/spec/request.md の「F8 報告スレッドの指示を受け付ける」）として課題に紐づける。
 // Slack との接続（Socket Mode）は C2 の周が入れ、ここの handleMention を呼ぶ。
+import { allowsEveryone, decideAccess, membershipOf, type Membership } from "./access.js";
 import { SlackApiError, type Deps } from "./deps.js";
 import { ReportThreadIndex, hasPlanMarker, issueLinks, issueUrl, type Plan, type ReportThread } from "./report-threads.js";
 import type { ThreadIndex } from "./threads.js";
@@ -31,6 +32,10 @@ export interface AcceptSettings {
   botUserId: string;
   /** 許可リスト（メンバー ID）。 */
   allowedUsers: readonly string[];
+  /** 拒否リスト（メンバー ID）。許可リストより優先する。 */
+  deniedUsers?: readonly string[] | undefined;
+  /** bot のワークスペースの ID（許可リストの "*" で、正式メンバーかを見るのに使う）。 */
+  teamId?: string | undefined;
   channels: readonly ChannelSetting[];
 }
 
@@ -161,6 +166,9 @@ export type MentionOutcome =
   | "同じ発言"
   | "チャンネルが設定に無い"
   | "許可リストに無い"
+  | "拒否リストにある"
+  | "正式メンバーでない"
+  | "正式メンバーか確認できない"
   | "課題の無いスレッド"
   | "報告スレッドを受けないチャンネル"
   | "別のスレッドで扱っている"
@@ -181,6 +189,8 @@ export const REPLIES = {
   refused: "前の依頼が動いています。終わってから、もう一度依頼してください",
   empty: "依頼の内容を書いて、もう一度メンションしてください",
   noIssueThread: "スレッドの外で依頼してください",
+  /** 許可リストの "*" で、依頼した人が正式メンバーかを確かめられなかった。 */
+  memberUnknown: "依頼した人を確認できなかったので、作業を始めませんでした。時間をおいて、もう一度依頼してください",
   /** 課題を作れなかったとき（P-2）。パス・トークンを含めない。課題が無いのでリンクは無い。 */
   createFailed: "依頼を課題にできませんでした。`spin-slackbot check` で設定を確かめてから、もう一度依頼してください",
   /** 続きの依頼を受け付けた（F4）。 */
@@ -341,6 +351,9 @@ export class Receiver {
    */
   private readonly notReportThreads = new Set<string>();
   private readonly all: MutableRequest[] = [];
+  /** 正式メンバーの確認を待っている発言の列の末尾。確認を待つ発言の後に届いた発言は、先の発言の判定の後に決める。 */
+  private admission: Promise<unknown> = Promise.resolve();
+  private admissionsPending = 0;
   /** F8: 報告スレッドと課題の紐づけ。 */
   private readonly reportThreads: ReportThreadsPort;
 
@@ -390,7 +403,7 @@ export class Receiver {
 
   /**
    * bot へのメンション 1 件を受け付ける。判定は await を挟まずに済ませ（同じ発言・動いている依頼の登録を含む）、
-   * 同時に届いた発言でも、先に呼ばれたほうから順に決まる。
+   * 同時に届いた発言でも、先に呼ばれたほうから順に決まる。許可リストの "*" で正式メンバーかを確かめる間は、後の発言も待たせて順を保つ。
    */
   async handleMention(incoming: MentionEvent): Promise<MentionOutcome> {
     let event: IncomingEvent = incoming;
@@ -432,10 +445,22 @@ export class Receiver {
       this.log(`反応しない（チャンネルが設定に無い）: channel=${event.channel} user=${event.user} ts=${event.ts}`);
       return "チャンネルが設定に無い";
     }
-    const userId = event.user.toLowerCase();
-    if (!this.settings.allowedUsers.some((u) => u.toLowerCase() === userId)) {
-      this.log(`反応しない（許可リストに無い）: channel=${event.channel} user=${event.user} ts=${event.ts}`);
-      return "許可リストに無い";
+    const access = decideAccess(this.settings, event.user);
+    if (access === "拒否リストにある" || access === "許可リストに無い") {
+      this.log(`反応しない（${access}）: channel=${event.channel} user=${event.user} ts=${event.ts}`);
+      return access;
+    }
+    if (access === "正式メンバーかを確かめる" || this.admissionsPending > 0) {
+      const membership = await this.admit(access === "許可" ? undefined : event.user);
+      if (membership === "正式メンバーでない") {
+        this.log(`反応しない（許可リストが "*" で、正式メンバーでない）: channel=${event.channel} user=${event.user} ts=${event.ts}`);
+        return "正式メンバーでない";
+      }
+      if (membership === "確認できない") {
+        this.log(`作業を始めない（正式メンバーか確認できない）: channel=${event.channel} user=${event.user} ts=${event.ts}`);
+        await this.reply(event.channel, event.threadTs ?? event.ts, REPLIES.memberUnknown);
+        return "正式メンバーか確認できない";
+      }
     }
 
     if (event.source === "threadReply" && event.threadTs !== undefined) {
@@ -534,6 +559,26 @@ export class Receiver {
     return "課題を立てた";
   }
 
+  /** 列の順を保って、userId が正式メンバーかを確かめる（undefined なら順だけを待つ）。 */
+  private async admit(userId: string | undefined): Promise<Membership> {
+    const check = userId === undefined ? Promise.resolve<Membership>("正式メンバー") : this.checkMembership(userId);
+    const turn = Promise.all([this.admission, check]);
+    this.admission = turn;
+    this.admissionsPending += 1;
+    const [, membership] = await turn;
+    this.admissionsPending -= 1;
+    return membership;
+  }
+
+  private async checkMembership(userId: string): Promise<Membership> {
+    try {
+      return membershipOf(await this.deps.slack.userInfo(userId), userId, this.settings.teamId);
+    } catch (error) {
+      this.log(`users.info で確かめられなかった: user=${userId}（${errorText(error)}）`);
+      return "確認できない";
+    }
+  }
+
   /**
    * スレッドに対応する課題（この bot が立てた課題だけ。F1 の「境界値」・Q-S-041）。await を挟まずに決める。
    * 同じ起動で届いたスレッドの親は、メモリの中の依頼で決める——課題を作り終えていない（`受け付けた`）・作れなかった・断った親のスレッドは、
@@ -594,6 +639,7 @@ export class Receiver {
    */
   /**
    * メンションの無い発言を報告スレッドの返信として見るか（決定表 25 行目）。スレッドの中・設定にある local のチャンネル・許可リストの人だけ。
+   * 許可リストに "*" のある bot では、誰の返信もメンションが要る（決定表 26 行目）。
    * ほかは何も書かず、ログにも残さない（チャンネルの普段の発言ごとに行を足さない）。
    */
   private ordinaryReplyTarget(event: MentionEvent): boolean {
@@ -601,8 +647,7 @@ export class Receiver {
     const channelId = event.channel.toLowerCase();
     const channel = this.settings.channels.find((c) => c.id.toLowerCase() === channelId);
     if (channel === undefined || channel.mode !== "local") return false;
-    const userId = (event.user ?? "").toLowerCase();
-    return this.settings.allowedUsers.some((u) => u.toLowerCase() === userId);
+    return !allowsEveryone(this.settings.allowedUsers) && decideAccess(this.settings, event.user ?? "") === "許可";
   }
 
   private async acceptReportThread(

@@ -9,11 +9,15 @@
 import { isAbsolute, resolve } from "node:path";
 import { parseDocument, isMap, isSeq, isScalar, type Node as YamlNode } from "yaml";
 import type { ConfigStore } from "./config.js";
-import type { ProcessRunner, RunResult } from "./deps.js";
+import { API_KEY_ENV, type ProcessRunner, type RunResult } from "./deps.js";
 import { MIN_WRANGLER, parseWranglerVersion, supportedWranglerVersion } from "./wrangler-version.js";
-import { parseClaudeArguments, type ClaudeArguments } from "./claude-args.js";
+import { EVERYONE, allowsEveryone } from "./access.js";
+import { claudeArgumentValue, parseClaudeArguments, type ClaudeArguments } from "./claude-args.js";
 
 export type CheckForm = "pc" | "cloud";
+
+/** channels.yml の auth の値（API 接続モード）。 */
+export const API_AUTH = "api_key";
 
 export interface HttpRequest {
   method: "GET" | "POST";
@@ -46,7 +50,8 @@ export interface CheckDeps {
   realpath(path: string): Promise<string>;
 }
 
-export type CheckStatus = "通った" | "誤り" | "届かなかった";
+/** 注意は、止めずに知らせる（誤りに数えない）。 */
+export type CheckStatus = "通った" | "注意" | "誤り" | "届かなかった";
 
 export interface CheckLine {
   status: CheckStatus;
@@ -60,7 +65,7 @@ export interface CheckLine {
 
 export interface CheckResult {
   lines: CheckLine[];
-  /** 全部が通ったか。 */
+  /** 誤りと届かなかった項目が無いか。 */
   ok: boolean;
 }
 
@@ -74,6 +79,11 @@ const HELP: Readonly<Record<string, string>> = {
   チャンネルの数: "説明: チャンネルの設定（channels.yml の channels）は、bot が依頼を受けるチャンネルごとの設定の並び",
   時間の上限: "説明: Claude Code に対応を頼んだときから数え、超えたら依頼を打ち切る時間（分）。.env の TIME_LIMIT_MINUTES に 1 以上 1440 以下の整数を書く",
   許可リスト: "説明: 依頼できる人の Slack のメンバー ID の一覧（channels.yml の allowed_users）。Slack の画面: その人のプロフィールの「︙」→「メンバー ID をコピー」で取る（名前や @ の付いた値ではない）",
+  接続: "説明: Claude Code の接続（channels.yml の auth）。api_key なら Anthropic の API キーで接続し、書かなければ今のログインで接続する",
+  "API キー": "説明: API 接続モードの PC の形で claude -p に渡す Anthropic の API キー（.env の ANTHROPIC_API_KEY）。Claude Console の API Keys で取る",
+  拒否リスト: "説明: 依頼を受けない人の Slack のメンバー ID の一覧（channels.yml の denied_users）。許可リストより優先する",
+  全員の許可: "説明: 許可リストの \"*\" は、ワークスペースの正式メンバーの全員を許可する。ほかの人の依頼が PC と費用に及ぼす影響を抑える設定がそろったときだけ使える",
+  "Slack のメンバーの確認": "説明: 許可リストの \"*\" で、依頼した人が正式メンバーかを確かめる（users.info）のに使う bot の権限",
   "チャンネルの ID": "説明: bot が依頼を受ける Slack のチャンネルの ID（channels.yml の id）。Slack の画面: チャンネルの名前を押した詳細の一番下の「チャンネル ID」で取る（#名前ではない）",
   作業のリポジトリ: "説明: チャンネルに対応する GitHub のリポジトリ（channels.yml の repo）。owner/name の形で書く（例: octo-org/octo-repo）",
   実行の方法: "説明: PC の形で Claude Code に課題を対応させる方法（channels.yml の mode）。cloud（claude --cloud）か local（作業フォルダで claude -p）のどちらか",
@@ -156,6 +166,10 @@ export interface ChannelEntry {
 }
 
 export interface ChannelsFile {
+  /** auth。無い・空は undefined。 */
+  auth: Field;
+  /** denied_users。無い・空は undefined、並びでなければ wrongType。 */
+  deniedUsers: Field[] | undefined | { wrongType: true };
   /** allowed_users。無い・空は undefined、並びでなければ wrongType。 */
   allowedUsers: Field[] | undefined | { wrongType: true };
   /** channels。無い・空は []、並びでなければ wrongType。 */
@@ -185,20 +199,24 @@ export function parseChannels(text: string): ChannelsParse {
   if (doc.errors.length > 0) {
     const e = doc.errors[0]!;
     const where = e.linePos?.[0] ? `${e.linePos[0].line} 行目` : "";
-    return { ok: false, reason: `YAML として読めない${where !== "" ? `（${where}）` : ""}` };
+    const bareAsterisk = e.code === "BAD_ALIAS" && text.slice(e.pos[0], e.pos[1]) === EVERYONE;
+    const hint = bareAsterisk ? "。* は引用符で囲んで \"*\" と書く" : "";
+    return { ok: false, reason: `YAML として読めない${where !== "" ? `（${where}）` : ""}${hint}` };
   }
   const root = doc.contents as YamlNode | null;
   if (root === null || (isScalar(root) && (root.value === null || root.value === undefined))) {
-    return { ok: true, file: { allowedUsers: undefined, channels: [] } };
+    return { ok: true, file: { auth: undefined, allowedUsers: undefined, deniedUsers: undefined, channels: [] } };
   }
   if (!isMap(root)) return { ok: false, reason: "一番上が「名前: 値」の対応表でない" };
   const get = (key: string): unknown => root.get(key, true);
 
-  let allowedUsers: ChannelsFile["allowedUsers"];
-  const au = get("allowed_users");
-  if (au === undefined || au === null || (isScalar(au) && (au.value === null || au.value === undefined))) allowedUsers = undefined;
-  else if (isSeq(au)) allowedUsers = au.items.map((n) => scalarField(n));
-  else allowedUsers = { wrongType: true };
+  const userList = (key: string): ChannelsFile["allowedUsers"] => {
+    const list = get(key);
+    if (list === undefined || list === null || (isScalar(list) && (list.value === null || list.value === undefined))) return undefined;
+    return isSeq(list) ? list.items.map((n) => scalarField(n)) : { wrongType: true };
+  };
+  const allowedUsers = userList("allowed_users");
+  const deniedUsers = userList("denied_users");
 
   let channels: ChannelsFile["channels"];
   const ch = get("channels");
@@ -221,7 +239,8 @@ export function parseChannels(text: string): ChannelsParse {
       return entry;
     });
   } else channels = { wrongType: true };
-  return { ok: true, file: { allowedUsers, channels } };
+  const auth = scalarField(get("auth"));
+  return { ok: true, file: { auth: typeof auth === "string" && trimSpace(auth) === "" ? undefined : auth, allowedUsers, deniedUsers, channels } };
 }
 
 // ---- 値の形 ----
@@ -373,6 +392,7 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
   const lines: CheckLine[] = [];
   const pass = (item: string) => lines.push({ status: "通った", item, detail: "", fix: "" });
   const fail = (item: string, detail: string, fix: string) => lines.push({ status: "誤り", item, detail, fix });
+  const note = (item: string, detail: string, fix: string) => lines.push({ status: "注意", item, detail, fix });
   const unreachable = (item: string, detail: string, fix: string) => lines.push({ status: "届かなかった", item, detail, fix });
   const names = ENV_NAMES[form];
   const initCommand = initCommandOf(form);
@@ -444,6 +464,11 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
       if (!parsed.ok) readErrors.push(`${where(names.channels)} が ${parsed.reason}`);
       else {
         channels = parsed.file;
+        if (isWrong(channels.auth)) readErrors.push(`${where(names.channels)} の auth（接続）が 1 つの値でない`);
+        if (isWrong(channels.deniedUsers)) readErrors.push(`${where(names.channels)} の denied_users（拒否リスト）が並びでない`);
+        if (Array.isArray(channels.deniedUsers) && channels.deniedUsers.some(isWrong)) {
+          readErrors.push(`${where(names.channels)} の denied_users の値に 1 つの値でないものがある`);
+        }
         if (isWrong(channels.allowedUsers)) readErrors.push(`${where(names.channels)} の allowed_users（許可リスト）が並びでない`);
         if (isWrong(channels.channels)) readErrors.push(`${where(names.channels)} の channels が並びでない`);
         else {
@@ -545,6 +570,65 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
       if (bad.length > 0) fail("許可リスト", `${names.channels} の allowed_users に、空の値か、@ で始まるか空白を含む値（名前の書き間違い）がある`, "名前ではなくメンバー ID を書く");
       else pass("許可リスト");
     }
+  }
+  const everyone = channels !== undefined && Array.isArray(channels.allowedUsers) && allowsEveryone(channels.allowedUsers.filter((u) => typeof u === "string"));
+  const apiAuth = channels?.auth === API_AUTH;
+  if (channels !== undefined && !isWrong(channels.auth) && channels.auth !== undefined) {
+    if (apiAuth) pass("接続");
+    else fail("接続", `${names.channels} の auth が ${API_AUTH} でない`, `API キーで接続するなら auth: ${API_AUTH} と書き、ログインで接続するなら auth の値を消す`);
+    if (apiAuth && form === "pc" && env !== undefined) {
+      if (envValue(API_KEY_ENV) === undefined) fail("API キー", `.env の ${API_KEY_ENV} が無いか空`, `.env の ${API_KEY_ENV} に API キーを書く`);
+      else pass("API キー");
+    }
+  }
+  if (channels !== undefined && Array.isArray(channels.deniedUsers)) {
+    const denied = channels.deniedUsers.filter((v): v is string | undefined => !isWrong(v));
+    const allowed = new Set((Array.isArray(channels.allowedUsers) ? channels.allowedUsers : []).filter((v) => typeof v === "string").map(lower));
+    const both = denied.filter((v): v is string => typeof v === "string" && allowed.has(lower(v)));
+    if (denied.includes(EVERYONE)) {
+      fail("拒否リスト", `${names.channels} の denied_users に "*" がある`, "全員を拒否する指定は無い。denied_users から \"*\" を消し、依頼を受けない人のメンバー ID を書く");
+    } else if (denied.some((v) => v === undefined || v === "" || v.startsWith("@") || SPACE.test(v))) {
+      fail("拒否リスト", `${names.channels} の denied_users に、空の値か、@ で始まるか空白を含む値（名前の書き間違い）がある`, "名前ではなくメンバー ID を書く");
+    } else if (both.length > 0) {
+      note("拒否リスト", `${offline === undefined ? both.join("・") : `${both.length} 人`} が許可リストと拒否リストの両方にある。拒否を優先し、依頼を受けない`, "どちらか片方から消す");
+    } else pass("拒否リスト");
+  }
+  if (everyone) {
+    const unmet: string[] = [];
+    const fixes: string[] = [];
+    const require = (met: boolean, detail: string, fix: string): void => {
+      if (met) return;
+      unmet.push(detail);
+      fixes.push(fix);
+    };
+    require(apiAuth, `${names.channels} に auth: ${API_AUTH} が無い`, `auth: ${API_AUTH} を書く`);
+    for (const c of chList ?? []) {
+      require(c.routineApprovers === undefined, `${label(c)} が、保存した人の契約とコネクタで動く Routines で起動する`, `${label(c)} の routine_approvers を消す`);
+    }
+    if (form === "pc") {
+      for (const c of chList ?? []) {
+        const mode = str(c.mode);
+        if (mode !== undefined && lower(trimSpace(mode)) === "cloud") {
+          require(false, `${label(c)} の mode が cloud`, `${label(c)} の mode を local にする`);
+          continue;
+        }
+        if (c.claudeArgs !== undefined && "error" in c.claudeArgs) continue;
+        const args = c.claudeArgs ?? [];
+        const permission = claudeArgumentValue(args, "--permission-mode");
+        require(
+          permission !== undefined && permission !== "bypassPermissions",
+          `${label(c)} の権限モードが bypassPermissions（claude_args で省略したときも同じ）`,
+          `${label(c)} の claude_args に bypassPermissions でない権限モードを書く（例: --permission-mode, dontAsk）`,
+        );
+        require(
+          claudeArgumentValue(args, "--max-budget-usd") !== undefined,
+          `${label(c)} の claude_args に --max-budget-usd が無い`,
+          `${label(c)} の claude_args に 1 件の依頼の費用の上限を書く（例: --max-budget-usd, "5"）`,
+        );
+      }
+    }
+    if (unmet.length > 0) fail("全員の許可", `許可リストの "*" を使う条件を満たさない: ${unmet.join("。")}`, `${fixes.join("。")}。または "*" を消してメンバー ID を並べる`);
+    else pass("全員の許可");
   }
   if (chList !== undefined) {
     // チャンネルの ID
@@ -688,7 +772,7 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
   }
 
   if (offline !== undefined || (startupOnly && lines.some((line) => line.status === "誤り"))) {
-    return { lines, ok: lines.every((line) => line.status === "通った") };
+    return { lines, ok: allPassed(lines) };
   }
 
   // 5. Slack への接続・チャンネルへの参加
@@ -712,6 +796,12 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
       else if (unreached.length > 0) unreachable("Slack への接続", unreached.join("。"), recheck);
       else pass("Slack への接続");
     }
+  }
+  if (everyone && botToken !== undefined && botAuth?.kind === "ok") {
+    const r = await slackCall(deps.http, "users.info", botToken, { user: String(botAuth.data.user_id ?? "") });
+    if (r.kind === "ok") pass("Slack のメンバーの確認");
+    else if (r.kind === "unreachable") unreachable("Slack のメンバーの確認", r.why, recheck);
+    else fail("Slack のメンバーの確認", `users.info を呼べない（${r.error}）`, "Slack のアプリの「OAuth & Permissions」の Bot Token Scopes に users:read を足し、アプリをワークスペースに入れ直す");
   }
   if (!startupOnly && env !== undefined && chList !== undefined && chList.length > 0 && botToken !== undefined && botAuth !== undefined && botAuth.kind !== "rejected" && botAuth.kind !== "error") {
     const botName = botAuth.kind === "ok" && typeof botAuth.data.user === "string" ? botAuth.data.user : "bot の名前";
@@ -766,11 +856,15 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
       else pass("GitHub のログイン");
     }
 
+    const usesCloud = (chList ?? []).some((c) => {
+      const mode = str(c.mode);
+      return mode !== undefined && lower(trimSpace(mode)) === "cloud";
+    });
     const claude = await runTool(deps.proc, "claude", ["auth", "status", "--json"]);
     let loggedIn = false;
     let authMethod: string | undefined;
     if ("notFound" in claude) fail("Claude Code のログイン", `claude を走らせられない（${claude.notFound}）`, "Claude Code を入れ、claude auth login でログインする");
-    else {
+    else if (!apiAuth || usesCloud) {
       let data: Record<string, unknown> | undefined;
       try {
         data = JSON.parse(claude.stdout) as Record<string, unknown>;
@@ -829,7 +923,11 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
     }
   }
 
-  return { lines, ok: lines.every((l) => l.status === "通った") };
+  return { lines, ok: allPassed(lines) };
+}
+
+function allPassed(lines: readonly CheckLine[]): boolean {
+  return lines.every((l) => l.status === "通った" || l.status === "注意");
 }
 
 async function repoVisibility(http: HttpClient, token: string, repo: string): Promise<"private" | "public" | "unknown"> {
@@ -897,9 +995,10 @@ export function formatResult(result: CheckResult, form: CheckForm, offline = fal
   const out = result.lines.map(formatLine);
   if (offline) out.push(`認証・疎通は未確認。外部サービスとの接続を確認するには ${checkCommand(form)} を実行する。`);
   const noFile = result.lines.some((l) => l.item === "設定のファイル" && l.status !== "通った");
+  const passed = offline ? "ローカルの診断項目はすべて通過しました。" : "全部の項目が通った。";
   out.push(
     result.ok
-      ? (offline ? "ローカルの診断項目はすべて通過しました。" : "全部の項目が通った。")
+      ? (result.lines.some((l) => l.status === "注意") ? "通らなかった項目は無い（注意がある）。" : passed)
       : noFile
         ? `設定のファイルが無い。まず ${initCommandOf(form)} を走らせて雛形を作り、欄を書く。`
         : `通らなかった項目がある。直してから、もう一度 ${checkCommand(form)}${offline ? " --offline" : ""} を走らせる。`,

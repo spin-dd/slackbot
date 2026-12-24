@@ -6,10 +6,10 @@
 // 受付の gh は別のプロセスグループで起こす（端末の Ctrl-C・端末を閉じたときも、課題の作成が bot と同じ知らせで止まらない。#89）。
 // 外の世界（Slack・GitHub・Claude Code・時計・プロセス表・シグナル・終わること）は StartDeps の口で受け、本物は CLI の入口が作る。
 import { Receiver, type AcceptedRequest, type ChannelSetting, type Logger, type RequestState } from "./accept.js";
-import { formatLine, parseChannels, parseEnv, runCheck, trimSpace, type CheckDeps, type HttpClient } from "./check.js";
+import { API_AUTH, formatLine, parseChannels, parseEnv, runCheck, trimSpace, type CheckDeps, type HttpClient } from "./check.js";
 import { EXIT_FAILURE, EXIT_UNREACHABLE, type CliIo } from "./cli.js";
 import type { ConfigStore } from "./config.js";
-import { SlackApiError, createClaude, createGitHub, monotonicNow, type Clock, type Deps, type ProcessRunner } from "./deps.js";
+import { API_KEY_ENV, SlackApiError, createClaude, createGitHub, monotonicNow, withoutEnv, type Clock, type Deps, type ProcessRunner } from "./deps.js";
 import { RequestJournal, createJournalFile, journalPath, type JournalFile } from "./journal.js";
 import { Leftovers, runsPath } from "./leftover.js";
 import { Limiter } from "./limit.js";
@@ -76,6 +76,9 @@ interface Settings {
   appToken: string;
   limitMinutes: number;
   allowedUsers: string[];
+  deniedUsers: string[];
+  /** API 接続モードの API キー。ログインで接続するなら undefined。 */
+  apiKey: string | undefined;
   channels: ChannelSetting[];
 }
 
@@ -109,11 +112,17 @@ function readSettings(envText: string, channelsText: string): Settings | undefin
   const appToken = env.get("SLACK_APP_TOKEN");
   const limit = env.get("TIME_LIMIT_MINUTES");
   if (botToken === undefined || appToken === undefined || limit === undefined) return undefined;
+  const { auth, deniedUsers } = parsed.file;
+  const apiKey = auth === undefined ? undefined : env.get(API_KEY_ENV);
+  if (auth !== undefined && (auth !== API_AUTH || apiKey === undefined || apiKey === "")) return undefined;
+  if (deniedUsers !== undefined && !Array.isArray(deniedUsers)) return undefined;
   return {
     botToken,
     appToken,
     limitMinutes: Number(trimSpace(limit)),
     allowedUsers: parsed.file.allowedUsers.filter((u): u is string => typeof u === "string"),
+    deniedUsers: (deniedUsers ?? []).filter((u): u is string => typeof u === "string"),
+    apiKey,
     channels,
   };
 }
@@ -151,6 +160,8 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
     const result = await runCheck("pc", checkDeps, { startupOnly: true });
     const bad = result.lines.filter((l) => l.status === "誤り");
     const unreached = result.lines.filter((l) => l.status === "届かなかった");
+    const notes = result.lines.filter((l) => l.status === "注意");
+    if (notes.length > 0) err(`${notes.map(formatLine).join("\n")}\n`);
     if (bad.length > 0) {
       const noFile = bad.some((l) => l.item === "設定のファイル");
       err(
@@ -173,9 +184,9 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
       return EXIT_FAILURE;
     }
     const web = createSlackWebClient(deps.http, settings.botToken);
-    let botUserId: string;
+    let bot: Awaited<ReturnType<typeof web.authTest>>;
     try {
-      botUserId = (await web.authTest()).userId;
+      bot = await web.authTest();
     } catch (error) {
       if (error instanceof SlackApiError && SLACK_TOKEN_REJECTED.has(error.error)) {
         err(`SLACK_BOT_TOKEN を Slack が受け付けない（${error.error}）。Slack のアプリの画面でトークンを取り直して .env に書く。\n`);
@@ -197,7 +208,8 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
 
     // 5. 依頼の記録: 前の bot が止まったときに動いていた依頼を打ち切る。
     const proc = leftovers.track(deps.proc, (cwd) => settings.channels.find((c) => c.workdir === cwd)?.id);
-    const botDeps: Deps = { clock: deps.clock, proc, slack: web, github: createGitHub(proc), claude: createClaude(proc) };
+    const ghProc = settings.apiKey === undefined ? proc : withoutEnv(proc, [API_KEY_ENV]);
+    const botDeps: Deps = { clock: deps.clock, proc, slack: web, github: createGitHub(ghProc), claude: createClaude(proc, { apiKey: settings.apiKey }) };
     const journal = await RequestJournal.open(botDeps, openFile(journalPath(deps.store.dir)), logger);
     await journal.recover();
 
@@ -228,8 +240,8 @@ export async function runStart(io: CliIo, deps: StartDeps): Promise<number> {
     // F8: 報告スレッドと課題の紐づけの記録（再起動の後も、紐づけと作業の前か後かを保つ）。
     const reportThreads = await ReportThreadIndex.open(openFile(reportThreadsPath(deps.store.dir)), logger);
     // 受付の gh だけを別のプロセスグループで起こす（#89）。ほかの口（Slack・F2・F3・F5・依頼の記録）は botDeps のまま。
-    const acceptDeps: Deps = { ...botDeps, github: createGitHub(ownGroup(proc)) };
-    const rx = new Receiver(acceptDeps, { botUserId, allowedUsers: settings.allowedUsers, channels: settings.channels }, deps.clock.now(), logger, {
+    const acceptDeps: Deps = { ...botDeps, github: createGitHub(ownGroup(ghProc)) };
+    const rx = new Receiver(acceptDeps, { botUserId: bot.userId, teamId: bot.teamId, allowedUsers: settings.allowedUsers, deniedUsers: settings.deniedUsers, channels: settings.channels }, deps.clock.now(), logger, {
       threads,
       reportThreads,
       issueWritten: (request) => journal.working(request),

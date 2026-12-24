@@ -90,7 +90,7 @@ test("chat.getPermalink と auth.test: 発言へのリンクと bot のメンバ
   const slack = createSlackWebClient(http, TOKEN);
   assert.equal(await slack.permalink("C1", "1.000100"), "https://x.slack.com/archives/C1/p1");
   assert.deepEqual(new URLSearchParams(http.calls[0]!.body), new URLSearchParams({ channel: "C1", message_ts: "1.000100" }));
-  assert.deepEqual(await slack.authTest(), { userId: "UBOT" });
+  assert.deepEqual(await slack.authTest(), { userId: "UBOT", teamId: undefined });
 });
 
 // ---- Socket Mode ----

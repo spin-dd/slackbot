@@ -75,14 +75,14 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   return { promise, resolve };
 }
 
-function setup(respond?: (call: GhCall, n: number) => RunResult | Promise<RunResult>) {
+function setup(respond?: (call: GhCall, n: number) => RunResult | Promise<RunResult>, settings: AcceptSettings = SETTINGS) {
   const proc = new GhRunner(respond);
   const slack = new FakeSlack();
   const clock = new FakeClock(new Date(START.getTime() + 1000));
   const deps: Deps = { clock, proc, slack, github: createGitHub(proc), claude: createClaude(proc) };
   const logs: string[] = [];
   const started: AcceptedRequest[] = [];
-  const receiver = new Receiver(deps, SETTINGS, START, { log: (line) => logs.push(line) }, {
+  const receiver = new Receiver(deps, settings, START, { log: (line) => logs.push(line) }, {
     startWork: (r) => {
       started.push(r);
     },
@@ -608,4 +608,80 @@ test("F1-43: P-K: 送信の表示とメンションの後ろに空白でない�
   ]) {
     assert.equal(requestText(raw, "UBOT"), raw, raw);
   }
+});
+
+// ---- 許可リストの "*" と拒否リスト（#269）----
+
+const EVERYONE: AcceptSettings = { ...SETTINGS, allowedUsers: ["*", "U1"], deniedUsers: ["U6"], teamId: "T1" };
+
+test("F1-46: 拒否リストの人の依頼は、許可リストに ID か * があっても、大文字小文字が違っても、何も返さず課題も立てず、ログに理由を残す", async () => {
+  for (const allowedUsers of [["U6"], ["*"]]) {
+    const t = setup(undefined, { ...EVERYONE, allowedUsers, deniedUsers: ["u6"] });
+    assert.equal(await t.receiver.handleMention(mention("<@UBOT> README を直して", { user: "U6" })), "拒否リストにある");
+    assert.deepEqual(t.slack.posted, []);
+    assert.deepEqual(t.slack.userReads, []);
+    assert.equal(t.proc.calls.length, 0);
+    assert.ok(t.logs.some((l) => l.includes("拒否リストにある") && l.includes("U6")), t.logs.join("\n"));
+  }
+});
+
+test("F1-47: 許可リストが * なら、一覧に無い正式メンバーの依頼に課題を立てる", async () => {
+  const t = setup(undefined, EVERYONE);
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> README を直して", { user: "U7" })), "課題を立てた");
+  assert.deepEqual(t.slack.userReads, ["U7"]);
+  assert.equal(t.started.length, 1);
+});
+
+test("F1-48: 許可リストが * でも、ゲスト・社外の人・bot の依頼には何も返さず、課題も立てず、ログに理由を残す", async () => {
+  for (const over of [{ is_restricted: true }, { is_ultra_restricted: true, is_restricted: true }, { is_bot: true }, { is_sidekick_bot: true }, { is_profile_only_user: true }, { is_stranger: true }, { team_id: "T2" }, { deleted: true }]) {
+    const t = setup(undefined, EVERYONE);
+    const base = t.slack.user;
+    t.slack.user = async (user) => ({ ...(await base(user)), ...over });
+    assert.equal(await t.receiver.handleMention(mention("<@UBOT> README を直して", { user: "U7" })), "正式メンバーでない", JSON.stringify(over));
+    assert.deepEqual(t.slack.posted, []);
+    assert.equal(t.proc.calls.length, 0);
+    assert.ok(t.logs.some((l) => l.includes("正式メンバーでない") && l.includes("U7")), t.logs.join("\n"));
+  }
+});
+
+test("F1-49: 許可リストが * で、正式メンバーかを確かめられなければ、作業を始めず、時間をおいて依頼し直すようスレッドに返す", async () => {
+  const unreadable = [
+    () => {
+      throw new Error("届かない");
+    },
+    (user: string) => ({ id: user, team_id: "T1" }),
+    (user: string) => ({ id: user, team_id: "T1", is_bot: false, is_restricted: false, is_ultra_restricted: false }),
+  ];
+  for (const user of unreadable) {
+    const t = setup(undefined, EVERYONE);
+    t.slack.user = user;
+    assert.equal(await t.receiver.handleMention(mention("<@UBOT> README を直して", { user: "U7" })), "正式メンバーか確認できない");
+    assert.deepEqual(t.slack.posted, [{ channel: "C0A", threadTs: AFTER, text: REPLIES.memberUnknown }]);
+    assert.equal(t.proc.calls.length, 0);
+    assert.equal(t.started.length, 0);
+  }
+});
+
+test("F1-50: 許可リストに * と ID があれば、ID のある人はゲストでも、users.info を呼ばずに許可する", async () => {
+  const t = setup(undefined, EVERYONE);
+  t.slack.user = () => {
+    throw new Error("呼ばない");
+  };
+  assert.equal(await t.receiver.handleMention(mention("<@UBOT> README を直して")), "課題を立てた");
+  assert.deepEqual(t.slack.userReads, []);
+});
+
+test("F1-51: 正式メンバーかを確かめている間に、同じチャンネルに ID のある人の依頼が届いても、先に届いたほうを受け付ける", async () => {
+  const t = setup(undefined, EVERYONE);
+  const gate = deferred<void>();
+  const base = t.slack.user;
+  t.slack.user = async (user) => {
+    await gate.promise;
+    return base(user);
+  };
+  const first = t.receiver.handleMention(mention("<@UBOT> 先の依頼", { user: "U7" }));
+  const second = t.receiver.handleMention(mention("<@UBOT> 後の依頼", { ts: "1700000100.000200" }));
+  gate.resolve();
+  assert.equal(await first, "課題を立てた");
+  assert.equal(await second, "断った");
 });

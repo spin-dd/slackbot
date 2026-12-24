@@ -16,9 +16,15 @@ SLACK_BOT_TOKEN=
 SLACK_APP_TOKEN=
 # 時間の上限（分）: Claude Code に対応を頼んだときから数え、超えたら依頼を打ち切る時間。1 以上 1440 以下の整数
 TIME_LIMIT_MINUTES=30
+# Anthropic の API キー。channels.yml に auth: api_key と書くとき（API 接続モード）だけ要る。Claude Console の API Keys で取る
+ANTHROPIC_API_KEY=
 `,
-    channels: `# 許可リスト: 依頼できる人の Slack のメンバー ID の並び（例: [U0123456789]）。全チャンネルで共通で、載っていない人の依頼には反応しない
+    channels: `# 許可リスト: 依頼できる人の Slack のメンバー ID の並び（例: [U0123456789]）。全チャンネルで共通で、載っていない人の依頼には反応しない。["*"] は正式メンバーの全員（auth: api_key などの条件がある。README の「API 接続モード」）
 allowed_users:
+# 拒否リスト: 依頼を受けない人の Slack のメンバー ID の並び。許可リストより優先する。要らなければ空のままにする
+denied_users:
+# 接続: api_key と書くと Anthropic の API キーで接続する（API 接続モード）。空なら今のログインで接続する
+auth:
 # チャンネルの設定の並び: チャンネルの ID ごとに、作業のリポジトリ・実行の方法・作業フォルダを書く
 channels:
   # チャンネルの ID: bot が依頼を受ける Slack のチャンネルの ID（例: C0123456789）。チャンネルの名前（#…）ではなく ID を書く
@@ -48,8 +54,12 @@ ROUTINE_REFERENCE_TOKEN=
 ROUTINE_WRITE_URL=
 ROUTINE_WRITE_TOKEN=
 `,
-    channels: `# 許可リスト: 依頼できる人の Slack のメンバー ID の並び（例: [U0123456789]）。全チャンネルで共通で、載っていない人の依頼には反応しない
+    channels: `# 許可リスト: 依頼できる人の Slack のメンバー ID の並び（例: [U0123456789]）。全チャンネルで共通で、載っていない人の依頼には反応しない。["*"] は正式メンバーの全員（auth: api_key などの条件がある。README の「API 接続モード」）
 allowed_users:
+# 拒否リスト: 依頼を受けない人の Slack のメンバー ID の並び。許可リストより優先する。要らなければ空のままにする
+denied_users:
+# 接続: api_key と書くと Anthropic の API キーで接続する（API 接続モード）。空なら今のログインで接続する
+auth:
 # チャンネルの設定の並び: チャンネルの ID ごとに、作業のリポジトリを書く（クラウドの形では実行の方法と作業フォルダを書かない）
 channels:
   # チャンネルの ID: bot が依頼を受ける Slack のチャンネルの ID（例: C0123456789）。チャンネルの名前（#…）ではなく ID を書く

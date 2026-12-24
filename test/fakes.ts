@@ -44,6 +44,13 @@ export class FakeSlack implements SlackClient {
   async permalink(channel: string, ts: string): Promise<string> {
     return `https://example.slack.com/archives/${channel}/p${ts.replace(".", "")}`;
   }
+  /** users.info の応え（既定は bot のワークスペース T1 の正式メンバー）。投げれば、読めなかったことになる。 */
+  user: (user: string) => Record<string, unknown> | Promise<Record<string, unknown>> = (user) => ({ id: user, team_id: "T1", deleted: false, is_bot: false, is_restricted: false, is_ultra_restricted: false });
+  readonly userReads: string[] = [];
+  async userInfo(user: string): Promise<Record<string, unknown>> {
+    this.userReads.push(user);
+    return this.user(user);
+  }
   /** 親投稿の本文（チャンネルの ID の小文字・発言の時刻 → 本文）。無い発言は空の本文として読む（課題へのリンクの無い親投稿）。 */
   readonly messages = new Map<string, string>();
   /** 読むのを失敗させる条件（既定は失敗させない）。 */
