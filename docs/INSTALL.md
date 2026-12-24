@@ -24,7 +24,7 @@ PC の形は macOS・Linux のシェル、または Windows の PowerShell（Win
 
    クラウドの形では、bot をインストールする前に `npm view wrangler engines.node` を実行して Wrangler の Node.js 要件を確認します。たとえば `>=22.19.0` と表示された場合は Node.js 22.19.0 以上が必要です。条件を満たさない場合は最新の LTS に更新し、その Node.js 環境で bot と Wrangler をインストールします。[Wrangler のシステム要件](https://developers.cloudflare.com/workers/wrangler/install-and-update/)
 
-2. Windows の PowerShell では、[公開リリース](https://github.com/spin-dd/slackbot/releases)に Windows 対応を記載したリリースが公開されたら、そのタグを選択します。新規導入・更新ともに、下のコマンドを PowerShell に貼り付け、選択したタグを入力します。
+2. Windows の PowerShell では、Windows 対応を記載した[公開リリース](https://github.com/spin-dd/slackbot/releases)のタグを選択します。クラウドの形では v0.4.1 以降を選択します。新規導入・更新ともに、下のコマンドを PowerShell に貼り付け、選択したタグを入力します。
 
    ```powershell
    $releaseTag = Read-Host '公開リリースのタグ'
@@ -126,6 +126,7 @@ Windows の PowerShell では、以下の手順の各段階で次のコマンド
 
 | 段階 | Windows のコマンド |
 | --- | --- |
+| Wrangler の Node.js 要件を確認 | `npm.cmd view wrangler engines.node` |
 | Wrangler をインストール | `npm.cmd install --global --engine-strict wrangler` |
 | Wrangler のバージョンを確認 | `wrangler.cmd --version` |
 | 設定ファイルを作成 | `spin-slackbot.cmd init --cloud` |

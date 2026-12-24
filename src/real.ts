@@ -106,7 +106,7 @@ const CMD_SHIM_TARGET = /"%(?:~dp0|dp0%)\\?([^"%]+\.(?:exe|[cm]?js))"\s+%\*/i;
 /**
  * Windows で起こすコマンドを決める。npm で入れたコマンドは .cmd（バッチ）で、shell なしでは起こせない。
  * npm は、node で npm-cli.js を動かす形に直す: 環境変数 npm_execpath（npm の下で動いているとき）か、node.exe の隣の node_modules\npm\bin\npm-cli.js。
- * ほかは PATH の順に探し、.exe が先にあればそのまま返し、.cmd が先にあれば中の実行するファイルを直に動かす形に直す（cmd.exe を通さないので、引数の記号・改行が変わらない）。
+ * ほかは PATH の順に探し、.exe が先にあればその絶対パスを返し、.cmd が先にあれば中の実行するファイルを直に動かす形に直す（cmd.exe を通さないので、引数の記号・改行が変わらない）。
  * 起こせる形に直せなければ undefined。
  */
 export function resolveWindowsCommand(
@@ -125,9 +125,11 @@ export function resolveWindowsCommand(
   const path = Object.entries(env).find(([name]) => name.toUpperCase() === "PATH")?.[1] ?? "";
   let unusable = false;
   for (const entry of path.split(";")) {
-    const dir = entry.replaceAll('"', "").trim();
-    if (dir === "") continue;
-    if (exists(win32.join(dir, `${command}.exe`))) return { command, args };
+    const cleaned = entry.replaceAll('"', "").trim();
+    if (cleaned === "") continue;
+    const dir = win32.resolve(cleaned);
+    const exe = win32.join(dir, `${command}.exe`);
+    if (exists(exe)) return { command: exe, args };
     const shim = win32.join(dir, `${command}.cmd`);
     if (!exists(shim)) continue;
     const relative = CMD_SHIM_TARGET.exec(readFileSync(shim, "utf8"))?.[1];

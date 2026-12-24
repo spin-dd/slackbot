@@ -91,6 +91,20 @@ test("C5-30: Windows で npm が作った .cmd のコマンドに、空白・引
   }
 });
 
+test("C5-33: Windows で PATH に相対パスで足した wrangler.cmd を、別の作業ディレクトリからも起動できる", windows, async (t) => {
+  const dir = await installWithNpm(t, "wrangler", "bin/wrangler.js", (path) => writeFileSync(path, DUMMY_WRANGLER));
+  const before = process.cwd();
+  process.env.PATH = `npm prefix${delimiter}${process.env.PATH ?? ""}`;
+  process.chdir(dir);
+  try {
+    const result = await createRealProcessRunner().run("wrangler", ["--version"], { cwd: tmpdir() });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.stdout.trim(), "4.74.0");
+  } finally {
+    process.chdir(before);
+  }
+});
+
 test("C4-52: Windows で npm が作った claude.cmd（中身は claude.exe）を起動できる", windows, async (t) => {
   await installWithNpm(t, "claude", "bin/claude.exe", (path) => copyFileSync(process.execPath, path));
   for (const processGroup of [false, true]) {

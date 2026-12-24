@@ -25,6 +25,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 **Windows では、npm で入れたコマンド（`wrangler.cmd`・`claude.cmd` など）も、shell を通さずに起動する**
 
 - `PATH` の順に探し、`.exe` が先にあればそれを、npm が作った `.cmd` が先にあれば中の実行するファイル（`.js` は bot を動かしている Node.js で、`.exe` は直に）を起動する。
+- `PATH` で見つけたファイルは絶対パスで起動し、子の作業ディレクトリにある同名のファイルに替えない。`PATH` の相対パスは bot の作業ディレクトリから解決する。
 - 空白・引用符・記号・改行を含む引数とパスは、書き換えずに渡す。
 - `.cmd` から実行するファイルが分からないときは、`PATH` の続きを探し、ほかに起動できるものが無ければ、そのコマンドが無いものとして扱う。
 
@@ -624,6 +625,8 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | C5-29 | Windows・npm で入れた `wrangler`（`wrangler.cmd`）・npm の置き場所と設定のパスに空白がある・クラウドの形の設定が正しい | `spin-slackbot cloud deploy` | `wrangler` を起動して受付を deploy し、0 で終わる | 共通「Windows のコマンド」 |
 | C5-30 | Windows・npm で入れた `wrangler`（`wrangler.cmd`） | 空白・引用符・記号・改行を含む引数で走らせる | 引数がそのまま届き、`wrangler` の終了コードを受け取る | 共通「Windows のコマンド」 |
 | C5-31 | Windows・npm で入れた本物の `wrangler` 4.74.0 | 配る受付のソースと作った設定で、Cloudflare に接続しない dry-run を走らせる | 0 で終わる | 共通「Windows のコマンド」 |
+| C5-32 | Windows・`PATH` のフォルダ（絶対パス・相対パス）に `claude.exe` がある | `claude` を起動する形を決める | 見つけた `claude.exe` の絶対パスを使う | 共通「Windows のコマンド」 |
+| C5-33 | Windows・npm の置き場所を `PATH` に相対パスで足した・npm で入れた `wrangler`（`wrangler.cmd`） | 別の作業ディレクトリを指定して `wrangler --version` を走らせる | `wrangler` を起動し、0 で終わる | 共通「Windows のコマンド」 |
 
 ## C6 spin-slackbot update
 
