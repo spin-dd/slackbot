@@ -241,6 +241,11 @@ export class Worker {
     return this.fail(item, `claude -p が結果のコメントを付けずに終わった（${result.code} で終わった。${oneLine(result.stderr)}）: ${where}`);
   }
 
+  /** 作業フォルダを用意できなかった依頼を `失敗した` にして返す（F9）。 */
+  reject(item: WorkItem, reason: string): Promise<WorkOutcome> {
+    return this.fail(item, reason);
+  }
+
   /** 課題に、その依頼の印の付いたコメント（bot が付けた続きの依頼のコメントを除く）があるか。読めなければ undefined。 */
   private async hasResultComment(item: WorkItem): Promise<boolean | undefined> {
     const marker = resultMarker(item.channel.id, item.ts);

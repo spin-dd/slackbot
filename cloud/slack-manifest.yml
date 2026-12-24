@@ -2,7 +2,8 @@
 # PC の形とは別のアプリ（別の名前の bot）にする。メンションされた bot だけが依頼を受ける。
 # 貼る前に request_url の YOUR_SUBDOMAIN を、自分の Cloudflare の workers.dev のサブドメインに書き換える
 # （spin-slackbot cloud deploy が知らせる受付の URL と同じ値。deploy の後に Slack のアプリの画面で URL を確かめさせる）。
-# 受けるのは bot へのメンション（app_mention）だけ。bot の権限は PC の形と同じ 4 つだけ。
+# 受けるのは bot へのメンション（app_mention）だけ。bot の権限は app_mentions:read・chat:write・channels:read・groups:read と、
+# 許可リストの "*" で依頼した人が正式メンバーかを確かめる users:read の 5 つだけ。
 _metadata:
   major_version: 1
 display_information:
@@ -19,6 +20,7 @@ oauth_config:
       - chat:write
       - channels:read
       - groups:read
+      - users:read
 settings:
   event_subscriptions:
     request_url: https://spin-slackbot.YOUR_SUBDOMAIN.workers.dev/

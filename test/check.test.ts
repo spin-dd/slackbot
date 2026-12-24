@@ -41,6 +41,8 @@ interface World {
   versionFails: Set<string>;
   /** オフライン診断に渡す Node.js の版。 */
   nodeVersion: string;
+  /** bot のトークンに users:read の権限があるか。 */
+  usersRead: boolean;
   /** 作られた課題とコメントの数（増えてはならない）。 */
   created: number;
 }
@@ -65,6 +67,7 @@ function newWorld(): World {
     versionFails: new Set(),
     wranglerVersion: "4.74.0",
     nodeVersion: "22.12.0",
+    usersRead: true,
     created: 0,
   };
 }
@@ -85,6 +88,7 @@ class FakeHttp implements HttpClient {
       if (w.slack === "rejected") return json(200, { ok: false, error: "invalid_auth" });
       if (method === "auth.test") return json(200, { ok: true, user: "mybot", user_id: "UBOT" });
       if (method === "apps.connections.open") return json(200, { ok: true, url: "wss://example" });
+      if (method === "users.info") return json(200, w.usersRead ? { ok: true, user: { id: "UBOT" } } : { ok: false, error: "missing_scope" });
       if (method === "conversations.info") {
         const channel = new URLSearchParams(req.body ?? "").get("channel") ?? "";
         if (!channel.startsWith("C") || w.unknownChannels.has(channel)) return json(200, { ok: false, error: "channel_not_found" });
@@ -207,7 +211,7 @@ async function check(home: string, world: World, argv: string[] = ["check"]): Pr
   const lines = stdout
     .split("\n")
     .map((text) => {
-      const m = /^\[(通った|誤り|届かなかった)\] ([^:　]+)/.exec(text);
+      const m = /^\[(通った|注意|誤り|届かなかった)\] ([^:　]+)/.exec(text);
       return m ? { status: m[1]!, item: m[2]!, text } : undefined;
     })
     .filter((l): l is { status: string; item: string; text: string } => l !== undefined);
@@ -876,6 +880,121 @@ test("C4-16: 実行の方法が cloud のチャンネルがあり、authMethod �
   assert.equal(line(r, "Claude Code のログインの種類")?.status, "誤り");
 });
 
+// ---- API 接続モードと許可リストの "*"（#269）----
+
+const API_KEY = "test-api-key-value";
+const API_ENV = `${PC_ENV}ANTHROPIC_API_KEY=${API_KEY}\n`;
+/** 許可リストの "*" の条件をすべて満たす channels.yml。 */
+const EVERYONE_CHANNELS = `allowed_users: ["*"]
+auth: api_key
+channels:
+  - id: C0000000001
+    repo: octo/one
+    mode: local
+    workdir: /work/one
+    claude_args: [--permission-mode, dontAsk, --max-budget-usd, "5"]
+`;
+
+test("C4-40: auth が api_key でない値なら、接続の項目を名指して 0 以外で終わる", async (t) => {
+  const r = await check(tempHome(t, pcFiles(API_ENV, `auth: login\n${PC_CHANNELS}`)), newWorld(), ["check", "--offline"]);
+  assert.notEqual(r.code, 0);
+  assert.deepEqual(errorItems(r), ["接続"]);
+});
+
+test("C4-41: PC の形で auth: api_key なのに .env に API キーが無ければ、API キーの項目を名指し、書けば通って値を出さない", async (t) => {
+  const channels = `auth: api_key\n${PC_CHANNELS}`;
+  const lack = await check(tempHome(t, pcFiles(`${PC_ENV}ANTHROPIC_API_KEY=\n`, channels)), newWorld(), ["check", "--offline"]);
+  assert.deepEqual(errorItems(lack), ["API キー"]);
+  const r = await check(tempHome(t, pcFiles(API_ENV, channels)), newWorld(), ["check", "--offline"]);
+  assert.equal(r.code, 0, r.stdout);
+  assert.ok(!r.stdout.includes(API_KEY), r.stdout);
+});
+
+test("C4-42: denied_users に * か名前の書き間違いがあれば、拒否リストの項目を名指して 0 以外で終わる", async (t) => {
+  for (const denied of ['["*"]', '["@taro"]']) {
+    const r = await check(tempHome(t, pcFiles(PC_ENV, `denied_users: ${denied}\n${PC_CHANNELS}`)), newWorld(), ["check", "--offline"]);
+    assert.notEqual(r.code, 0);
+    assert.deepEqual(errorItems(r), ["拒否リスト"]);
+  }
+});
+
+test("C4-43: 許可リストと拒否リストに同じ ID があれば、拒否を優先することを注意として知らせ、ほかが正しければ 0 で終わる", async (t) => {
+  const r = await check(tempHome(t, pcFiles(PC_ENV, `denied_users: [u0123456789]\n${PC_CHANNELS}`)), newWorld());
+  assert.equal(r.code, 0, r.stdout);
+  assert.equal(line(r, "拒否リスト")?.status, "注意");
+  assert.match(line(r, "拒否リスト")!.text, /u0123456789.*拒否を優先/);
+  const offline = await check(tempHome(t, pcFiles(PC_ENV, `denied_users: [u0123456789]\n${PC_CHANNELS}`)), newWorld(), ["check", "--offline"]);
+  for (const result of [r, offline]) assert.equal(lastLine(result), "通らなかった項目は無い（注意がある）。");
+});
+
+test("C4-44: 引用符の無い * で YAML として読めなければ、\"*\" と書くよう案内する", async (t) => {
+  for (const list of ["[*]", "\n  - *", "[U1, *]"]) {
+    const r = await check(tempHome(t, pcFiles(PC_ENV, PC_CHANNELS.replace("[U0123456789]", list))), newWorld(), ["check", "--offline"]);
+    assert.deepEqual(errorItems(r), ["設定のファイルの読み方"]);
+    assert.match(line(r, "設定のファイルの読み方")!.text, /引用符で囲んで "\*" と書く/);
+  }
+});
+
+test("C4-45: 許可リストの * の条件を 1 つでも欠けば、全員の許可の項目を名指し、欠けた条件と直し方を出す", async (t) => {
+  const cases: [string, string, RegExp][] = [
+    ["auth: api_key\n", "", /auth: api_key が無い.*auth: api_key を書く/],
+    ["mode: local", "mode: cloud", /mode が cloud.*mode を local にする/],
+    ["--permission-mode, dontAsk", "--permission-mode, bypassPermissions", /bypassPermissions.*権限モードを書く/],
+    ["--permission-mode, dontAsk, ", "", /bypassPermissions.*権限モードを書く/],
+    [', --max-budget-usd, "5"', "", /--max-budget-usd が無い.*費用の上限を書く/],
+  ];
+  for (const [from, to, message] of cases) {
+    assert.ok(EVERYONE_CHANNELS.includes(from));
+    const r = await check(tempHome(t, pcFiles(API_ENV, EVERYONE_CHANNELS.replace(from, to))), newWorld(), ["check", "--offline"]);
+    assert.notEqual(r.code, 0);
+    assert.equal(line(r, "全員の許可")?.status, "誤り", r.stdout);
+    assert.match(line(r, "全員の許可")!.text, message);
+  }
+  const ok = await check(tempHome(t, pcFiles(API_ENV, EVERYONE_CHANNELS)), newWorld());
+  assert.equal(ok.code, 0, ok.stdout);
+});
+
+test("C4-46: 許可リストが * で bot に users:read の権限が無ければ、メンバーの確認の項目を名指し、権限を足して入れ直すよう知らせる", async (t) => {
+  const world = newWorld();
+  world.usersRead = false;
+  const pc = await check(tempHome(t, pcFiles(API_ENV, EVERYONE_CHANNELS)), world);
+  const cloud = await check(tempHome(t, cloudFiles(CLOUD_ENV, `auth: api_key\n${CLOUD_CHANNELS.replace("U0123456789", '"*"')}`)), world, ["check", "--cloud"]);
+  for (const r of [pc, cloud]) {
+    assert.notEqual(r.code, 0);
+    assert.deepEqual(errorItems(r), ["Slack のメンバーの確認"]);
+    assert.match(line(r, "Slack のメンバーの確認")!.text, /missing_scope.*users:read を足し/);
+  }
+});
+
+test("C4-47: API 接続モードで実行の方法が local だけなら、claude にログインしていなくても 0 で終わり、cloud のチャンネルがあればログインを名指す", async (t) => {
+  const world = newWorld();
+  world.claude = { loggedIn: false };
+  const local = await check(tempHome(t, pcFiles(API_ENV, EVERYONE_CHANNELS)), world);
+  assert.equal(local.code, 0, local.stdout);
+  const mixed = await check(tempHome(t, pcFiles(API_ENV, `auth: api_key\n${PC_CHANNELS}`)), world);
+  assert.deepEqual(errorItems(mixed), ["Claude Code のログイン"]);
+});
+
+test("C4-48: auth の値が空なら、書いていないものとして 0 で終わる", async (t) => {
+  const r = await check(tempHome(t, pcFiles(undefined, `auth: ""\n${PC_CHANNELS}`)), newWorld());
+  assert.equal(r.code, 0, r.stdout);
+});
+
+test("C4-49: max_parallel が 1 以上の整数でなければ、同時に動かす数を名指して 0 以外で終わる", async (t) => {
+  for (const value of ["0", "1.5", "three"]) {
+    const r = await check(tempHome(t, pcFiles(undefined, `max_parallel: ${value}\n${PC_CHANNELS}`)), newWorld(), ["check", "--offline"]);
+    assert.notEqual(r.code, 0);
+    assert.equal(line(r, "同時に動かす数")?.status, "誤り", r.stdout);
+  }
+});
+
+test("C4-50: max_parallel の値が空なら、書いていないものとして 0 で終わる", async (t) => {
+  for (const value of ["", '""', '" "']) {
+    const r = await check(tempHome(t, pcFiles(undefined, `max_parallel: ${value}\n${PC_CHANNELS}`)), newWorld(), ["check", "--offline"]);
+    assert.equal(r.code, 0, r.stdout);
+  }
+});
+
 test("C4-51: check --cloud で wrangler が無いか版が古ければ、wrangler を名指して直し方を添え、0 以外で終わる", async (t) => {
   const missing = newWorld();
   missing.missing.add("wrangler");
@@ -887,4 +1006,13 @@ test("C4-51: check --cloud で wrangler が無いか版が古ければ、wrangle
     assert.deepEqual(errorItems(r), ["wrangler"]);
     assert.match(line(r, "wrangler")!.text, /npm install -g --engine-strict wrangler/);
   }
+});
+
+test("C4-53: 許可リストが * で Routines のチャンネルがあれば、全員の許可を名指して直し方を添え、0 以外で終わる", async (t) => {
+  const routineEnv = ["REFERENCE", "WRITE"].map((name) => `ROUTINE_${name}_URL=https://api.anthropic.com/v1/claude_code/routines/trig_${name}/fire\nROUTINE_${name}_TOKEN=test-routine-token\n`).join("");
+  const channels = `auth: api_key\n${CLOUD_CHANNELS.replace("U0123456789", '"*"')}    routine_approvers: []\n`;
+  const r = await check(tempHome(t, cloudFiles(CLOUD_ENV_OK + routineEnv, channels)), newWorld(), ["check", "--cloud", "--offline"]);
+  assert.notEqual(r.code, 0);
+  assert.deepEqual(errorItems(r), ["全員の許可"]);
+  assert.match(line(r, "全員の許可")!.text, /Routines で起動する.*routine_approvers を消す/);
 });

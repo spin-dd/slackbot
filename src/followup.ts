@@ -2,7 +2,7 @@
 // 受付（src/accept.ts の Receiver）が `対応中` にした依頼を、新しい依頼でも続きの依頼でも同じ形で F2・F3 の依頼に写す。
 // 続きの依頼は、返信をスレッドの親に返し、頼み文の対応する範囲を続きの依頼のコメントに限る（F2 の入出力・F2-9）。
 // src/work.ts の workItemFromAccepted・src/result.ts の resultItemFromAccepted はスレッドの外の依頼だけを写すので、受付の startWork からはこちらを使う。
-import type { AcceptedRequest, RequestState } from "./accept.js";
+import type { AcceptedRequest, ChannelSetting, RequestState } from "./accept.js";
 import type { IssueComment, ResultItem } from "./result.js";
 import type { WorkItem } from "./work.js";
 
@@ -34,7 +34,9 @@ export function resultItemFromRequest(
   request: AcceptedRequest,
   finish: (request: AcceptedRequest, state: RequestState) => void,
   resultFound?: (request: AcceptedRequest, comment: IssueComment) => void,
+  /** F9: 課題ごとの worktree で動かすときの、作業フォルダを差し替えたチャンネルの設定。 */
+  channel: ChannelSetting = request.channel,
 ): ResultItem {
-  const item: ResultItem = { ...workItemFromRequest(request, finish), noticeDelivered: request.createdNoticeDelivered };
+  const item: ResultItem = { ...workItemFromRequest(request, finish), channel, workdirs: [request.channel.workdir], noticeDelivered: request.createdNoticeDelivered };
   return resultFound === undefined ? item : { ...item, resultFound: (comment) => resultFound(request, comment) };
 }

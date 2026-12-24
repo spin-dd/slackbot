@@ -11,7 +11,7 @@ import { parseWorkRunName, WORK_RUN_EVENT, WORK_RUN_NAME, WORK_WORKFLOW_PATH } f
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const read = (path: string): string => readFileSync(join(root, path), "utf8");
 
-const BOT_SCOPES = ["app_mentions:read", "channels:read", "chat:write", "groups:read"];
+const BOT_SCOPES = ["app_mentions:read", "channels:read", "chat:write", "groups:read", "users:read"];
 // PC の形は報告スレッドの親投稿を読むので、会話の履歴を読む権限を足す（F8 入出力）。
 const PC_BOT_SCOPES = [...BOT_SCOPES, "channels:history", "groups:history"].sort();
 const PC_MANIFEST = "slack-manifest.yml";
@@ -97,14 +97,14 @@ test("D1-1: .env.example（PC の形とクラウドの形）は欄の名前が�
   }
 });
 
-test("D1-2: PC の形の manifest は Socket Mode で app_mention・message.channels・message.groups を受け、bot の権限は 4 つと会話の履歴を読む 2 つだけである", () => {
+test("D1-2: PC の形の manifest は Socket Mode で app_mention・message.channels・message.groups を受け、bot の権限は 5 つと会話の履歴を読む 2 つだけである", () => {
   const m = manifest(PC_MANIFEST);
   assert.equal(m.settings["socket_mode_enabled"], true, "Socket Mode でつなぐ");
   assert.deepEqual(urlKeys(m.raw), [], "送信先の URL を持たない（どこにも URL の鍵が無い）");
   assertManifest(m, PC_BOT_SCOPES, ["app_mention", "message.channels", "message.groups"]);
 });
 
-test("D1-11: クラウドの形の manifest は送信先の URL で app_mention を受け、bot の権限は 4 つだけである", () => {
+test("D1-11: クラウドの形の manifest は送信先の URL で app_mention を受け、bot の権限は 5 つだけである", () => {
   const m = manifest(CLOUD_MANIFEST);
   assert.equal(m.settings["socket_mode_enabled"], false, "Socket Mode を使わない");
   assert.match(String(m.events["request_url"]), /^https:\/\/\S+$/, "送信先の URL（https）");

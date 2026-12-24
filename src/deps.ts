@@ -105,16 +105,20 @@ export const CLAUDE_UNSET_ENV: readonly string[] = ["SLACK_BOT_TOKEN", "SLACK_AP
  * claude を、渡されたプロセスの口の上で走らせる。-p の依頼の文は標準入力で渡す。
  * どちらの起動でも、Slack のトークンを環境から外す（共通「許す操作」）。
  */
-export function createClaude(proc: ProcessRunner): ClaudeCode {
+export function createClaude(proc: ProcessRunner, connection: ClaudeConnection = {}): ClaudeCode {
   return {
     print(prompt, options = {}) {
       const runOptions: RunOptions = { input: prompt, unsetEnv: CLAUDE_UNSET_ENV };
+      if (connection.apiKey !== undefined) {
+        runOptions.unsetEnv = [...CLAUDE_UNSET_ENV, ...HIGHER_PRIORITY_AUTH_ENV];
+        runOptions.setEnv = { [API_KEY_ENV]: connection.apiKey, CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" };
+      }
       if (options.cwd !== undefined) runOptions.cwd = options.cwd;
       if (options.signal !== undefined) runOptions.signal = options.signal;
       return proc.run("claude", ["-p", ...(options.args ?? [])], runOptions);
     },
     cloud(prompt, options = {}) {
-      const runOptions: RunOptions = { unsetEnv: CLAUDE_UNSET_ENV };
+      const runOptions: RunOptions = { unsetEnv: connection.apiKey === undefined ? CLAUDE_UNSET_ENV : [...CLAUDE_UNSET_ENV, API_KEY_ENV, ...HIGHER_PRIORITY_AUTH_ENV] };
       if (options.cwd !== undefined) runOptions.cwd = options.cwd;
       return proc.run("claude", ["--cloud", prompt], runOptions);
     },
@@ -184,4 +188,39 @@ export interface SlackPost {
  */
 export interface SlackClient {
   readMessage(channel: string, ts: string): Promise<SlackPost>;
+}
+
+// ---- API 接続モードと許可リストの "*"（#269）が足す口の決まり。上の塊を書き換えずに末尾に別の塊で置く。----
+
+/** claude -p の接続。apiKey があれば API 接続モードで、その起動にだけ API キーを渡す。 */
+export interface ClaudeConnection {
+  apiKey?: string | undefined;
+}
+
+export const API_KEY_ENV = "ANTHROPIC_API_KEY";
+
+/** ANTHROPIC_API_KEY より優先される認証の変数（code.claude.com/docs/en/authentication の Authentication precedence・env-vars）。 */
+export const HIGHER_PRIORITY_AUTH_ENV: readonly string[] = [
+  "ANTHROPIC_AUTH_TOKEN",
+  "CLAUDE_CODE_USE_BEDROCK",
+  "CLAUDE_CODE_USE_MANTLE",
+  "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+  "CLAUDE_CODE_USE_VERTEX",
+  "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+  "CLAUDE_CODE_USE_FOUNDRY",
+];
+
+/** 上の RunOptions に足す項目。setEnv は unsetEnv で外した後に子の環境へ足す。 */
+export interface RunOptions {
+  setEnv?: Readonly<Record<string, string>>;
+}
+
+/** 上の SlackClient に足す項目。userInfo は users.info の user をそのまま返し、読めなければ投げる（users:read の権限が要る）。 */
+export interface SlackClient {
+  userInfo(user: string): Promise<Readonly<Record<string, unknown>>>;
+}
+
+/** 渡した名前の環境変数を、どの子にも渡さないプロセスの口。 */
+export function withoutEnv(proc: ProcessRunner, names: readonly string[]): ProcessRunner {
+  return { run: (command, args, options) => proc.run(command, args, { ...options, unsetEnv: [...(options?.unsetEnv ?? []), ...names] }) };
 }

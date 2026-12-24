@@ -52,7 +52,7 @@ export function createRealProcessRunner(
     run(command, args, options = {}) {
       return new Promise<RunResult>((resolve, reject) => {
         const windowsJob = platform === "win32" && options.processGroup === true;
-        const environment = childEnv(options.unsetEnv);
+        const environment = childEnv(options.unsetEnv, options.setEnv);
         const resolved = platform === "win32" ? resolveWindowsCommand(command, args, process.execPath, existsSync, env) : { command, args };
         if (resolved === undefined) {
           reject(Object.assign(new Error(`${command} を起動できない（Windows では ${command}.cmd を shell なしで起こせず、中の実行するファイルも見つからない）`), { code: "ENOENT" }));
@@ -142,12 +142,12 @@ export function resolveWindowsCommand(
   return unusable ? undefined : { command, args };
 }
 
-/** 子に渡す環境。外す変数が無ければ undefined（親の環境をそのまま渡す）。 */
-function childEnv(unset: readonly string[] | undefined): NodeJS.ProcessEnv | undefined {
-  if (unset === undefined || unset.length === 0) return undefined;
+/** 子に渡す環境。外す変数も足す変数も無ければ undefined（親の環境をそのまま渡す）。 */
+function childEnv(unset: readonly string[] = [], set: Readonly<Record<string, string>> = {}): NodeJS.ProcessEnv | undefined {
+  if (unset.length === 0 && Object.keys(set).length === 0) return undefined;
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const name of unset) delete env[name];
-  return env;
+  return { ...env, ...set };
 }
 
 export function createRealSlack(env: Env = process.env): SlackClient {
@@ -160,6 +160,9 @@ export function createRealSlack(env: Env = process.env): SlackClient {
       throw new Error("Slack への接続はまだ無い（機能の Issue で足す）");
     },
     async readMessage() {
+      throw new Error("Slack への接続はまだ無い（機能の Issue で足す）");
+    },
+    async userInfo() {
       throw new Error("Slack への接続はまだ無い（機能の Issue で足す）");
     },
   };
