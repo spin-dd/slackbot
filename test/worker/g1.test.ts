@@ -5,7 +5,7 @@ import { createGitHubApi, createSlackApi } from "../../worker/src/deps.js";
 import { redactingLogger, REDACTED } from "../../worker/src/log.js";
 import { Receptionist, resultHeadlineFor, slackResponseOnTime } from "../../worker/src/reception.js";
 import { readSettings } from "../../worker/src/settings.js";
-import { failedReply, failedText } from "../../worker/src/text.js";
+import { failedReply, failedText, REPLIES } from "../../worker/src/text.js";
 import { createFakeSend, scheduledTick } from "./fakes.js";
 import {
   BOT,
@@ -986,4 +986,75 @@ test("受付: chat.getPermalink は form の本文で送り、chat.postMessage �
   assert.equal(await send.sent[0]!.text(), "channel=C1&message_ts=1.2");
   assert.match(send.sent[1]!.headers.get("Content-Type")!, /^application\/json/);
   assert.deepEqual(JSON.parse(await send.sent[1]!.text()), { channel: "C1", text: "x" });
+});
+
+// ---- 許可リストの "*" と拒否リスト（#269）----
+
+const EVERYONE_JSON = JSON.stringify({ allowed_users: ["*"], denied_users: ["U0DENIED"], channels: [{ id: CHANNEL, repo: REPO }] });
+
+function everyone(user: Record<string, unknown> | "down" = {}) {
+  const s = setup({ settings: EVERYONE_JSON });
+  const base = s.deps.slack.respond;
+  s.deps.slack.respond = (call) => {
+    if (call.method !== "users.info") return base(call);
+    if (user === "down") throw new Error("届かない");
+    return { status: 200, body: { ok: true, user: { id: call.args["user"], team_id: "T1", deleted: false, is_bot: false, is_restricted: false, is_ultra_restricted: false, ...user } } };
+  };
+  return s;
+}
+
+async function everyoneRequest(user: string): Promise<Request> {
+  return slackRequest({ ...mentionPayload({ user }), authorizations: [{ user_id: BOT, team_id: "T1" }] });
+}
+
+test("G1-42: 拒否リストの人の依頼は、許可リストが * でも、何も返さず課題も立てず、ログに理由を残す", async () => {
+  const s = everyone();
+  await deliver(s, await everyoneRequest("u0denied"));
+  assert.equal(s.deps.slack.calls.length, 0);
+  assert.equal(issueCreates(s).length, 0);
+  assert.ok(s.logger.lines.some((l) => l.includes("拒否リストにある")));
+});
+
+test("G1-43: 許可リストが * なら、正式メンバーの依頼に課題を立てる", async () => {
+  const s = everyone();
+  await deliver(s, await everyoneRequest("U0OTHER"));
+  assert.equal(issueCreates(s).length, 1);
+});
+
+test("G1-44: 許可リストが * でも、ゲスト・社外の人・bot の依頼には何も返さず、課題も立てない", async () => {
+  for (const user of [{ is_restricted: true }, { is_bot: true }, { team_id: "T2" }]) {
+    const s = everyone(user);
+    await deliver(s, await everyoneRequest("U0OTHER"));
+    assert.equal(posts(s).length, 0);
+    assert.equal(issueCreates(s).length, 0);
+    assert.ok(s.logger.lines.some((l) => l.includes("正式メンバーでない")));
+  }
+});
+
+test("G1-45: 許可リストが * で、正式メンバーかを確かめられなければ、3 秒以内に応答し、時間をおいて依頼し直すようスレッドに返して課題を立てない", async () => {
+  const down = everyone("down");
+  const slow = everyone();
+  const base = slow.deps.slack.respond;
+  slow.deps.slack.respond = (call) => (call.method === "users.info" ? new Promise(() => undefined) : base(call));
+  for (const s of [down, slow]) {
+    const handled = await deliver(s, await everyoneRequest("U0OTHER"));
+    assert.equal(handled.response.status, 200);
+    assert.ok(handled.elapsedMs <= 3000);
+    assert.deepEqual(posts(s).map((p) => p["text"]), [REPLIES.memberUnknown]);
+    assert.equal(issueCreates(s).length, 0);
+  }
+});
+
+test("G1-46: 設定に auth: api_key があれば、課題の本文に依頼した人の表示名とメンバー ID を書き、表示名を取れなければ ID だけを書く", async () => {
+  const settings = JSON.stringify({ auth: "api_key", allowed_users: [USER], channels: [{ id: CHANNEL, repo: REPO }] });
+  for (const [user, expected] of [
+    [{ profile: { display_name: "表示名" } }, `\`表示名\`（${USER}）`],
+    [undefined, USER],
+  ] as const) {
+    const s = setup({ settings });
+    const base = s.deps.slack.respond;
+    s.deps.slack.respond = (call) => (call.method !== "users.info" ? base(call) : { status: 200, body: user === undefined ? { ok: false, error: "missing_scope" } : { ok: true, user } });
+    await deliver(s, await slackRequest(mentionPayload()));
+    assert.match(String(bodyOf(issueCreates(s)[0]!)["body"]), new RegExp(`\\n## 依頼者\\n\\n${expected}\\n`));
+  }
 });

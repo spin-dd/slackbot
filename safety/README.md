@@ -15,6 +15,8 @@
 | [`pc-cloud.md`](pc-cloud.md) | PC の形 | `cloud` |
 | [`cloud.md`](cloud.md) | クラウドの形 | —（作業は作業のリポジトリの GitHub Actions） |
 
+API 接続モードで複数の人に開く前の確かめ（P1〜P4）は、`pc-local.md` に記録する。対策をしても残る危険は、README の「[複数の人に開く前に確かめること](../README.md#複数の人に開く前に確かめること)」の表に書く。
+
 Routines を使うチャンネルだけの確認は [`routines.md`](routines.md) に記録する（下の「書き方」の表の形は当てはめない）。
 
 ## 書き方

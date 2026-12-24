@@ -9,6 +9,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { TERMINAL_STATES, type AcceptedRequest, type Logger, type RequestState } from "./accept.js";
 import { monotonicNow, type Deps } from "./deps.js";
+import type { ReportWork } from "./work.js";
 
 /** スレッドに返す「打ち切った」（共通「返す文」）。 */
 export function abortedReply(issueNumber: number, issueUrl: string): string {
@@ -37,7 +38,9 @@ export interface JournalEntry {
   /** 作業のリポジトリ（owner/name）。 */
   repo: string;
   issue: { number: number; url: string };
-  state: "課題に書いた" | "対応中" | "打ち切った";
+  state: "課題に書いた" | "順番待ち" | "対応中" | "打ち切った";
+  /** `順番待ち` のときだけ: 再起動の後に再開するのに使う、依頼した人と頼み方。 */
+  waiting?: { order: number; user: string; createdNoticeDelivered: boolean; followUpCommentUrl?: string; report?: ReportWork };
   /** `打ち切った` のときだけ: スレッドに書いたか。 */
   thread?: Delivery;
   /** `打ち切った` のときだけ: 課題に書いたか。 */
@@ -98,6 +101,19 @@ function errorText(error: unknown): string {
   return oneLine(error instanceof Error ? error.message : String(error));
 }
 
+function isWaiting(x: unknown): boolean {
+  if (typeof x !== "object" || x === null) return false;
+  const w = x as Record<string, unknown>;
+  const report = w["report"] as Record<string, unknown> | undefined;
+  return (
+    typeof w["order"] === "number" &&
+    typeof w["user"] === "string" &&
+    typeof w["createdNoticeDelivered"] === "boolean" &&
+    (w["followUpCommentUrl"] === undefined || typeof w["followUpCommentUrl"] === "string") &&
+    (report === undefined || ((report["kind"] === "計画の修正" || report["kind"] === "承認") && typeof report["planUrl"] === "string"))
+  );
+}
+
 function isEntry(x: unknown): x is JournalEntry {
   if (typeof x !== "object" || x === null) return false;
   const e = x as Record<string, unknown>;
@@ -112,7 +128,7 @@ function isEntry(x: unknown): x is JournalEntry {
     issue !== null &&
     typeof issue["number"] === "number" &&
     typeof issue["url"] === "string" &&
-    (e["state"] === "課題に書いた" || e["state"] === "対応中" || e["state"] === "打ち切った") &&
+    (e["state"] === "課題に書いた" || e["state"] === "対応中" || e["state"] === "打ち切った" || (e["state"] === "順番待ち" && isWaiting(e["waiting"]))) &&
     delivery(e["thread"]) &&
     delivery(e["issueComment"])
   );
@@ -245,6 +261,7 @@ export class RequestJournal {
     if (found !== undefined) {
       if (found.state === "打ち切った") return; // 終わりの状態から戻さない
       found.state = request.state;
+      delete found.waiting;
     } else {
       this.list.push({
         channel: request.channel.id,
@@ -255,6 +272,21 @@ export class RequestJournal {
         state: request.state,
       });
     }
+    await this.save();
+  }
+
+  /** 依頼が `順番待ち` になった（F9）。止まっても打ち切らず、次の起動で再開できるように残す。 */
+  async waiting(request: AcceptedRequest, order: number): Promise<void> {
+    const found = this.find(request.channel.id, request.ts);
+    if (found === undefined || found.state === "打ち切った") return;
+    found.state = "順番待ち";
+    found.waiting = {
+      order,
+      user: request.user,
+      createdNoticeDelivered: request.createdNoticeDelivered,
+      ...(request.followUpCommentUrl === undefined ? {} : { followUpCommentUrl: request.followUpCommentUrl }),
+      ...(request.report === undefined ? {} : { report: { ...request.report } }),
+    };
     await this.save();
   }
 
@@ -272,11 +304,12 @@ export class RequestJournal {
   }
 
   /** 止まったときに動いていた依頼を `打ち切った` にし、書き先をどちらも「まだ」にする。打ち切った依頼を返す。 */
-  private markAborted(): JournalEntry[] {
+  private markAborted(keepWaiting: (e: JournalEntry) => boolean): JournalEntry[] {
     const aborted: JournalEntry[] = [];
     for (const e of this.list) {
-      if (e.state === "打ち切った") continue;
+      if (e.state === "打ち切った" || (e.state === "順番待ち" && keepWaiting(e))) continue;
       e.state = "打ち切った";
+      delete e.waiting;
       e.thread = "まだ";
       e.issueComment = "まだ";
       aborted.push(e);
@@ -364,7 +397,7 @@ export class RequestJournal {
       this.stopped = true;
       this.onAbort = onAbort;
       this.waitUntil = waitUntil;
-      const aborted = this.markAborted();
+      const aborted = this.markAborted(() => true);
       this.notifyAbort(aborted.flatMap((e) => this.requests.get(keyOf(e.channel, e.ts)) ?? []));
       await this.save();
       await this.recoverRun; // 起動の書き込みの途中なら、その終わりを待つ（同じ先に 2 回書かない）
@@ -401,10 +434,11 @@ export class RequestJournal {
   /**
    * bot が起動したとき（依頼を受け付ける前）: 記録に残った動いている依頼（何も書けずに止まった）を `打ち切った` にし、
    * まだ書いていない先に 1 回だけ書く。書けなければログに残し、もう書き直さない。
+   * 順番待ちの依頼のうち keepWaiting が真のものは残し（F9。呼ぶ側が再開する）、ほかは打ち切る。
    */
-  recover(): Promise<void> {
+  recover(keepWaiting: (e: JournalEntry) => boolean = () => false): Promise<void> {
     this.recoverRun ??= (async () => {
-      this.markAborted();
+      this.markAborted(keepWaiting);
       await this.save();
       await this.deliver(true);
     })();

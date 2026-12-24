@@ -29,6 +29,7 @@ bot には 2 つの形がある。どちらか、または両方を使う（別�
 - [PC の形の導入](#pc-の形の導入)
 - [クラウドの形の導入](#クラウドの形の導入)
 - [チャンネルの設定](#チャンネルの設定)
+- [API 接続モード](#api-接続モード)
 - [ハーネスの書き方の例](#ハーネスの書き方の例)
 - [PC の形とクラウドの形の違い](#pc-の形とクラウドの形の違い)
 - [注意](#注意)
@@ -49,7 +50,10 @@ bot には 2 つの形がある。どちらか、または両方を使う（別�
 | チャンネルの設定 | チャンネルの ID ごとに、作業のリポジトリ（owner/name）・実行の方法・PC の形の作業フォルダを書いた設定ファイル（例: channels.yml）。クラウドの形では実行の方法と作業フォルダを書かない（Q-R-018） |
 | 実行の方法 | PC の形で、Claude Code に課題を対応させる方法。cloud（claude --cloud で Claude Code on the web のセッションを作る）か local（作業フォルダで claude -p を実行する）のどちらか。クラウドの形では書かない（Q-R-018） |
 | 作業フォルダ | PC の形で claude -p か claude --cloud を実行するフォルダ（Q-S-029）。作業のリポジトリを clone したフォルダに限る（Q-R-014） |
-| 許可リスト | 依頼できる人の Slack のメンバー ID の一覧。全チャンネルで共通の 1 つで、載っていない人の依頼には反応しない（Q-R-007）。channels.yml の先頭に書く（Q-S-010） |
+| 許可リスト | 依頼できる人の Slack のメンバー ID の一覧。全チャンネルで共通の 1 つで、載っていない人の依頼には反応しない（Q-R-007）。channels.yml の先頭に書く（Q-S-010）。「*」は、bot のワークスペースの正式メンバーの全員を表す（Q-R-060） |
+| 拒否リスト | 依頼を受けない人の Slack のメンバー ID の一覧。全チャンネルで共通の 1 つで、許可リストより優先する（Q-R-060）。channels.yml に書く |
+| API 接続モード | Claude Code を利用者のログインではなく Anthropic の API キーで接続する設定。channels.yml に auth: api_key と書く。書かなければログインで接続する（Q-R-061） |
+| 順番待ち | API 接続モードの local のチャンネルで、受け付けて課題に書いた依頼が、同時に動かす数か、同じ人・同じ課題の先の依頼のために、作業の始まりを待っている状態（Q-R-063） |
 | 時間の上限 | Claude Code に対応を頼んだときから数え、超えたら依頼を打ち切る時間（Q-R-016）。PC の形では .env の 1 つの値で、クラウドの形では作業のリポジトリの workflow に書く（Q-R-021） |
 | PC の形 | bot を利用者の PC で動かす形（Issue #1）。Slack とは Socket Mode でつなぎ、実行の方法（cloud か local）で Claude Code に対応を頼む。PC が止まっている間は依頼を受けない |
 | クラウドの形 | 受付を Cloudflare Workers、作業を作業のリポジトリの GitHub Actions に分けて、PC を起動しておかなくても依頼を受ける形（Issue #2） |
@@ -122,12 +126,16 @@ npx github:spin-dd/slackbot init
 | `SLACK_BOT_TOKEN` | Slack の bot のトークン（`xoxb-` で始まる） |
 | `SLACK_APP_TOKEN` | Slack のアプリのトークン（`xapp-` で始まる。Socket Mode でつなぐのに使う） |
 | `TIME_LIMIT_MINUTES` | 時間の上限（分）。Claude Code に対応を頼んだときから数え、超えたら依頼を打ち切る。1 以上 1440 以下の整数（雛形には 30 と書いてある） |
+| `ANTHROPIC_API_KEY` | Anthropic の API キー。`channels.yml` に `auth: api_key` と書くときだけ要る |
 
 `channels.yml`:
 
 | 欄 | 書くもの |
 | --- | --- |
-| `allowed_users` | 許可リスト。依頼できる人の Slack のメンバー ID の並び。全チャンネルで共通で、載っていない人の依頼には反応しない |
+| `allowed_users` | 許可リスト。依頼できる人の Slack のメンバー ID の並び。全チャンネルで共通で、載っていない人の依頼には反応しない。`["*"]` は正式メンバーの全員（[API 接続モード](#api-接続モード)の条件を満たすときだけ） |
+| `denied_users` | 任意。拒否リスト。依頼を受けない人の Slack のメンバー ID の並び。許可リストより優先する |
+| `auth` | 任意。`api_key` と書くと API 接続モードになる。空ならログインで接続する |
+| `max_parallel` | 同時に動かす数。API 接続モードで実行の方法が `local` の依頼を、bot 全体で同時に動かす数。省くと 3 |
 | `channels` | チャンネルの設定の並び。チャンネルの ID ごとに 1 項目 |
 | `id` | チャンネルの ID（名前ではなく ID） |
 | `repo` | 作業のリポジトリ（`owner/name`） |
@@ -154,7 +162,9 @@ npx github:spin-dd/slackbot init
 
 | 欄 | 書くもの |
 | --- | --- |
-| `allowed_users` | 許可リスト。依頼できる人の Slack のメンバー ID の並び |
+| `allowed_users` | 許可リスト。依頼できる人の Slack のメンバー ID の並び。`["*"]` は正式メンバーの全員（`auth: api_key` のときだけ） |
+| `denied_users` | 任意。拒否リスト。依頼を受けない人の Slack のメンバー ID の並び。許可リストより優先する |
+| `auth` | 任意。`api_key` と書くと API 接続モードになる。workflow も API キーの行に書き換える |
 | `channels` | チャンネルの設定の並び。チャンネルの ID ごとに 1 項目 |
 | `id` | チャンネルの ID（名前ではなく ID） |
 | `repo` | 作業のリポジトリ（`owner/name`） |
@@ -167,8 +177,8 @@ Routines で起動するチャンネルには、任意の欄 `routine_approvers`
 
 1. <https://api.slack.com/apps> を開き、「Create New App」→「From an app manifest」を選ぶ。
 2. 使うワークスペースを選び、「YAML」のタブにリポジトリの [`slack-manifest.yml`](slack-manifest.yml) の中身を貼って「Next」→「Create」を押す。
-   Socket Mode で `app_mention`（bot へのメンション）と発言の知らせ `message.channels`（公開のチャンネル）・`message.groups`（非公開のチャンネル）を受け、bot の権限が `app_mentions:read`・`chat:write`・`channels:read`・`groups:read`・`channels:history`・`groups:history` だけのアプリができる。
-   発言の知らせは、定期処理の報告スレッドでメンションの無い返信を受けるのに使う。`channels:history`・`groups:history` は、その発言の知らせを受けるのと、報告スレッドの親投稿を読むのに使う（実行の方法が `local` のチャンネルだけ）。
+   Socket Mode で `app_mention`（bot へのメンション）と発言の知らせ `message.channels`（公開のチャンネル）・`message.groups`（非公開のチャンネル）を受け、bot の権限が `app_mentions:read`・`chat:write`・`channels:read`・`groups:read`・`channels:history`・`groups:history`・`users:read` だけのアプリができる。
+   発言の知らせは、定期処理の報告スレッドでメンションの無い返信を受けるのに使う。`channels:history`・`groups:history` は、その発言の知らせを受けるのと、報告スレッドの親投稿を読むのに使う（実行の方法が `local` のチャンネルだけ）。`users:read` は、許可リストに `"*"` を書いたときに、依頼した人が正式メンバーかを確かめるのに使う。
    前の版の manifest でアプリを作ってあれば、manifest を貼り直してアプリを入れ直す（下の 4 の「Install App」）。
 3. アプリのトークンを取る: 左の「Basic Information」→「App-Level Tokens」→「Generate Token and Scopes」で、名前を付け、スコープに `connections:write` を足して「Generate」を押す。
    出た `xapp-` で始まる値を、`~/.config/slackbot/.env` の `SLACK_APP_TOKEN` に書く。
@@ -203,7 +213,7 @@ PC の形とは別のアプリ（別の名前の bot）にする。
 
 1. リポジトリの [`cloud/slack-manifest.yml`](cloud/slack-manifest.yml) の `request_url` の `YOUR_SUBDOMAIN` を、上で確かめたサブドメインに書き換える。
 2. <https://api.slack.com/apps> の「Create New App」→「From an app manifest」でワークスペースを選び、書き換えた manifest を「YAML」のタブに貼って作る。
-   送信先の URL で `app_mention` を受け、bot の権限が `app_mentions:read`・`chat:write`・`channels:read`・`groups:read` だけのアプリができる（送信先の URL は受付を deploy した後に確かめさせる。下の 4）。
+   送信先の URL で `app_mention` を受け、bot の権限が `app_mentions:read`・`chat:write`・`channels:read`・`groups:read`・`users:read` だけのアプリができる（送信先の URL は受付を deploy した後に確かめさせる。下の 4）。
 3. 署名の鍵を取る: 左の「Basic Information」→「App Credentials」の「Signing Secret」の「Show」を押し、値を `~/.config/slackbot/cloud/.env` の `SLACK_SIGNING_SECRET` に書く。
 4. bot のトークンを取る: 左の「Install App」→「Install to <ワークスペース>」で、「Bot User OAuth Token」（`xoxb-` で始まる）を `.env` の `SLACK_BOT_TOKEN` に書く。
 5. メンバー ID とチャンネルの ID は PC の形と同じ取り方で取り、`channels.yml` に書く（クラウドの形の `channels.yml` には実行の方法と作業フォルダを書かない）。
@@ -229,7 +239,7 @@ PC の形とは別のアプリ（別の名前の bot）にする。
 
 1. Claude の GitHub アプリを作業のリポジトリに入れる: <https://github.com/apps/claude> を開いて「Install」を押し、「Only select repositories」で作業のリポジトリを選ぶ。
    作業のコメントはこのアプリ（`claude[bot]`）が書く。
-2. Claude Code のトークンを登録する: 手元で `claude setup-token` を走らせて出たトークンを、作業のリポジトリの「Settings」→「Secrets and variables」→「Actions」→「New repository secret」で、名前 `CLAUDE_CODE_OAUTH_TOKEN` として登録する。
+2. Claude Code のトークンを登録する: 手元で `claude setup-token` を走らせて出たトークンを、作業のリポジトリの「Settings」→「Secrets and variables」→「Actions」→「New repository secret」で、名前 `CLAUDE_CODE_OAUTH_TOKEN` として登録する。[API 接続モード](#api-接続モード)ではこのトークンは要らず、代わりに Anthropic の API キーを名前 `ANTHROPIC_API_KEY` として登録する。
 3. GitHub の webhook を登録する: 作業のリポジトリの「Settings」→「Webhooks」→「Add webhook」で次を書いて「Add webhook」を押す。
    - Payload URL: 受付の URL（`spin-slackbot cloud deploy` が知らせたもの）
    - Content type: `application/json`
@@ -255,7 +265,7 @@ PC の形とは別のアプリ（別の名前の bot）にする。
 GitHub Actions の代わりに claude.ai の Routines で作業を起動すると、自分の claude.ai に接続したコネクタ（freee・Gmail など）を Slack の依頼で使用できる。
 選択はチャンネルごとで、設定しないチャンネルは今までどおり GitHub Actions で起動する。
 
-- 依頼できるのは、許可リストの人である。セッションは Routine を保存した人の契約とコネクタの権限で動くため、許可リストの人は、その人が参照できる内容を bot 経由で参照できる。
+- 依頼できるのは、許可リストの人である。許可リストの `"*"` とは併用できない。セッションは Routine を保存した人の契約とコネクタの権限で動くため、許可リストの人は、その人が参照できる内容を bot 経由で参照できる。
 - 個人向けの[規約](https://www.anthropic.com/legal/consumer-terms)は、アカウントをほかの人に利用させることを禁じている。複数の人で使用する前に、自分の契約の規約を確認する（bot は契約の種類と人数を確認しない）。
 - 参照は依頼ごとに実行する。登録・更新・削除・送信は、bot が Slack に全文を表示し、`routine_approvers` の人が番号を付けて承認した操作だけを実行する。
 - Routines の API は experimental である。起動の回数には、Routine ごとに 1 時間 30 回の上限がある。
@@ -305,9 +315,78 @@ channels:
     repo: octo-org/octo-repo
 ```
 
-- 許可リスト（`allowed_users`）は全チャンネルで共通の 1 つ。載っていない人の依頼には反応しない（Slack には何も返さず、bot のログにだけ理由を残す）。
+- 許可リスト（`allowed_users`）は全チャンネルで共通の 1 つ。載っていない人の依頼には反応しない（Slack には何も返さず、bot のログにだけ理由を残す）。全員を許可する書き方と拒否リストは [API 接続モード](#api-接続モード)。
 - チャンネルの ID と作業のリポジトリを 1 対 1 で書く。2 つのチャンネルに同じ作業フォルダは書けない。
 - 作業フォルダは作業のリポジトリを clone したフォルダに限る（remote の `origin` が作業のリポジトリを指す）。実行の方法 `cloud` のチャンネルにも書く。
+
+## API 接続モード
+
+`channels.yml` に `auth: api_key` と書くと、Claude Code をログインではなく Anthropic の API キーで接続する。複数の人が同じ bot を使うときに使う。`auth` を書かなければ、ログインで接続する。
+
+```yaml
+allowed_users: ["*"]
+denied_users: [U0999999999]
+auth: api_key
+channels:
+  - id: C0123456789
+    repo: octo-org/octo-repo
+    mode: local
+    workdir: /Users/you/work/octo-repo
+    claude_args: [--permission-mode, dontAsk, --max-budget-usd, "5"]
+```
+
+- PC の形では、API キーを `.env` の `ANTHROPIC_API_KEY` に書く。bot は `claude -p` の起動にだけ渡す。
+- クラウドの形では、API キーを作業のリポジトリの secrets に登録し、workflow の `claude_code_oauth_token` の行を `anthropic_api_key` の行に置き換える（雛形にコメントで書いてある）。
+- 実行の方法 `cloud`（`claude --cloud`）は API キーで動かないので、API 接続モードでも claude.ai のログインを使う。
+- 依頼を受けるかは、拒否リスト、許可リストの ID、許可リストの `"*"` の順に決める。
+- 課題の本文と続きの依頼などのコメントに、依頼した人の表示名とメンバー ID を書く。表示名を取るには Slack のアプリに `users:read` の権限が要り、無ければメンバー ID だけを書く。
+- クラウドの形では、`auth` を変えたら `spin-slackbot cloud deploy` をやり直す。
+
+許可リストの `"*"` は、bot のワークスペースの正式メンバーの全員を許可する。ゲスト・Slack コネクトの社外の人・bot は含まないので、使う人だけ ID を並べて書く。`*` は YAML の記号なので、必ず引用符で囲む。
+
+`"*"` を書いた bot は、次の条件がそろわなければ起動しない。
+
+1. `auth: api_key` がある。
+2. 実行の方法が `cloud` のチャンネルが無い（PC の形）。
+3. すべてのチャンネルの `claude_args` に、`bypassPermissions` でない権限モードがある（PC の形）。
+4. すべてのチャンネルの `claude_args` に `--max-budget-usd`（1 件の依頼の費用の上限）がある（PC の形）。
+5. Slack のアプリに `users:read` の権限がある。
+6. Routines で起動するチャンネル（`routine_approvers` を書いたチャンネル）が無い（クラウドの形）。Routines は API キーではなく、保存した人の契約とコネクタで動くため。
+
+クラウドの形の権限モードと費用の上限は workflow に書くので、bot は確かめない。雛形の `claude_args` は費用の上限を含まないので、`--permission-mode acceptEdits --max-budget-usd 5` のように自分で足す。
+
+`"*"` を書いた bot では、報告スレッドの指示と承認にも bot へのメンションが要る。
+
+### 複数の人に開く前に確かめること
+
+許可リストに `"*"` を書く前に、次の対策をとり、残る危険を受け入れられるかを確かめる。
+
+| 守る対象 | 対策 | 残る危険 |
+| --- | --- | --- |
+| 作業のリポジトリ | bot が使う GitHub のアカウントかトークンの権限を、作業のリポジトリに限る | チャンネルの参加者は、GitHub の権限が無くても、bot を通じて内容を読み書きできる |
+| bot を動かす PC | 権限モードに `bypassPermissions` を使わない。bot を専用の VM かコンテナで動かす | 権限の設定で許した操作は、どの依頼者も実行できる。作業は bot と同じ OS の利用者で動くので、許したコマンドはほかの課題の worktree・git の設定・bot の設定のファイルにも届く |
+| 認証情報 | bot は、API キーを `claude -p` にだけ渡し、Claude Code が実行するコマンドの環境から除く。GitHub には権限を限ったトークンを使う | GitHub のトークンはコマンドの環境から除かれない。`.env` のファイルは、許したコマンドから読める |
+| 費用 | `--max-budget-usd` で 1 件の上限を、Claude Console で全体の上限を決める | `--max-budget-usd` は見積額で判定するので、請求額と差が出る |
+
+**ゲストや社外の人を ID で許可する前に、[Anthropic の利用条件](https://code.claude.com/docs/en/legal-and-compliance)を確かめる。** 自社の API キーを自社の利用者に使わせることは認められているが、社外の人の利用を肩代わりする使い方には制限がある。
+
+### 同時の依頼
+
+API 接続モードで実行の方法が `local` のチャンネルでは、複数の依頼を同時に動かす。
+
+- 同時に動くのは bot 全体で `max_parallel` 件（省くと 3）、1 人 1 件まで。同じ課題の依頼は受け付けた順に 1 件ずつ動く。
+- すぐに動かせない依頼は、課題を立ててから順番待ちにし、先に受け付けた依頼の件数をスレッドに返す。1 人の順番待ちは 3 件まで。
+- bot を起動し直すと、順番待ちの依頼は再開し、動いていた依頼は打ち切る。
+
+依頼は課題ごとの git worktree（`~/.local/share/slackbot/worktrees/` の下）で動く。
+
+- 既定のブランチの最新から始まる。作業フォルダのコミットしていない変更と、git が無視しているファイル（`.env`・`node_modules`・`.claude/settings.local.json` など）は引き継がない。必要な準備は作業のリポジトリのハーネスに書く。
+- 終わった worktree は、コミットしていない変更と push していないコミットが無ければ削除する。残した worktree のパスは bot のログに書く。中身を確かめてから、作業フォルダで `git worktree remove <パス>` を実行して削除する。
+- チャンネルを設定から外す・`auth` を消す・`mode` を `cloud` に変えると、残っている worktree は自動では削除されない。同じ手順で削除する。
+
+### 優先される認証
+
+Claude Code の設定（`settings.json` の `env` など）か Claude apps gateway のログインでほかの認証を指定していると、そちらが API キーより優先されることがある。bot を動かす PC では指定しない。
 
 ## インストール済みのボットの更新
 
@@ -318,6 +397,7 @@ v0.3.0 に更新すると、権限モードを省略したローカルチャン�
 - 手動で起動中の場合は、依頼の完了後に Ctrl-C で停止し、`spin-slackbot start` で起動する。
 - macOS の常駐版にその場で反映する場合は、依頼の完了後に `spin-slackbot service uninstall` と `spin-slackbot service install` を順に実行する。
 - 既存の Issue の報告スレッドを使用する場合は、[PC の形の導入](#pc-の形の導入)の手順に沿って同じ Slack アプリに履歴の権限を追加し、再承認する。
+- 許可リストに `"*"` を書く場合は、起動前に同じ Slack アプリに `users:read` の権限を追加し、再インストールする。
 - クラウドの形では、受付を更新する場合に更新後のパッケージで `spin-slackbot cloud deploy` を実行する。
 
 ## ハーネスの書き方の例
@@ -370,7 +450,7 @@ v0.3.0 に更新すると、権限モードを省略したローカルチャン�
 | 設定の置き場所 | `~/.config/slackbot/` | `~/.config/slackbot/cloud/`（deploy で受付に載せる） |
 | `channels.yml` | 実行の方法と作業フォルダを書く | 実行の方法と作業フォルダを書かない |
 | 時間の上限 | Claude Code に対応を頼んだときから数え、超えたら依頼を打ち切る時間（Q-R-016）。PC の形では .env の 1 つの値で、クラウドの形では作業のリポジトリの workflow に書く（Q-R-021） |
-| 同時の依頼 | 同じチャンネルで 1 件ずつ | 同じ課題で 1 件ずつ（別の課題は並べて動く） |
+| 同時の依頼 | 同じチャンネルで 1 件ずつ（API 接続モードの `local` は同時に動く） | 同じ課題で 1 件ずつ（別の課題は並べて動く） |
 | 途中で止める | 手段が無い（bot を止めるか時間の上限まで待つ） | GitHub の画面で作業を取り消せる |
 | PC が止まっているとき | 依頼を受けない | 依頼を受ける |
 | コネクタが要る仕事（freee・Gmail など） | 扱える | [Routines で起動する](#6-routines-で起動する任意)チャンネルで扱える |
@@ -381,13 +461,13 @@ v0.3.0 に更新すると、権限モードを省略したローカルチャン�
 
 - **作業のリポジトリは private にする。** 依頼と結果が課題に残る。
 - **Pro・Max のログインでは、依頼できる人を本人 1 人にし、本人のために使う範囲にとどめる。** 許可リストには自分のメンバー ID だけを書く（bot は許可リストの人数を確かめない）。
-- **チームで使うなら、API キーかチームの契約を使う。**
+- **チームで使うなら、API キーかチームの契約を使う。** API キーで接続する設定は [API 接続モード](#api-接続モード)。
 - **月額契約のトークン（`CLAUDE_CODE_OAUTH_TOKEN`）を GitHub に登録するときも同じ**で、依頼できる人を本人 1 人にし、本人のために使う範囲にとどめる。
 - **結果の要約で伏せられるのは、bot が知っている値（bot の設定のトークン・鍵など）だけである。** 作業のリポジトリやほかの場所の秘密は、bot が知らないので伏せられない。秘密を課題に書かせないよう、ハーネスで決めておく。
 - **作業のリポジトリに `CLAUDE.md` があると、`AGENTS.md` は読まれない。** Claude Code は既定では、`CLAUDE.md`（`.claude/CLAUDE.md`・`CLAUDE.local.md` も同じ）が無いときだけ `AGENTS.md` を読む。作業のルールを `AGENTS.md` に書いているリポジトリに `CLAUDE.md` もあるなら、`CLAUDE.md` に `@AGENTS.md` と 1 行書いて読み込ませる。
 - **確認事項への返事や続きの依頼は、bot が依頼から立てた課題のスレッドでは bot にメンションして書く。** そこではメンションの無い発言は何も起こさない（報告スレッドは下の項目）。
 - **bot が止まっている間の依頼は拾わない。** 動かし直した後に、もう一度依頼し直す。
-- **同じチャンネル（クラウドの形では同じ課題）で依頼が動いているあいだの依頼は断られる。** 終わってから依頼し直す。
+- **同じチャンネル（クラウドの形では同じ課題）で依頼が動いているあいだの依頼は断られる。** 終わってから依頼し直す。API 接続モードの `local` のチャンネルでは、[順番待ち](#同時の依頼)になる。
 - **workflow の時間の上限は 60 分より短くする。** 受付は作業を頼んでから 60 分で作業の終わりを待つのをやめ、失敗にする。
 - **PC の形では、受け付けた依頼を途中で止める手段は無い。** 止めたいときは bot を止める（受け付けていた依頼は「打ち切った」で終わる）か、時間の上限まで待つ。
   **クラウドの形では、GitHub の画面（作業のリポジトリの Actions）で作業を取り消せる**（スレッドと課題に「打ち切った」が書かれる）。
@@ -396,7 +476,7 @@ v0.3.0 に更新すると、権限モードを省略したローカルチャン�
 - **報告スレッドの親投稿は、課題の URL（`https://github.com/<owner>/<name>/issues/<番号>`）を本文にちょうど 1 つ書く。** blocks・添付・展開されたプレビューのリンクは数えない。
   本文のリンクは `<URL>` でも `<URL|表示の文字>` でもよく（表示の文字の中の URL は数えない）、URL の後ろの `#…`・`?…` と owner・name の大文字小文字は問わない。親投稿が bot へのメンション（依頼）のスレッドは報告スレッドにならない。
 - **計画の修正のあいだの文書の書き換えは bot が止めない。** bot は頼み文で文書を編集しないよう頼むだけなので、止めたいなら作業のリポジトリのハーネスの権限の設定で拒む。
-- **報告スレッドでは、メンションの無い返信も指示になる。** 許可リストの人の返信は、bot 宛てでないメモやほかの人への返事も指示として扱われる。
+- **報告スレッドでは、メンションの無い返信も指示になる。** 許可リストの人の返信は、bot 宛てでないメモやほかの人への返事も指示として扱われる。許可リストに `"*"` を書いた bot では、メンションの付いた返信だけが指示になる。
 - **報告スレッドのメンションの無い返信を使うには、PC の形の Slack のアプリに発言の知らせ `message.channels`・`message.groups` を足す。** 足していなければ、メンションの付いた返信だけが今までどおり動く。
 - **承認の言葉は「OK」「この計画で進めて」「進めて」「お願いします」の 4 つ。** 前後の空白と句読点は除いて比べる。作業の前でも後でも、承認の言葉だけなら今の計画を最初から頼む。ほかの文を足すと（「OK、ただしテストも足して」など）、作業の前は計画の修正の依頼に、作業の後は続きの依頼になる。
 - **作業の後に確認事項へ返事をするときは、承認の言葉だけにせず言葉を足す。** 承認の言葉だけなら返事にならず、今の計画を最初から頼み直す。

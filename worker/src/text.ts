@@ -65,10 +65,10 @@ export function issueTitle(text: string): string {
   return chars.length > TITLE_LIMIT ? chars.slice(0, TITLE_LIMIT).join("") : title;
 }
 
-/** 課題の本文: 依頼文とスレッドへのリンク。 */
-export function issueBody(text: string, threadLink: string): string {
+/** 課題の本文: 依頼文とスレッドへのリンク。requester は、記録するときの依頼者（API 接続モード）。 */
+export function issueBody(text: string, threadLink: string, requester?: string): string {
   const request = text.replace(/<mailto:([^|<>\s]+)(?:\|[^<>]*)?>/g, "$1");
-  return `## 依頼内容\n\n${request}\n\n## Slack\n\n[元のスレッド](<${threadLink}>)\n`;
+  return `## 依頼内容\n\n${request}\n\n${requester === undefined ? "" : `## 依頼者\n\n${requester}\n\n`}## Slack\n\n[元のスレッド](<${threadLink}>)\n`;
 }
 
 /**
@@ -107,8 +107,8 @@ export function workComment(issueNumber: number, marker: string, followUpComment
 }
 
 /** 続きの依頼のコメントの本文: 依頼文と、その発言へのリンク（G4 の入出力。PC の形の src/accept.ts の followUpBody と同じ）。 */
-export function followUpBody(text: string, messageLink: string): string {
-  return `${text}\n\nSlack の発言: ${messageLink}\n`;
+export function followUpBody(text: string, messageLink: string, requester?: string): string {
+  return `${text}\n\n${requester === undefined ? "" : `依頼者: ${requester}\n\n`}Slack の発言: ${messageLink}\n`;
 }
 
 /** スレッドに返す文（cloud.md の「返す文」＝ request.md の「共通」の「返す文」）。 */
@@ -125,6 +125,8 @@ export const REPLIES = {
   refused: "前の依頼が動いています。終わってから、もう一度依頼してください",
   empty: "依頼の内容を書いて、もう一度メンションしてください",
   noIssueThread: "スレッドの外で依頼してください",
+  /** 許可リストの "*" で、依頼した人が正式メンバーかを確かめられなかった。 */
+  memberUnknown: "依頼した人を確認できなかったので、作業を始めませんでした。時間をおいて、もう一度依頼してください",
 } as const;
 
 /**

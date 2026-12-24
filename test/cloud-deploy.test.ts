@@ -313,6 +313,24 @@ test("C5-1: クラウドの形の設定が正しければ、受付を deploy し
   assert.deepEqual(JSON.parse(String((config.vars as Record<string, unknown>)[SETTINGS_VAR])), { allowed_users: ["U0123456789"], channels: [{ id: "C0000000001", repo: "octo/one" }] });
 });
 
+test("C5-27: denied_users を書けば、許可リストと一緒に受付に載る", async (t) => {
+  const world = newWorld();
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": `denied_users: [U0000000009]\n${CLOUD_CHANNELS}` });
+  const r = await deploy(t, home, world);
+  assert.equal(r.code, 0, r.stderr);
+  const settings = JSON.parse(String((world.current!.config.vars as Record<string, unknown>)[SETTINGS_VAR])) as Record<string, unknown>;
+  assert.deepEqual(settings["denied_users"], ["U0000000009"]);
+});
+
+test("C5-28: auth: api_key を書けば、受付に載る", async (t) => {
+  const world = newWorld();
+  const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": `auth: api_key\n${CLOUD_CHANNELS}` });
+  const r = await deploy(t, home, world);
+  assert.equal(r.code, 0, r.stderr);
+  const settings = JSON.parse(String((world.current!.config.vars as Record<string, unknown>)[SETTINGS_VAR])) as Record<string, unknown>;
+  assert.equal(settings["auth"], "api_key");
+});
+
 test("C5-2: クラウドの形の channels.yml に実行の方法が書いてあれば、そのチャンネルを名指して止まり、何も載せない", async (t) => {
   const world = newWorld();
   const home = tempHome(t, { "cloud/.env": CLOUD_ENV, "cloud/channels.yml": `${CLOUD_CHANNELS}    mode: cloud\n` });

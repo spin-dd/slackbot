@@ -1632,3 +1632,22 @@ test("F8-46: メンションの付いた発言の 1 つ目の知らせで課題�
   failing = false;
   assert.equal(await t.receiver.handleMention({ ...mention, via: "message" }), "課題を立てた", "同じ種類の送り直しは受け付け直す");
 });
+
+test("F8-102: 許可リストに * のある bot では、ID のある人でも、報告スレッドのメンションの無い「OK」に何もせず、メンションの付いた「OK」は承認として受け付ける", async () => {
+  const t = await setup({ settings: { ...SETTINGS, allowedUsers: ["*", "U1"], teamId: "T1" } });
+  const P = "1700000000.000900";
+  parent(t.slack, P, `計画 ${LINK_N}`);
+  assert.equal(await t.receiver.handleMention(inThread(P, "OK", { via: "message" })), "通常返信の対象外");
+  assert.deepEqual(t.slack.posted, []);
+  assert.equal(t.proc.calls.length, 0);
+  assert.equal(await t.receiver.handleMention(inThread(P, "<@UBOT> OK")), "承認を書いた");
+  assert.equal(t.started.length, 1);
+});
+
+test("F8-103: API 接続モードでは、承認のコメントに、承認した人の表示名とメンバー ID を書く", async () => {
+  const t = await reportThread({ settings: { ...SETTINGS, recordRequester: true } });
+  t.slack.user = (user) => ({ id: user, profile: { display_name: "表示名" } });
+  const event = inThread(THREAD_A, "<@UBOT> この計画で進めて");
+  assert.equal(await t.receiver.handleMention(event), "承認を書いた");
+  assert.match(String(commentCalls(t).at(-1)?.options?.input), new RegExp(`\\n依頼者: \`表示名\`（${event.user}）\\n`));
+});

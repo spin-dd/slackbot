@@ -206,6 +206,14 @@ test("C3-26: macOS・npx で取得した slackbot・時間の上限が 0 で ins
   assert.deepEqual(s.otherCalls, [], "設定を確かめていない");
 });
 
+test("C3-27: 許可リストと拒否リストに同じ ID があるとき install すると、注意を知らせて 0 で終わり、常駐の設定ができる", async (t) => {
+  const { s } = setup(t, ENV_OK, `denied_users: [U0123456789]\n${CHANNELS_OK}`);
+  const r = await s.service("install");
+  assert.equal(r.code, 0, r.text);
+  assert.match(r.text, /\[注意\] 拒否リスト/);
+  assert.notEqual(s.plist(), undefined);
+});
+
 test("C3-9: 常駐あり・bot が異常終了すると、起動し直される", async (t) => {
   const { s, job, child } = await installed(t);
   child.crash();
