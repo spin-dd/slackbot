@@ -136,8 +136,10 @@ test("G6-6: 登録案の全文と番号を返し、承認の後だけ、同じ�
 test("G6-7: 番号の違う承認・番号の無い承認・ほかの人の承認では起動しない", async () => {
   const { s, fired, code } = await proposed();
   await reply(s, `承認 ${code === "000000" ? "000001" : "000000"}`, "1700000100.000100");
-  await reply(s, "承認します", "1700000101.000100");
-  assert.match(lastPost(s), /番号/);
+  for (const [i, text] of ["承認します", "承認 12345", "承認 xyz", `承認 ${code} します`].entries()) {
+    await reply(s, text, `170000010${i + 4}.000100`);
+    assert.match(lastPost(s), /「承認 <番号>」の形で/, text);
+  }
   await mention(s, { user: OTHER, text: `<@UBOT0001> 承認 ${code}`, ts: "1700000102.000100", thread_ts: ROOT });
   assert.match(lastPost(s), /承認できる人に設定されていません/);
   assert.equal(fired.length, 1);
@@ -175,4 +177,12 @@ test("G6-12: 承認できる人を空にしたチャンネルでは、登録案�
   await result(s, proposal(fired[0]!.request.marker));
   assert.match(lastPost(s), /承認できる人が設定されていない/);
   assert.doesNotMatch(lastPost(s), /承認 [0-9a-f]{6}/);
+});
+
+test("G6-13: 「承認」で始まる質問は続きの依頼にし、依頼が動いている間の番号の無い承認は断る", async () => {
+  const { s, fired } = await proposed();
+  await reply(s, "承認済みの件数を教えて", "1700000100.000100");
+  assert.deepEqual(fired.map((f) => f.routine), ["reference", "reference"]);
+  await reply(s, "承認します", "1700000101.000100");
+  assert.match(lastPost(s), /前の依頼が動いています/);
 });

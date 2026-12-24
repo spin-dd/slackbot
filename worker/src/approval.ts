@@ -76,9 +76,9 @@ export function parseApproval(text: string): string | undefined {
   return /^\s*承認\s+([0-9a-f]{6})[\s。.]*$/i.exec(text.normalize("NFKC"))?.[1]?.toLowerCase();
 }
 
-/** 番号の無い「承認」「承認します」か。続きの依頼として扱わず、番号の書き方を返す。 */
-export function isApprovalWithoutCode(text: string): boolean {
-  return /^\s*承認(します|する)?[\s。.]*$/.test(text.normalize("NFKC"));
+/** 承認の書き間違い（番号が無い・番号の形が違う）か。続きの依頼として扱わず、番号の書き方を返す。 */
+export function isMalformedApproval(text: string): boolean {
+  return parseApproval(text) === undefined && /^\s*承認\s*(します|する)?\s*[0-9a-z]*\s*(します|する)?[\s。.]*$/i.test(text.normalize("NFKC"));
 }
 
 function newCode(): string {

@@ -7,7 +7,7 @@
 // 課題のあるスレッドへのメンション（G4）は続きの依頼として、同じ課題に動いている依頼が無ければ課題にコメントして作業を頼み、あれば断る。
 // 作業が取り消しか時間切れで終わったら（G5）、依頼を `打ち切った` にし、スレッドと課題に「打ち切った」を 1 回ずつ書く（送り直さない）。
 // 外の世界は口（deps.ts の WorkerDeps）だけを通して呼ぶ。
-import { ApprovalDesk, isApprovalWithoutCode, type Operation, parseApproval, type Proposal, readProposal } from "./approval.js";
+import { ApprovalDesk, isMalformedApproval, type Operation, parseApproval, type Proposal, readProposal } from "./approval.js";
 import type { ScheduledTick, WorkerDeps } from "./deps.js";
 import { errorText, redact, type Logger } from "./log.js";
 import { codePoints, RESULT_REPLY_LIMIT, resultHeadline, resultReplyText, summaryLines } from "./result.js";
@@ -424,11 +424,11 @@ export class Receptionist {
       this.log(`依頼文が空（続きの依頼）: ${where}`);
       return () => this.reply(m.channel, m.threadTs, REPLIES.empty).then(() => undefined);
     }
-    if (setting.routineApprovers !== undefined && isApprovalWithoutCode(text)) {
-      await storage.put<MessageRecord>(m.key, { kind: "seen", reason: "番号の無い承認" });
+    const active = await this.activeRequestFor(parent.repo, issue.number);
+    if (active === undefined && setting.routineApprovers !== undefined && isMalformedApproval(text)) {
+      await storage.put<MessageRecord>(m.key, { kind: "seen", reason: "番号の形が違う承認" });
       return () => this.reply(m.channel, m.threadTs, APPROVAL_REPLIES.withoutCode).then(() => undefined);
     }
-    const active = await this.activeRequestFor(parent.repo, issue.number);
     const code = setting.routineApprovers === undefined ? undefined : parseApproval(text);
     let operations: Operation[] | undefined;
     if (active === undefined && code !== undefined) {

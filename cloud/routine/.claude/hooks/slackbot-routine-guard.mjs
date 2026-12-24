@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -56,14 +56,16 @@ function claim(sessionId, index) {
   }
 }
 
-if (process.env.CLAUDE_CODE_REMOTE !== "true") process.exit(0);
+const isCloud = process.env.CLAUDE_CODE_REMOTE === "true";
 process.on("uncaughtException", (error) => deny(`検査を実行できないため、拒否しました（${error.name}）。`));
 
 const call = JSON.parse(readFileSync(0, "utf8"));
+if (!isCloud && !existsSync(call.transcript_path)) process.exit(0);
+const request = firedRequest(readFileSync(call.transcript_path, "utf8"));
+if (!isCloud && request === undefined) process.exit(0);
+
 const policy = JSON.parse(readFileSync(new URL("../slackbot-routine.json", import.meta.url), "utf8"));
 if (!Array.isArray(policy.read)) deny("slackbot-routine.json の read が配列でないため、拒否しました。");
-const request = firedRequest(readFileSync(call.transcript_path, "utf8"));
-
 if (request === undefined) deny("Slack の依頼を確認できないため、tool の実行を拒否しました。");
 if (LOCAL_READ_TOOLS.has(call.tool_name) || policy.read.includes(call.tool_name)) process.exit(0);
 if (isResultComment(policy, request, call)) process.exit(0);

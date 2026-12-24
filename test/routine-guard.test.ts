@@ -59,6 +59,7 @@ test("G6-21: 参照用のセッションは、設定した参照の tool と、�
 test("G6-22: Slack の依頼を確認できないクラウドのセッションでは拒否し、手元のセッションには影響しない", (t) => {
   assert.equal(session(t, undefined)(READ, {}), DENIED);
   assert.equal(session(t, undefined, "")(WRITE, DEAL), ALLOWED);
+  assert.equal(session(t, readRequest, "")(WRITE, DEAL), DENIED, "クラウドの環境変数が無くても、Slack の依頼なら検査する");
 });
 
 test("G6-23: 設定・セッションの記録・実行済みの記録を扱えないときは、hook 自身が拒否する", (t) => {

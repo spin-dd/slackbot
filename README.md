@@ -159,6 +159,8 @@ npx github:spin-dd/slackbot init
 | `id` | チャンネルの ID（名前ではなく ID） |
 | `repo` | 作業のリポジトリ（`owner/name`） |
 
+Routines で起動するチャンネルには、任意の欄 `routine_approvers` も書く（[Routines で起動する](#6-routines-で起動する任意)）。
+
 ## PC の形の導入
 
 ### 1. Slack のアプリを作る（Slack の画面）
