@@ -239,7 +239,7 @@ PC の形とは別のアプリ（別の名前の bot）にする。
 
 1. Claude の GitHub アプリを作業のリポジトリに入れる: <https://github.com/apps/claude> を開いて「Install」を押し、「Only select repositories」で作業のリポジトリを選ぶ。
    作業のコメントはこのアプリ（`claude[bot]`）が書く。
-2. Claude Code のトークンを登録する: 手元で `claude setup-token` を走らせて出たトークンを、作業のリポジトリの「Settings」→「Secrets and variables」→「Actions」→「New repository secret」で、名前 `CLAUDE_CODE_OAUTH_TOKEN` として登録する。
+2. Claude Code のトークンを登録する: 手元で `claude setup-token` を走らせて出たトークンを、作業のリポジトリの「Settings」→「Secrets and variables」→「Actions」→「New repository secret」で、名前 `CLAUDE_CODE_OAUTH_TOKEN` として登録する。[API 接続モード](#api-接続モード)ではこのトークンは要らず、代わりに Anthropic の API キーを名前 `ANTHROPIC_API_KEY` として登録する。
 3. GitHub の webhook を登録する: 作業のリポジトリの「Settings」→「Webhooks」→「Add webhook」で次を書いて「Add webhook」を押す。
    - Payload URL: 受付の URL（`spin-slackbot cloud deploy` が知らせたもの）
    - Content type: `application/json`

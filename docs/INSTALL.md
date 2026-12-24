@@ -140,7 +140,7 @@ Windows の PowerShell では、以下の手順の各段階で次のコマンド
 | Slack と GitHub のトークンを確認 | `spin-slackbot.cmd check --cloud` |
 | Cloudflare のログインを確認 | `wrangler.cmd whoami --json` |
 | 受付を公開 | `spin-slackbot.cmd cloud deploy` |
-| GitHub Actions 用のトークンを発行 | `claude setup-token`（npm でインストールした場合は `claude.cmd setup-token`） |
+| GitHub Actions 用のトークンを発行（API 接続モードでは不要） | `claude setup-token`（npm でインストールした場合は `claude.cmd setup-token`） |
 
 コマンドは 1 行ずつ実行し、表示された結果を確認してから次に進みます。
 
@@ -166,4 +166,9 @@ Windows の PowerShell では、以下の手順の各段階で次のコマンド
 
    利用者の了承後に `spin-slackbot check --cloud` で Slack と GitHub のトークンを確認します。`wrangler whoami --json` が `"loggedIn": true` を返すことも確認します。
 
-5. **人に頼む**。API 接続モード（`auth: api_key`）では、下の `CLAUDE_CODE_OAUTH_TOKEN` の代わりに `ANTHROPIC_API_KEY` を登録し、workflow の雛形のコメントのとおりに行を置き換えます。デプロイ先を確認して `spin-slackbot cloud deploy` を実行します。表示された受付 URL を Slack の Request URL と GitHub の webhook に登録します。作業用リポジトリに Claude の GitHub アプリと Actions secret `CLAUDE_CODE_OAUTH_TOKEN` を登録し、[workflow の雛形](../cloud/workflow/slackbot.yml)を `.github/workflows/slackbot.yml` に配置します。利用者の GitHub ユーザー名を設定して既定ブランチに反映します。[受付の URL の登録](../README.md#4-受付を-deploy-する) · [GitHub の画面での操作](../README.md#5-作業のリポジトリを用意するgithub-の画面)
+5. **人に頼む**。デプロイ先を確認して `spin-slackbot cloud deploy` を実行します。表示された受付 URL を Slack の Request URL と GitHub の webhook に登録します。作業用リポジトリに Claude の GitHub アプリをインストールし、[workflow の雛形](../cloud/workflow/slackbot.yml)を `.github/workflows/slackbot.yml` に配置します。利用者の GitHub ユーザー名を設定し、Actions secret を接続の方法に合わせて登録してから、既定ブランチに反映します。
+
+   - `auth` を指定しない場合: `claude setup-token` で発行したトークンを `CLAUDE_CODE_OAUTH_TOKEN` に登録します。
+   - API 接続モード（`auth: api_key`）の場合: Anthropic の API キーを `ANTHROPIC_API_KEY` に登録し、workflow の `claude_code_oauth_token` の行を、雛形のコメントにある `anthropic_api_key` の行に置き換えます。`CLAUDE_CODE_OAUTH_TOKEN` は登録しません。
+
+   [受付の URL の登録](../README.md#4-受付を-deploy-する) · [GitHub の画面での操作](../README.md#5-作業のリポジトリを用意するgithub-の画面)

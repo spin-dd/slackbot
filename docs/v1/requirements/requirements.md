@@ -213,7 +213,7 @@
 - 作業の時間の上限は workflow に書き（雛形は 30 分）、超えて止まったら、スレッドと課題の両方に打ち切ったことを書く（Q-R-021）。
 - 同じ課題の作業が動いているあいだに来た続きの依頼は受け付けず、作業が動いていることと、終わってから依頼し直すことをスレッドに返す（Q-S-058。Q-R-022 の順番待ちを変えた）。
 - 別の課題の作業は並べて動かす（Q-R-022）。
-- Claude Code のログインには `claude setup-token` のトークン（`CLAUDE_CODE_OAUTH_TOKEN`）を使い、作業のリポジトリの secrets に置く（Issue #2）。
+- Claude Code のログインには `claude setup-token` のトークン（`CLAUDE_CODE_OAUTH_TOKEN`）を使い、作業のリポジトリの secrets に置く（Issue #2）。API 接続モードでは、代わりに Anthropic の API キー（`ANTHROPIC_API_KEY`）を置く（Q-R-061）。
 
 **設定は PC の形と同じ形で書き、`spin-slackbot` のコマンドで載せる**
 
