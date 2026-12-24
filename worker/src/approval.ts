@@ -78,7 +78,8 @@ export function parseApproval(text: string): string | undefined {
 
 /** 承認の書き間違い（番号が無い・番号の形が違う）か。続きの依頼として扱わず、番号の書き方を返す。 */
 export function isMalformedApproval(text: string): boolean {
-  return parseApproval(text) === undefined && /^\s*承認\s*(します|する)?\s*[0-9a-z]*\s*(します|する)?[\s。.]*$/i.test(text.normalize("NFKC"));
+  const compact = text.normalize("NFKC").replace(/\s+/g, "");
+  return parseApproval(text) === undefined && /^承認(します|する)?[0-9a-z]*(します|する)?[。.]*$/i.test(compact);
 }
 
 function newCode(): string {

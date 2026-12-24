@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ApprovalDesk, operationsText, parseApproval, PROPOSAL_LIMIT, PROPOSAL_MARK, readProposal, type Operation } from "../../worker/src/approval.js";
+import { ApprovalDesk, isMalformedApproval, operationsText, parseApproval, PROPOSAL_LIMIT, PROPOSAL_MARK, readProposal, type Operation } from "../../worker/src/approval.js";
 import { isRoutineResult, readCreatedComment } from "../../worker/src/routine-result.js";
 import { FakeClock, FakeStateStorage } from "./fakes.js";
 
@@ -73,6 +73,12 @@ test("承認: 「承認 <番号>」だけを承認とし、条件や質問の付
   assert.equal(parseApproval(" 承認 0a1b2c。"), "0a1b2c");
   assert.equal(parseApproval("承認　０Ａ１Ｂ２Ｃ"), "0a1b2c");
   for (const text of ["承認", "OK", "承認 0a1b2c ただし金額は直して", "承認 0a1b2c でいい？", "承認しない 0a1b2c"]) assert.equal(parseApproval(text), undefined, text);
+});
+
+test("承認: 空白が長く続く文でも、書き間違いの判定がすぐに終わる", () => {
+  const started = performance.now();
+  assert.equal(isMalformedApproval(`承認${" ".repeat(300)}!`), false);
+  assert.ok(performance.now() - started < 100);
 });
 
 test("承認: 承認できる人が提示中の番号を返したときだけ、提示した本文を 1 回だけ渡す", async () => {
