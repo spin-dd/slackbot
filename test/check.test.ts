@@ -992,3 +992,12 @@ test("C4-51: check --cloud で wrangler が無いか版が古ければ、wrangle
     assert.match(line(r, "wrangler")!.text, /npm install -g --engine-strict wrangler/);
   }
 });
+
+test("C4-53: 許可リストが * で Routines のチャンネルがあれば、全員の許可を名指して直し方を添え、0 以外で終わる", async (t) => {
+  const routineEnv = ["REFERENCE", "WRITE"].map((name) => `ROUTINE_${name}_URL=https://api.anthropic.com/v1/claude_code/routines/trig_${name}/fire\nROUTINE_${name}_TOKEN=test-routine-token\n`).join("");
+  const channels = `auth: api_key\n${CLOUD_CHANNELS.replace("U0123456789", '"*"')}    routine_approvers: []\n`;
+  const r = await check(tempHome(t, cloudFiles(CLOUD_ENV_OK + routineEnv, channels)), newWorld(), ["check", "--cloud", "--offline"]);
+  assert.notEqual(r.code, 0);
+  assert.deepEqual(errorItems(r), ["全員の許可"]);
+  assert.match(line(r, "全員の許可")!.text, /Routines で起動する.*routine_approvers を消す/);
+});

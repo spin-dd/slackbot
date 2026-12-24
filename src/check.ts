@@ -602,6 +602,9 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
       fixes.push(fix);
     };
     require(apiAuth, `${names.channels} に auth: ${API_AUTH} が無い`, `auth: ${API_AUTH} を書く`);
+    for (const c of chList ?? []) {
+      require(c.routineApprovers === undefined, `${label(c)} が、保存した人の契約とコネクタで動く Routines で起動する`, `${label(c)} の routine_approvers を消す`);
+    }
     if (form === "pc") {
       for (const c of chList ?? []) {
         const mode = str(c.mode);

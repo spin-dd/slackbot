@@ -263,7 +263,7 @@ PC の形とは別のアプリ（別の名前の bot）にする。
 GitHub Actions の代わりに claude.ai の Routines で作業を起動すると、自分の claude.ai に接続したコネクタ（freee・Gmail など）を Slack の依頼で使用できる。
 選択はチャンネルごとで、設定しないチャンネルは今までどおり GitHub Actions で起動する。
 
-- 依頼できるのは、許可リストの人である。セッションは Routine を保存した人の契約とコネクタの権限で動くため、許可リストの人は、その人が参照できる内容を bot 経由で参照できる。
+- 依頼できるのは、許可リストの人である。許可リストの `"*"` とは併用できない。セッションは Routine を保存した人の契約とコネクタの権限で動くため、許可リストの人は、その人が参照できる内容を bot 経由で参照できる。
 - 個人向けの[規約](https://www.anthropic.com/legal/consumer-terms)は、アカウントをほかの人に利用させることを禁じている。複数の人で使用する前に、自分の契約の規約を確認する（bot は契約の種類と人数を確認しない）。
 - 参照は依頼ごとに実行する。登録・更新・削除・送信は、bot が Slack に全文を表示し、`routine_approvers` の人が番号を付けて承認した操作だけを実行する。
 - Routines の API は experimental である。起動の回数には、Routine ごとに 1 時間 30 回の上限がある。
@@ -347,6 +347,7 @@ channels:
 3. すべてのチャンネルの `claude_args` に、`bypassPermissions` でない権限モードがある（PC の形）。
 4. すべてのチャンネルの `claude_args` に `--max-budget-usd`（1 件の依頼の費用の上限）がある（PC の形）。
 5. Slack のアプリに `users:read` の権限がある。
+6. Routines で起動するチャンネル（`routine_approvers` を書いたチャンネル）が無い（クラウドの形）。Routines は API キーではなく、保存した人の契約とコネクタで動くため。
 
 クラウドの形の権限モードと費用の上限は workflow に書くので、bot は確かめない。雛形の `claude_args` に `--max-budget-usd` を足す。
 
