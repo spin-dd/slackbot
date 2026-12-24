@@ -65,6 +65,7 @@ function newWorld(): World {
     ghDown: false,
     missing: new Set(),
     versionFails: new Set(),
+    wranglerVersion: "4.74.0",
     nodeVersion: "22.12.0",
     usersRead: true,
     created: 0,
@@ -991,5 +992,18 @@ test("C4-50: max_parallel の値が空なら、書いていないものとして
   for (const value of ["", '""', '" "']) {
     const r = await check(tempHome(t, pcFiles(undefined, `max_parallel: ${value}\n${PC_CHANNELS}`)), newWorld(), ["check", "--offline"]);
     assert.equal(r.code, 0, r.stdout);
+  }
+});
+
+test("C4-51: check --cloud で wrangler が無いか版が古ければ、wrangler を名指して直し方を添え、0 以外で終わる", async (t) => {
+  const missing = newWorld();
+  missing.missing.add("wrangler");
+  const old = newWorld();
+  old.wranglerVersion = "4.73.9";
+  for (const world of [missing, old]) {
+    const r = await check(tempHome(t, cloudFiles()), world, ["check", "--cloud"]);
+    assert.notEqual(r.code, 0);
+    assert.deepEqual(errorItems(r), ["wrangler"]);
+    assert.match(line(r, "wrangler")!.text, /npm install -g --engine-strict wrangler/);
   }
 });

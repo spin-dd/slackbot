@@ -20,6 +20,15 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 - Slack につながらないとは、通信が切れている・Slack が応えないことで、トークンを Slack が拒んだ（設定の誤り）ときは、つながらない値でない（Q-S-033）。
 - 既にあるファイルを残して正常に終わったときは 0 である（C1）。
 
+### Windows のコマンド
+
+**Windows では、npm で入れたコマンド（`wrangler.cmd`・`claude.cmd` など）も、shell を通さずに起動する**
+
+- `PATH` の順に探し、`.exe` が先にあればそれを、npm が作った `.cmd` が先にあれば中の実行するファイル（`.js` は bot を動かしている Node.js で、`.exe` は直に）を起動する。
+- `PATH` で見つけたファイルは絶対パスで起動し、子の作業ディレクトリにある同名のファイルに替えない。`PATH` の相対パスは bot の作業ディレクトリから解決する。
+- 空白・引用符・記号・改行を含む引数とパスは、書き換えずに渡す。
+- `.cmd` から実行するファイルが分からないときは、`PATH` の続きを探し、ほかに起動できるものが無ければ、そのコマンドが無いものとして扱う。
+
 ### 設定の検査の項目
 
 **設定の検査は次の表の項目で行い、C2・C5 は「起動の検査」の項目で、C4 は表の全部の項目で確かめる**
@@ -375,6 +384,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 - コマンドの名前は `spin-slackbot check` である（Q-S-008）。
 - `spin-slackbot check` は PC の形の設定を、`spin-slackbot check --cloud` はクラウドの形の設定を確かめる（Q-R-023・Q-S-018）。
 - 確かめる項目は、「共通」の「設定の検査の項目」の表の全部（その形に当たるもの）である（Q-R-010）。
+- クラウドの形では、Wrangler があり版が 4.74.0 以上かも、`--offline` の有無に依らず確かめる（見方は下の「オフライン診断」と同じ）。`cloud deploy` の前に分かるようにするためである。
 - 項目ごとに、通ったか・誤りか・直し方を 1 行ずつ出す。
 - 誤りの項目には、その欄が何か（用語の説明）と、Slack の画面のどこで値を取るかを添える（要求「設定のわかりやすさ」）。
 - 全部が通れば 0 で、1 つでも誤りか届かなかった項目があれば 0 以外で終わる。
@@ -519,6 +529,8 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | C4-48 | `channels.yml` の `auth` の値が空 | `spin-slackbot check` | 書いていないものとして 0 で終わる | 共通「設定の検査の項目」・C4 境界値 |
 | C4-49 | `max_parallel` が 1 以上の整数でない | `spin-slackbot check --offline` | 同時に動かす数を名指して 0 以外で終わる | Q-R-063 |
 | C4-50 | `max_parallel` の値が空 | `spin-slackbot check --offline` | 書いていないものとして 0 で終わる | 共通「設定の検査の項目」 |
+| C4-51 | クラウドの形・Wrangler が無いか版が 4.73.9・ほかは正しい | `spin-slackbot check --cloud` | Wrangler を誤りとして名指し、直し方を添えて 0 以外で終わる | C4 入出力 |
+| C4-52 | Windows・npm で入れた `claude`（`claude.cmd`） | `claude --version` を走らせる確かめ | `claude` を起動でき、`claude` が無いとしない | 共通「Windows のコマンド」 |
 
 ## C5 spin-slackbot cloud deploy
 
@@ -645,6 +657,11 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | C5-25 | クラウドの形の設定が正しい | `spin-slackbot cloud deploy` で `wrangler deploy` を呼ぶ時点の、秘密を書いた一時のフォルダとファイルを見る | フォルダは OS の一時の置き場所の下にあり、cwd・作業のリポジトリ・入れた先のフォルダの下に無く、フォルダもファイルも持ち主のほかは読めない | C5 入出力 |
 | C5-26 | クラウドの形の設定が正しい・`wrangler --version` の出力が `4.73.9 (update available 4.80.0)` | `spin-slackbot cloud deploy` | 最初の番号 4.73.9 を読み、版が古いと知らせ、`wrangler deploy` を呼ばずに、何も載せずに止まったと知らせて 0 以外で終わる | C5 エラー・C5 境界の細部 |
 | C5-27 | クラウドの形の設定が正しい・`denied_users` がある | `spin-slackbot cloud deploy` | 拒否リストが許可リストと一緒に受付に載る | Q-R-060 |
+| C5-29 | Windows・npm で入れた `wrangler`（`wrangler.cmd`）・npm の置き場所と設定のパスに空白がある・クラウドの形の設定が正しい | `spin-slackbot cloud deploy` | `wrangler` を起動して受付を deploy し、0 で終わる | 共通「Windows のコマンド」 |
+| C5-30 | Windows・npm で入れた `wrangler`（`wrangler.cmd`） | 空白・引用符・記号・改行を含む引数で走らせる | 引数がそのまま届き、`wrangler` の終了コードを受け取る | 共通「Windows のコマンド」 |
+| C5-31 | Windows・npm で入れた本物の `wrangler` 4.74.0 | 配る受付のソースと作った設定で、Cloudflare に接続しない dry-run を走らせる | 0 で終わる | 共通「Windows のコマンド」 |
+| C5-32 | Windows・`PATH` のフォルダ（絶対パス・相対パス）に `claude.exe` がある | `claude` を起動する形を決める | 見つけた `claude.exe` の絶対パスを使う | 共通「Windows のコマンド」 |
+| C5-33 | Windows・npm の置き場所を `PATH` に相対パスで足した・npm で入れた `wrangler`（`wrangler.cmd`） | 別の作業ディレクトリを指定して `wrangler --version` を走らせる | `wrangler` を起動し、0 で終わる | 共通「Windows のコマンド」 |
 
 ## C6 spin-slackbot update
 
