@@ -1,6 +1,7 @@
 // 本物のプロセスの口（src/real.ts の createRealProcessRunner）のテスト。
 // 外の世界（Slack・gh・claude）には繋がない。走らせる子は、このテストを走らせている node だけ。
 import assert from "node:assert/strict";
+import { win32 } from "node:path";
 import { test } from "node:test";
 import { createClaude, type ProcessRunner } from "../src/deps.js";
 import { createRealProcessRunner, createRealProcessTable, resolveWindowsCommand } from "../src/real.js";
@@ -106,6 +107,14 @@ test("C6-8: Windows で npm は npm.cmd を直に起こさず、node で npm-cli
   assert.equal(resolveWindowsCommand("npm", args, node, () => false, {}), undefined);
   // npm 以外（gh・claude・git など）はそのまま
   assert.deepEqual(resolveWindowsCommand("gh", ["auth", "status"], node, () => false, {}), { command: "gh", args: ["auth", "status"] });
+});
+
+test("C5-32: Windows で PATH から見つけた .exe は、子の作業ディレクトリの同名のファイルに替わらないよう、絶対パスで起動する", () => {
+  const node = "C:\\Program Files\\nodejs\\node.exe";
+  const absolute = resolveWindowsCommand("claude", ["--version"], node, (p) => p === "C:\\tools\\claude.exe", { Path: "C:\\other;C:\\tools" });
+  assert.deepEqual(absolute, { command: "C:\\tools\\claude.exe", args: ["--version"] });
+  const relative = resolveWindowsCommand("claude", [], node, (p) => p.endsWith("\\tools\\claude.exe"), { Path: "tools" });
+  assert.ok(relative !== undefined && win32.isAbsolute(relative.command), relative?.command);
 });
 
 test("C6-8: Windows で npm を起こせないとき、本物の口は ENOENT で投げる（update が npm を確かめるよう知らせる）", { skip: process.platform === "win32" }, async () => {

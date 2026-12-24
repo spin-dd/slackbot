@@ -1,6 +1,6 @@
 // 本物の口。テストでは作れない（SLACKBOT_NO_REAL=1 のとき作ると投げる）。
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { win32 } from "node:path";
 import {
   createClaude,
@@ -53,22 +53,15 @@ export function createRealProcessRunner(
       return new Promise<RunResult>((resolve, reject) => {
         const windowsJob = platform === "win32" && options.processGroup === true;
         const environment = childEnv(options.unsetEnv);
-        // Windows の npm は npm.cmd（バッチ）で、shell: false の spawn では起こせない。node で npm-cli.js を直に動かす。見つからなければ起こせないものとして投げる。
-        let program = command;
-        let programArgs: readonly string[] = args;
-        if (platform === "win32" && !windowsJob) {
-          const resolved = resolveWindowsCommand(command, args, process.execPath, existsSync, env);
-          if (resolved === undefined) {
-            reject(Object.assign(new Error(`${command} を起動できない（Windows では ${command}.cmd を shell なしで起こせず、npm-cli.js も見つからない）`), { code: "ENOENT" }));
-            return;
-          }
-          program = resolved.command;
-          programArgs = resolved.args;
+        const resolved = platform === "win32" ? resolveWindowsCommand(command, args, process.execPath, existsSync, env) : { command, args };
+        if (resolved === undefined) {
+          reject(Object.assign(new Error(`${command} を起動できない（Windows では ${command}.cmd を shell なしで起こせず、中の実行するファイルも見つからない）`), { code: "ENOENT" }));
+          return;
         }
-        const child = spawn(windowsJob ? WINDOWS_POWERSHELL : program, windowsJob ? windowsJobArgs : [...programArgs], {
+        const child = spawn(windowsJob ? WINDOWS_POWERSHELL : resolved.command, windowsJob ? windowsJobArgs : [...resolved.args], {
           cwd: options.cwd,
           env: windowsJob
-            ? { ...(environment ?? process.env), [WINDOWS_JOB_REQUEST]: windowsJobRequest(command, args) }
+            ? { ...(environment ?? process.env), [WINDOWS_JOB_REQUEST]: windowsJobRequest(resolved.command, resolved.args) }
             : environment,
           shell: false,
           stdio: ["pipe", "pipe", "pipe"],
@@ -107,10 +100,14 @@ export function createRealProcessRunner(
   };
 }
 
+/** npm・pnpm・yarn が作る .cmd の、実行するファイルを起こす部分（`"%dp0%\\…\\wrangler.js" %*`）。 */
+const CMD_SHIM_TARGET = /"%(?:~dp0|dp0%)\\?([^"%]+\.(?:exe|[cm]?js))"\s+%\*/i;
+
 /**
- * Windows で起こすコマンドを決める。npm だけは npm.cmd（バッチ）なので shell なしでは起こせず、node で npm-cli.js を動かす形に直す:
- * 環境変数 npm_execpath（npm の下で動いているとき）か、node.exe の隣の node_modules\npm\bin\npm-cli.js。見つからなければ undefined。
- * npm 以外はそのまま返す（gh・claude・git などは .exe）。
+ * Windows で起こすコマンドを決める。npm で入れたコマンドは .cmd（バッチ）で、shell なしでは起こせない。
+ * npm は、node で npm-cli.js を動かす形に直す: 環境変数 npm_execpath（npm の下で動いているとき）か、node.exe の隣の node_modules\npm\bin\npm-cli.js。
+ * ほかは PATH の順に探し、.exe が先にあればその絶対パスを返し、.cmd が先にあれば中の実行するファイルを直に動かす形に直す（cmd.exe を通さないので、引数の記号・改行が変わらない）。
+ * 起こせる形に直せなければ undefined。
  */
 export function resolveWindowsCommand(
   command: string,
@@ -119,12 +116,30 @@ export function resolveWindowsCommand(
   exists: (path: string) => boolean,
   env: Env = process.env,
 ): { command: string; args: readonly string[] } | undefined {
-  if (command !== "npm") return { command, args };
-  const candidates = [env.npm_execpath, win32.join(win32.dirname(nodePath), "node_modules", "npm", "bin", "npm-cli.js")];
-  for (const cli of candidates) {
-    if (cli !== undefined && cli.toLowerCase().endsWith(".js") && exists(cli)) return { command: nodePath, args: [cli, ...args] };
+  if (command === "npm") {
+    const candidates = [env.npm_execpath, win32.join(win32.dirname(nodePath), "node_modules", "npm", "bin", "npm-cli.js")];
+    const cli = candidates.find((path) => path !== undefined && path.toLowerCase().endsWith(".js") && exists(path));
+    return cli === undefined ? undefined : { command: nodePath, args: [cli, ...args] };
   }
-  return undefined;
+  if (win32.basename(command) !== command || win32.extname(command) !== "") return { command, args };
+  const path = Object.entries(env).find(([name]) => name.toUpperCase() === "PATH")?.[1] ?? "";
+  let unusable = false;
+  for (const entry of path.split(";")) {
+    const cleaned = entry.replaceAll('"', "").trim();
+    if (cleaned === "") continue;
+    const dir = win32.resolve(cleaned);
+    const exe = win32.join(dir, `${command}.exe`);
+    if (exists(exe)) return { command: exe, args };
+    const shim = win32.join(dir, `${command}.cmd`);
+    if (!exists(shim)) continue;
+    const relative = CMD_SHIM_TARGET.exec(readFileSync(shim, "utf8"))?.[1];
+    const target = relative === undefined ? undefined : win32.join(dir, relative);
+    if (target !== undefined && exists(target)) {
+      return target.toLowerCase().endsWith(".exe") ? { command: target, args } : { command: nodePath, args: [target, ...args] };
+    }
+    unusable = true;
+  }
+  return unusable ? undefined : { command, args };
 }
 
 /** 子に渡す環境。外す変数が無ければ undefined（親の環境をそのまま渡す）。 */
