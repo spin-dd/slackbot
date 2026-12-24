@@ -87,11 +87,11 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 
 ### Routines の設定の検査
 
-クラウドの形の `channels.yml` に `routine_owner` を書いたチャンネルがあるときだけ、次の 2 項目を確かめる（Q-R-070）。
+クラウドの形の `channels.yml` に `routine_approvers` を書いたチャンネルがあるときだけ、次の 2 項目を確かめる（Q-R-070）。
 
-- `Routines の設定`（起動の検査 ○・オフライン診断 ○）: `routine_owner` が空でなく `allowed_users` にある。Routines のチャンネルの作業のリポジトリが 1 つで、GitHub Actions のチャンネルと同じでない。`.env` の `ROUTINE_REFERENCE_URL`・`ROUTINE_WRITE_URL` が別々の Routine の起動の URL で、`ROUTINE_REFERENCE_TOKEN`・`ROUTINE_WRITE_TOKEN` が空でない。PC の形に `routine_owner` を書いたら誤りにする。
+- `Routines の設定`（起動の検査 ○・オフライン診断 ○）: `routine_approvers` がメンバー ID の並び（空の並びは可）で、どれも `allowed_users` にある。Routines のチャンネルの作業のリポジトリが 1 つで、GitHub Actions のチャンネルと同じでない。`.env` の `ROUTINE_REFERENCE_URL`・`ROUTINE_WRITE_URL` が別々の Routine の起動の URL で、`ROUTINE_REFERENCE_TOKEN`・`ROUTINE_WRITE_TOKEN` が空でない。PC の形に `routine_approvers` を書いたら誤りにする。
 - `Routines のリポジトリ`（起動の検査 ○・オフライン診断 ×）: 作業のリポジトリが非公開である。確かめられなければ `届かなかった` にする。
-- `spin-slackbot cloud deploy` は、`routine_owner` を受付の設定に、4 つの `ROUTINE_` の欄を秘密に載せる。Routines のチャンネルが無ければ載せない。
+- `spin-slackbot cloud deploy` は、`routine_approvers` を受付の設定に、4 つの `ROUTINE_` の欄を秘密に載せる。Routines のチャンネルが無ければ載せない。
 
 ## C1 spin-slackbot init
 

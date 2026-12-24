@@ -88,15 +88,11 @@ function newCode(): string {
 /** スレッドごとに 1 件の登録案を保存し、承認できる人の 1 回の承認で取り出す。 */
 export class ApprovalDesk {
   private chain: Promise<unknown> = Promise.resolve();
-  private readonly approvers: ReadonlySet<string>;
 
   constructor(
     private readonly storage: StateStorage,
     private readonly clock: Clock,
-    approvers: readonly string[],
-  ) {
-    this.approvers = new Set(approvers.map((id) => id.toLowerCase()));
-  }
+  ) {}
 
   private serial<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.chain.then(fn);
@@ -104,10 +100,9 @@ export class ApprovalDesk {
     return run;
   }
 
-  /** 登録案を保存して承認の番号を返す。前の案は無効になる。承認できる人がいなければ undefined。 */
-  propose(thread: string, operations: Operation[]): Promise<string | undefined> {
+  /** 登録案を保存して承認の番号を返す。前の案は無効になる。 */
+  propose(thread: string, operations: Operation[]): Promise<string> {
     return this.serial(async () => {
-      if (this.approvers.size === 0) return undefined;
       const key = PENDING_PREFIX + thread;
       const previous = await this.storage.get<PendingProposal>(key);
       let code = newCode();
@@ -125,9 +120,9 @@ export class ApprovalDesk {
   }
 
   /** 承認する。案は取り出す前に消し、2 回目の承認では渡さない。 */
-  approve(thread: string, user: string, code: string): Promise<ApprovalResult> {
+  approve(thread: string, user: string, code: string, approvers: readonly string[]): Promise<ApprovalResult> {
     return this.serial(async () => {
-      if (!this.approvers.has(user.toLowerCase())) return { kind: "not-approver" };
+      if (!approvers.some((id) => id.toLowerCase() === user.toLowerCase())) return { kind: "not-approver" };
       const key = PENDING_PREFIX + thread;
       const pending = await this.storage.get<PendingProposal>(key);
       if (pending === undefined || pending.code !== code) return { kind: "not-current" };

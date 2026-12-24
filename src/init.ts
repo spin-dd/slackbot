@@ -56,8 +56,8 @@ channels:
   - id:
     # 作業のリポジトリ: チャンネルに対応する GitHub のリポジトリを owner/name の形で書く（例: octo-org/octo-repo）
     repo:
-    # Routines で起動するなら、次の行の # を消して、Routine を保存した本人のメンバー ID を書く（書かなければ GitHub Actions で起動する）
-    # routine_owner: U0123456789
+    # Routines で起動するなら、次の行の # を消して、登録案を承認できる人のメンバー ID の並びを書く（書かなければ GitHub Actions で起動する）
+    # routine_approvers: [U0123456789]
 `,
   },
 };

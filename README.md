@@ -253,8 +253,9 @@ PC の形とは別のアプリ（別の名前の bot）にする。
 GitHub Actions の代わりに claude.ai の Routines で作業を起動すると、自分の claude.ai に接続したコネクタ（freee・Gmail など）を Slack の依頼で使用できる。
 選択はチャンネルごとで、設定しないチャンネルは今までどおり GitHub Actions で起動する。
 
-- 依頼と承認ができるのは、Routine を保存した本人だけである。個人のアカウントを、ほかの人の依頼に使用しない。
-- 参照は依頼ごとに実行する。登録・更新・削除・送信は、bot が Slack に全文を表示し、本人が番号を付けて承認した操作だけを実行する。
+- 依頼できるのは、許可リストの人である。セッションは Routine を保存した人の契約とコネクタの権限で動くため、許可リストの人は、その人が参照できる内容を bot 経由で参照できる。
+- 個人向けの[規約](https://www.anthropic.com/legal/consumer-terms)は、アカウントをほかの人に利用させることを禁じている。複数の人で使用する前に、自分の契約の規約を確認する（bot は契約の種類と人数を確認しない）。
+- 参照は依頼ごとに実行する。登録・更新・削除・送信は、bot が Slack に全文を表示し、`routine_approvers` の人が番号を付けて承認した操作だけを実行する。
 - Routines の API は experimental である。起動の回数には、Routine ごとに 1 時間 30 回の上限がある。
 
 準備:
@@ -267,7 +268,7 @@ GitHub Actions の代わりに claude.ai の Routines で作業を起動する�
    - 書き込み用: 指示文に [`cloud/routine/write.md`](cloud/routine/write.md) を貼り付ける。
    - コネクタは、使用するものだけを残す。
 5. それぞれの Routine に API の trigger を追加し、URL とトークンを `~/.config/slackbot/cloud/.env` の `ROUTINE_` で始まる 4 つの欄に書く。
-6. `channels.yml` の対象のチャンネルに、`repo` と、自分の Slack のメンバー ID を書いた `routine_owner` を書く。
+6. `channels.yml` の対象のチャンネルに、`repo` と `routine_approvers`（登録案を承認できる人の Slack のメンバー ID の並び。例: `[U0123456789]`）を書く。承認できる人は `allowed_users` にも書く。登録を許可しないなら `[]` と書く。
 7. 上の 3 の GitHub のトークンの対象と、5 の webhook を、このリポジトリに設定する。webhook のイベントは「Issue comments」（`issue_comment`）を選ぶ。
 8. `spin-slackbot check --cloud` を実行し、`spin-slackbot cloud deploy` で受付に反映する。
 

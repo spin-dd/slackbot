@@ -928,7 +928,7 @@ test("C5: wrangler の版と URL の読み方", () => {
   assert.equal(findWorkerUrl("https://example.com/"), undefined);
 });
 
-test("G6-11: Routines のチャンネルがあるときだけ、本人の ID を設定に、起動の URL とトークンを秘密に載せる", async (t) => {
+test("G6-11: Routines のチャンネルがあるときだけ、承認できる人を設定に、起動の URL とトークンを秘密に載せる", async (t) => {
   assert.deepEqual([...DEPLOY_ROUTINE_NAMES].sort(), [...ROUTINE_ENV_NAMES].sort());
   const routine = {
     ROUTINE_REFERENCE_URL: "https://api.anthropic.com/v1/claude_code/routines/trig_a/fire",
@@ -937,16 +937,16 @@ test("G6-11: Routines のチャンネルがあるときだけ、本人の ID を
     ROUTINE_WRITE_TOKEN: "routine-token-b",
   };
   const env = CLOUD_ENV + Object.entries(routine).map(([k, v]) => `${k}=${v}\n`).join("");
-  for (const [owner, isPrivate, deployed] of [["U0123456789", true, true], ["U0123456789", false, false], ["U0NOTALLOWED", true, false], ["", true, false]] as const) {
+  for (const [approvers, isPrivate, deployed] of [["[U0123456789]", true, true], ["[]", true, true], ["[U0123456789]", false, false], ["[U0NOTALLOWED]", true, false], ["U0123456789", true, false], ["", true, false]] as const) {
     const world = newWorld();
     world.repoPrivate = isPrivate;
-    const home = tempHome(t, { "cloud/.env": env, "cloud/channels.yml": `${CLOUD_CHANNELS}    routine_owner: ${owner}\n` });
+    const home = tempHome(t, { "cloud/.env": env, "cloud/channels.yml": `${CLOUD_CHANNELS}    routine_approvers: ${approvers}\n` });
     const r = await deploy(t, home, world);
-    assert.equal(world.deployed.length, deployed ? 1 : 0, `${owner} ${isPrivate}\n${r.stderr}`);
+    assert.equal(world.deployed.length, deployed ? 1 : 0, `${approvers} ${isPrivate}\n${r.stderr}`);
     assert.doesNotMatch(r.stdout + r.stderr, /routine-token/);
     if (!deployed) continue;
     assert.deepEqual(JSON.parse(world.deployed[0]!.secretsText), { ...SECRETS, ...routine });
     assert.doesNotMatch(world.deployed[0]!.configText, /routine-token|trig_/);
-    assert.match(world.deployed[0]!.configText, /routine_owner/);
+    assert.match(world.deployed[0]!.configText, /routine_approvers/);
   }
 });

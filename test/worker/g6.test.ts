@@ -4,7 +4,7 @@ import type { Routines, RoutineFireResult } from "../../worker/src/routine.js";
 import { CHANNEL, comments, deliver, githubRequest, issueCreates, mentionPayload, posts, REPO, requestRecord, setup as baseSetup, slackRequest, START, USER, type Setup } from "./g1-helpers.js";
 
 const OTHER = "U0OTHERUSER";
-const SETTINGS = JSON.stringify({ allowed_users: [USER, OTHER], channels: [{ id: CHANNEL, repo: REPO, routine_owner: USER }] });
+const SETTINGS = JSON.stringify({ allowed_users: [USER, OTHER], channels: [{ id: CHANNEL, repo: REPO, routine_approvers: [USER] }] });
 const ROOT = "1700000000.000100";
 const STARTED: RoutineFireResult = { kind: "started", sessionId: "session_test01", sessionUrl: "https://claude.ai/code/test01" };
 const DEAL = { tool: "mcp__accounting__post", input: { path: "/deals", body: { amount: 1100 } } };
@@ -14,8 +14,8 @@ interface Fired {
   request: { mode: string; marker: string; repo: string; issue: number; request?: string; operations?: unknown };
 }
 
-function setup(result: RoutineFireResult = STARTED): { s: Setup; fired: Fired[] } {
-  const s = baseSetup({ settings: SETTINGS });
+function setup(result: RoutineFireResult = STARTED, settings = SETTINGS): { s: Setup; fired: Fired[] } {
+  const s = baseSetup({ settings });
   const fired: Fired[] = [];
   const api = (routine: Fired["routine"]) => ({
     async fire(text: string) {
@@ -68,10 +68,12 @@ test("G6-1: Routines のチャンネルで依頼すると、課題を立てて�
   assert.equal((await requestRecord(s)).state, "作業中");
 });
 
-test("G6-2: Routine を保存した本人でない人の依頼には、許可リストにあっても反応しない", async () => {
+test("G6-2: 許可リストの人なら、承認できる人でなくても依頼でき、許可リストに無い人には反応しない", async () => {
   const { s, fired } = setup();
   await mention(s, { user: OTHER });
-  assert.equal(issueCreates(s).length + posts(s).length + fired.length, 0);
+  assert.deepEqual(fired.map((f) => f.routine), ["reference"]);
+  await mention(s, { user: "U0STRANGER", ts: "1700000001.000100" });
+  assert.equal(issueCreates(s).length, 1);
 });
 
 test("G6-3: 依頼の印を含む新しいコメントで、結果の要約をスレッドに 1 回返す", async () => {
@@ -137,7 +139,10 @@ test("G6-7: 番号の違う承認・番号の無い承認・ほかの人の承�
   await reply(s, "承認します", "1700000101.000100");
   assert.match(lastPost(s), /番号/);
   await mention(s, { user: OTHER, text: `<@UBOT0001> 承認 ${code}`, ts: "1700000102.000100", thread_ts: ROOT });
+  assert.match(lastPost(s), /承認できる人に設定されていません/);
   assert.equal(fired.length, 1);
+  await reply(s, `承認 ${code}`, "1700000103.000100");
+  assert.equal(fired.at(-1)!.routine, "write", "ほかの人の承認で番号を無効にしない");
 });
 
 test("G6-8: 登録案の後に続きの依頼をすると、前の案は承認できない", async () => {
@@ -162,4 +167,12 @@ test("G6-10: 書き込みの結果を確認できなければ、登録先の確�
   s.deps.clock.advance(3_602_000);
   await s.receptionist.patrol({ scheduledTime: START.getTime(), cron: "*/5 * * * *" });
   assert.match(lastPost(s), /登録が完了したか確認できませんでした/);
+});
+
+test("G6-12: 承認できる人を空にしたチャンネルでは、登録案に番号を付けない", async () => {
+  const { s, fired } = setup(STARTED, SETTINGS.replace(`["${USER}"]}]`, "[]}]"));
+  await mention(s);
+  await result(s, proposal(fired[0]!.request.marker));
+  assert.match(lastPost(s), /承認できる人が設定されていない/);
+  assert.doesNotMatch(lastPost(s), /承認 [0-9a-f]{6}/);
 });

@@ -33,10 +33,12 @@ test("Routine の結果: 課題と依頼の印がそろったコメントだけ�
 const OPERATIONS: Operation[] = [{ tool: "mcp__accounting__post", input: { path: "/deals", body: { amount: 1100 } } }];
 const proposalComment = (json: string) => `調査しました。\n\n${PROPOSAL_MARK}\n\n\`\`\`json\n${json}\n\`\`\`\n\n### 結果の要約\n- 登録案を作成\n\n${MARKER}`;
 
-function desk(approvers: readonly string[] = ["U0OWNER"]) {
+const APPROVERS = ["U0OWNER"];
+
+function desk() {
   const storage = new FakeStateStorage();
   const clock = new FakeClock(new Date("2026-01-01T00:00:00Z"));
-  return { desk: new ApprovalDesk(storage, clock, approvers), clock };
+  return { desk: new ApprovalDesk(storage, clock), clock };
 }
 
 test("承認: 結果のコメントから登録案の操作を取り出し、形の違うもの・多すぎるもの・長すぎるものは承認の対象にしない", () => {
@@ -76,10 +78,10 @@ test("承認: 「承認 <番号>」だけを承認とし、条件や質問の付
 test("承認: 承認できる人が提示中の番号を返したときだけ、提示した本文を 1 回だけ渡す", async () => {
   const { desk: d } = desk();
   const code = await d.propose("C1:1.0", OPERATIONS);
-  assert.deepEqual(await d.approve("C1:1.0", "U0OTHER", code!), { kind: "not-approver" });
-  assert.deepEqual(await d.approve("C1:1.0", "U0OWNER", "ffffff"), { kind: "not-current" });
-  assert.deepEqual(await d.approve("C1:2.0", "U0OWNER", code!), { kind: "not-current" }, "別のスレッド");
-  const results = await Promise.all([d.approve("C1:1.0", "u0owner", code!), d.approve("C1:1.0", "U0OWNER", code!)]);
+  assert.deepEqual(await d.approve("C1:1.0", "U0OTHER", code!, APPROVERS), { kind: "not-approver" });
+  assert.deepEqual(await d.approve("C1:1.0", "U0OWNER", "ffffff", APPROVERS), { kind: "not-current" });
+  assert.deepEqual(await d.approve("C1:2.0", "U0OWNER", code!, APPROVERS), { kind: "not-current" }, "別のスレッド");
+  const results = await Promise.all([d.approve("C1:1.0", "u0owner", code!, APPROVERS), d.approve("C1:1.0", "U0OWNER", code!, APPROVERS)]);
   assert.deepEqual(results, [{ kind: "approved", operations: OPERATIONS }, { kind: "not-current" }]);
 });
 
@@ -88,9 +90,9 @@ test("承認: 案が変わるか取り下げられたら、前の番号では承
   const first = await d.propose("C1:1.0", OPERATIONS);
   const second = await d.propose("C1:1.0", OPERATIONS);
   assert.notEqual(first, second, "同じ本文でも提示ごとに番号を変える");
-  assert.deepEqual(await d.approve("C1:1.0", "U0OWNER", first!), { kind: "not-current" });
+  assert.deepEqual(await d.approve("C1:1.0", "U0OWNER", first!, APPROVERS), { kind: "not-current" });
   await d.withdraw("C1:1.0");
-  assert.deepEqual(await d.approve("C1:1.0", "U0OWNER", second!), { kind: "not-current" });
+  assert.deepEqual(await d.approve("C1:1.0", "U0OWNER", second!, APPROVERS), { kind: "not-current" });
 });
 
 test("承認: 24 時間ちょうどまで有効で、過ぎたら承認できない", async () => {
@@ -98,13 +100,9 @@ test("承認: 24 時間ちょうどまで有効で、過ぎたら承認できな
   const onTime = desk();
   const a = await onTime.desk.propose("C1:1.0", OPERATIONS);
   onTime.clock.advance(day);
-  assert.equal((await onTime.desk.approve("C1:1.0", "U0OWNER", a!)).kind, "approved");
+  assert.equal((await onTime.desk.approve("C1:1.0", "U0OWNER", a!, APPROVERS)).kind, "approved");
   const late = desk();
   const b = await late.desk.propose("C1:1.0", OPERATIONS);
   late.clock.advance(day + 1);
-  assert.deepEqual(await late.desk.approve("C1:1.0", "U0OWNER", b!), { kind: "not-current" });
-});
-
-test("承認: 承認できる人が設定に無ければ、案を受け付けない", async () => {
-  assert.equal(await desk([]).desk.propose("C1:1.0", OPERATIONS), undefined);
+  assert.deepEqual(await late.desk.approve("C1:1.0", "U0OWNER", b!, APPROVERS), { kind: "not-current" });
 });

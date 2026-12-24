@@ -81,7 +81,7 @@ export interface DeployedSettings {
 interface DeployedChannel {
   id: string;
   repo: string;
-  routine_owner?: string;
+  routine_approvers?: string[];
 }
 
 /** 起動の検査を通った channels.yml から、受付に載せる設定を作る。値の前後の空白は除く。 */
@@ -98,9 +98,9 @@ export function settingsFromChannels(text: string): DeployedSettings | undefined
   const list: DeployedChannel[] = [];
   for (const c of channels) {
     if (c.wrongType || typeof c.id !== "string" || typeof c.repo !== "string") return undefined;
-    const owner = c.routineOwner;
-    if (owner !== undefined && typeof owner !== "string") return undefined;
-    list.push({ id: trimSpace(c.id), repo: trimSpace(c.repo), ...(owner === undefined ? {} : { routine_owner: trimSpace(owner) }) });
+    const approvers = c.routineApprovers;
+    if (approvers !== undefined && !(Array.isArray(approvers) && approvers.every((a) => typeof a === "string"))) return undefined;
+    list.push({ id: trimSpace(c.id), repo: trimSpace(c.repo), ...(approvers === undefined ? {} : { routine_approvers: approvers.map(trimSpace) }) });
   }
   return { allowed_users: users, channels: list };
 }
@@ -197,7 +197,7 @@ async function deployOnce(io: CliIo, deps: CloudDeployDeps, stoppedBy: () => str
   const secrets: Record<string, string> = {};
   for (const name of DEPLOY_SECRET_NAMES) secrets[name] = env.values.get(name) ?? "";
   const settings = settingsFromChannels(channelsText);
-  if (settings?.channels.some((c) => c.routine_owner !== undefined)) for (const name of DEPLOY_ROUTINE_NAMES) secrets[name] = env.values.get(name) ?? "";
+  if (settings?.channels.some((c) => c.routine_approvers !== undefined)) for (const name of DEPLOY_ROUTINE_NAMES) secrets[name] = env.values.get(name) ?? "";
   if (settings === undefined || Object.values(secrets).some((v) => v === "")) {
     err("設定のファイルが起動の検査の後に変わったので、受付に何も載せずに止まった。spin-slackbot check --cloud で確かめてから、もう一度走らせる。\n");
     return EXIT_FAILURE;

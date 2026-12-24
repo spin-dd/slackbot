@@ -7,7 +7,7 @@
 // 課題のあるスレッドへのメンション（G4）は続きの依頼として、同じ課題に動いている依頼が無ければ課題にコメントして作業を頼み、あれば断る。
 // 作業が取り消しか時間切れで終わったら（G5）、依頼を `打ち切った` にし、スレッドと課題に「打ち切った」を 1 回ずつ書く（送り直さない）。
 // 外の世界は口（deps.ts の WorkerDeps）だけを通して呼ぶ。
-import { ApprovalDesk, isApprovalWithoutCode, type Operation, parseApproval, readProposal } from "./approval.js";
+import { ApprovalDesk, isApprovalWithoutCode, type Operation, parseApproval, type Proposal, readProposal } from "./approval.js";
 import type { ScheduledTick, WorkerDeps } from "./deps.js";
 import { errorText, redact, type Logger } from "./log.js";
 import { codePoints, RESULT_REPLY_LIMIT, resultHeadline, resultReplyText, summaryLines } from "./result.js";
@@ -215,8 +215,7 @@ export class Receptionist {
   ) {
     this.secrets = options.secrets ?? [];
     this.launcher = new RoutineLauncher(deps.storage, deps.clock);
-    const owners = settings.ok ? settings.settings.channels.flatMap((c) => c.routineOwner ?? []) : [];
-    this.approvals = new ApprovalDesk(deps.storage, deps.clock, owners);
+    this.approvals = new ApprovalDesk(deps.storage, deps.clock);
   }
 
   private log(line: string): void {
@@ -358,12 +357,6 @@ export class Receptionist {
       return undefined;
     }
 
-    if (setting.routineOwner !== undefined && setting.routineOwner.toLowerCase() !== user.toLowerCase()) {
-      await seen("Routine を保存した本人でない");
-      this.log(`反応しない（Routine を保存した本人でない）: ${where}`);
-      return undefined;
-    }
-
     if (threadTs !== undefined && threadTs !== ts) {
       const parent = await storage.get<MessageRecord>(messageKey(channel, threadTs));
       if (parent !== undefined && parent.kind === "request" && parent.issue !== undefined && parent.threadTs === parent.ts) {
@@ -431,22 +424,23 @@ export class Receptionist {
       this.log(`依頼文が空（続きの依頼）: ${where}`);
       return () => this.reply(m.channel, m.threadTs, REPLIES.empty).then(() => undefined);
     }
-    if (setting.routineOwner !== undefined && isApprovalWithoutCode(text)) {
+    if (setting.routineApprovers !== undefined && isApprovalWithoutCode(text)) {
       await storage.put<MessageRecord>(m.key, { kind: "seen", reason: "番号の無い承認" });
       return () => this.reply(m.channel, m.threadTs, APPROVAL_REPLIES.withoutCode).then(() => undefined);
     }
     const active = await this.activeRequestFor(parent.repo, issue.number);
-    const code = setting.routineOwner === undefined ? undefined : parseApproval(text);
+    const code = setting.routineApprovers === undefined ? undefined : parseApproval(text);
     let operations: Operation[] | undefined;
     if (active === undefined && code !== undefined) {
-      const approval = await this.approvals.approve(threadKey(m), m.user, code);
+      const approval = await this.approvals.approve(threadKey(m), m.user, code, setting.routineApprovers ?? []);
       if (approval.kind !== "approved") {
         await storage.put<MessageRecord>(m.key, { kind: "seen", reason: "承認できない番号" });
         this.log(`承認を受け付けない（${approval.kind}）: ${where}`);
-        return () => this.reply(m.channel, m.threadTs, APPROVAL_REPLIES.notCurrent).then(() => undefined);
+        const text = approval.kind === "not-approver" ? APPROVAL_REPLIES.notApprover : APPROVAL_REPLIES.notCurrent;
+        return () => this.reply(m.channel, m.threadTs, text).then(() => undefined);
       }
       operations = approval.operations;
-    } else if (active === undefined && setting.routineOwner !== undefined) await this.approvals.withdraw(threadKey(m));
+    } else if (active === undefined && setting.routineApprovers !== undefined) await this.approvals.withdraw(threadKey(m));
     const record: RequestRecord = {
       kind: "request",
       channel: m.channel,
@@ -771,10 +765,20 @@ export class Receptionist {
       await this.approvals.withdraw(threadKey(done));
       return;
     }
-    const json = JSON.stringify(proposal);
-    const code = proposal.kind === "proposal" && redact(json, this.secrets) === json ? await this.approvals.propose(threadKey(done), proposal.operations) : undefined;
-    const text = proposal.kind === "proposal" && code !== undefined ? proposalReply(proposal.operations, code) : APPROVAL_REPLIES.invalidProposal;
+    const text = await this.offerProposal(done, proposal);
     await this.deliverResult(done, text, text, startedAt + AFTER_BUDGET_MS, `登録案 ${what}`);
+  }
+
+  /** 登録案について返す文。承認できない案なら、前の案も無効にする。 */
+  private async offerProposal(done: RequestRecord, proposal: Exclude<Proposal, { kind: "none" }>): Promise<string> {
+    const channel = this.settings.ok ? this.settings.settings.channels.find((c) => c.id.toLowerCase() === done.channel.toLowerCase()) : undefined;
+    const json = JSON.stringify(proposal);
+    const hasApprovers = (channel?.routineApprovers ?? []).length > 0;
+    if (hasApprovers && proposal.kind === "proposal" && redact(json, this.secrets) === json) {
+      return proposalReply(proposal.operations, await this.approvals.propose(threadKey(done), proposal.operations));
+    }
+    await this.approvals.withdraw(threadKey(done));
+    return hasApprovers ? APPROVAL_REPLIES.invalidProposal : APPROVAL_REPLIES.noApprovers;
   }
 
   /** 結果のコメントの知らせが届かないまま待つ時間を過ぎた依頼について、課題のコメントを読む。結果があれば返して true。 */
@@ -1143,7 +1147,7 @@ function threadKey(r: { channel: string; threadTs: string }): string {
 
 /** 依頼の記録のうち、作業の起動のしかたで変わる欄。 */
 function workFields(setting: ChannelSetting, channel: string, ts: string, operations?: Operation[]): Pick<RequestRecord, "marker" | "routine" | "operations"> {
-  if (setting.routineOwner === undefined) return { marker: resultMarker(channel, ts) };
+  if (setting.routineApprovers === undefined) return { marker: resultMarker(channel, ts) };
   const marker = routineMarker(channel, ts);
   return operations === undefined ? { marker, routine: "reference" } : { marker, routine: "write", operations };
 }

@@ -85,7 +85,7 @@ const HELP: Readonly<Record<string, string>> = {
   "GitHub のログイン": "説明: PC の形の bot は gh コマンドのログインで課題を立て・読む",
   "Claude Code のログイン": "説明: PC の形の bot は claude コマンドのログインで Claude Code に対応を頼む",
   "Claude Code のログインの種類": "説明: 実行の方法が cloud のチャンネル（claude --cloud）は、claude.ai のアカウントでログインしていないと動かない（API キーでは使えない）",
-  "Routines の設定": "説明: routine_owner（Routine を保存した本人のメンバー ID）を書いたチャンネルは、GitHub Actions の代わりに claude.ai の Routines で作業を起動する。.env の ROUTINE_ で始まる 4 つの欄に、参照用と書き込み用の Routine の起動の URL とトークンを書く",
+  "Routines の設定": "説明: routine_approvers（登録案を承認できる人のメンバー ID の並び）を書いたチャンネルは、GitHub Actions の代わりに claude.ai の Routines で作業を起動する。.env の ROUTINE_ で始まる 4 つの欄に、参照用と書き込み用の Routine の起動の URL とトークンを書く",
   "Routines のリポジトリ": "説明: コネクタから取得した内容が課題のコメントに残るため、Routines を使うチャンネルの作業のリポジトリは非公開に限る",
   "GitHub のトークン": "説明: クラウドの形の Worker が課題を立て・コメントするのに使う、作業のリポジトリの課題（Issues）を読み書きできる個人のアクセストークン（.env の GITHUB_TOKEN）",
 };
@@ -150,8 +150,8 @@ export interface ChannelEntry {
   repo: Field;
   mode: Field;
   workdir: Field;
-  /** 欄があって値が無ければ空の文字列。 */
-  routineOwner?: Field;
+  /** 欄があれば入れる。並びでなければ wrongType。 */
+  routineApprovers?: Field[] | { wrongType: true };
   claudeArgs?: ClaudeArguments;
 }
 
@@ -208,7 +208,10 @@ export function parseChannels(text: string): ChannelsParse {
       if (!isMap(n)) return { index: i + 1, wrongType: true, id: undefined, repo: undefined, mode: undefined, workdir: undefined };
       const f = (k: string) => scalarField(n.get(k, true));
       const entry: ChannelEntry = { index: i + 1, wrongType: false, id: f("id"), repo: f("repo"), mode: f("mode"), workdir: f("workdir") };
-      if (n.has("routine_owner")) entry.routineOwner = f("routine_owner") ?? "";
+      if (n.has("routine_approvers")) {
+        const approvers = n.get("routine_approvers", true);
+        entry.routineApprovers = isSeq(approvers) ? approvers.items.map((a) => scalarField(a)) : { wrongType: true };
+      }
       const args = n.get("claude_args", true);
       if (args !== undefined && !(isScalar(args) && args.value === null)) {
         entry.claudeArgs = isSeq(args)
@@ -446,7 +449,7 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
         else {
           for (const c of channels.channels) {
             if (c.wrongType) readErrors.push(`${where(names.channels)} の ${c.index} 番目のチャンネルが「名前: 値」の対応表でない`);
-            for (const [k, v] of [["id", c.id], ["repo", c.repo], ["mode", c.mode], ["workdir", c.workdir], ["routine_owner", c.routineOwner]] as const) {
+            for (const [k, v] of [["id", c.id], ["repo", c.repo], ["mode", c.mode], ["workdir", c.workdir]] as const) {
               if (isWrong(v)) readErrors.push(`${where(names.channels)} の ${c.index} 番目のチャンネルの ${k} が 1 つの値でない`);
             }
             if (c.claudeArgs !== undefined) {
@@ -594,23 +597,24 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
     }
   }
 
-  const routineChannels = (chList ?? []).filter((c) => c.routineOwner !== undefined && !isWrong(c.routineOwner));
+  const routineChannels = (chList ?? []).filter((c) => c.routineApprovers !== undefined);
   if (chList !== undefined && env !== undefined && routineChannels.length > 0) {
     const allowed = Array.isArray(channels?.allowedUsers) ? channels.allowedUsers.map((u) => (typeof u === "string" ? lower(trimSpace(u)) : "")) : [];
     const repoOf = (c: ChannelEntry): string => (typeof c.repo === "string" ? lower(trimSpace(c.repo)) : "");
     const errs: string[] = [];
-    if (form === "pc") errs.push("routine_owner はクラウドの形だけで使える");
+    if (form === "pc") errs.push("routine_approvers はクラウドの形だけで使える");
     for (const c of routineChannels) {
-      const owner = typeof c.routineOwner === "string" ? lower(trimSpace(c.routineOwner)) : "";
-      if (owner === "" || !allowed.includes(owner)) errs.push(`${label(c)} の routine_owner が空か、allowed_users に無い`);
+      const approvers = c.routineApprovers;
+      if (!Array.isArray(approvers)) errs.push(`${label(c)} の routine_approvers がメンバー ID の並びでない（登録を許可しないなら [] と書く）`);
+      else if (!approvers.every((a) => typeof a === "string" && allowed.includes(lower(trimSpace(a))))) errs.push(`${label(c)} の routine_approvers に、allowed_users に無い値がある`);
     }
     const repo = repoOf(routineChannels[0]!);
     if (routineChannels.some((c) => repoOf(c) !== repo)) errs.push("Routines を使うチャンネルの作業のリポジトリが 2 つ以上ある");
-    if (chList.some((c) => c.routineOwner === undefined && repoOf(c) === repo)) errs.push("Routines と GitHub Actions のチャンネルが、同じ作業のリポジトリを使っている");
+    if (chList.some((c) => c.routineApprovers === undefined && repoOf(c) === repo)) errs.push("Routines と GitHub Actions のチャンネルが、同じ作業のリポジトリを使っている");
     for (const name of ROUTINE_URL_NAMES) if (!ROUTINE_FIRE_URL.test(envValue(name) ?? "")) errs.push(`${names.env} の ${name} が Routine の起動の URL でない`);
     for (const name of ROUTINE_TOKEN_NAMES) if (!/^[\x21-\x7e]+$/.test(envValue(name) ?? "")) errs.push(`${names.env} の ${name} が無いか空か、空白か全角の文字を含む`);
     if (envValue(ROUTINE_URL_NAMES[0]) !== undefined && envValue(ROUTINE_URL_NAMES[0]) === envValue(ROUTINE_URL_NAMES[1])) errs.push("参照用と書き込み用に同じ Routine を設定している");
-    if (errs.length > 0) fail("Routines の設定", errs.join("。"), "README の「Routines で起動する」のとおりに、routine_owner と 4 つの欄を書く");
+    if (errs.length > 0) fail("Routines の設定", errs.join("。"), "README の「Routines で起動する」のとおりに、routine_approvers と 4 つの欄を書く");
     else pass("Routines の設定");
   }
 
