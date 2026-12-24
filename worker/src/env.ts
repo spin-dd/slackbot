@@ -5,6 +5,17 @@
 /** 受付が Worker の env から読む秘密の名前。 */
 export const SECRET_NAMES = ["SLACK_BOT_TOKEN", "SLACK_SIGNING_SECRET", "GITHUB_TOKEN", "GITHUB_WEBHOOK_SECRET"] as const;
 
+/** Routines を使うチャンネルがあるときに載せる、Routine の起動の URL とトークンの名前。 */
+export const ROUTINE_ENV_NAMES = ["ROUTINE_REFERENCE_URL", "ROUTINE_REFERENCE_TOKEN", "ROUTINE_WRITE_URL", "ROUTINE_WRITE_TOKEN"] as const;
+
+export type RoutineEnv = Readonly<Record<(typeof ROUTINE_ENV_NAMES)[number], string>>;
+
+/** 4 つがそろっていれば返す。 */
+export function readRoutineEnv(env: Readonly<Record<string, unknown>>): RoutineEnv | undefined {
+  if (!ROUTINE_ENV_NAMES.every((name) => typeof env[name] === "string" && env[name] !== "")) return undefined;
+  return Object.fromEntries(ROUTINE_ENV_NAMES.map((name) => [name, env[name] as string])) as RoutineEnv;
+}
+
 export type SecretName = (typeof SECRET_NAMES)[number];
 
 /** 受付の秘密。 */

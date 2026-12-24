@@ -153,6 +153,10 @@ npx github:spin-dd/slackbot init
 | `SLACK_SIGNING_SECRET` | Slack の署名の鍵 |
 | `GITHUB_TOKEN` | 作業のリポジトリの課題を読み書きできる、GitHub の個人のアクセストークン |
 | `GITHUB_WEBHOOK_SECRET` | GitHub の webhook の鍵 |
+| `ROUTINE_REFERENCE_URL` | 参照用の Routine の起動の URL（[Routines で起動する](#6-routines-で起動する任意)ときだけ書く。以下の 3 つも同じ） |
+| `ROUTINE_REFERENCE_TOKEN` | 参照用の Routine のトークン |
+| `ROUTINE_WRITE_URL` | 書き込み用の Routine の起動の URL |
+| `ROUTINE_WRITE_TOKEN` | 書き込み用の Routine のトークン |
 
 `channels.yml`（実行の方法と作業フォルダは書かない）:
 
@@ -164,6 +168,8 @@ npx github:spin-dd/slackbot init
 | `channels` | チャンネルの設定の並び。チャンネルの ID ごとに 1 項目 |
 | `id` | チャンネルの ID（名前ではなく ID） |
 | `repo` | 作業のリポジトリ（`owner/name`） |
+
+Routines で起動するチャンネルには、任意の欄 `routine_approvers` も書く（[Routines で起動する](#6-routines-で起動する任意)）。
 
 ## PC の形の導入
 
@@ -254,6 +260,32 @@ PC の形とは別のアプリ（別の名前の bot）にする。
 - claude-code-action に `github_token` を渡さない（作業のコメントを `claude[bot]` が書く）。
 - `run-name` に課題の番号と作業を頼むコメントの ID が入り、受付が作業の終わりの知らせからどの依頼の作業かを引く。
 
+### 6. Routines で起動する（任意）
+
+GitHub Actions の代わりに claude.ai の Routines で作業を起動すると、自分の claude.ai に接続したコネクタ（freee・Gmail など）を Slack の依頼で使用できる。
+選択はチャンネルごとで、設定しないチャンネルは今までどおり GitHub Actions で起動する。
+
+- 依頼できるのは、許可リストの人である。許可リストの `"*"` とは併用できない。セッションは Routine を保存した人の契約とコネクタの権限で動くため、許可リストの人は、その人が参照できる内容を bot 経由で参照できる。
+- 個人向けの[規約](https://www.anthropic.com/legal/consumer-terms)は、アカウントをほかの人に利用させることを禁じている。複数の人で使用する前に、自分の契約の規約を確認する（bot は契約の種類と人数を確認しない）。
+- 参照は依頼ごとに実行する。登録・更新・削除・送信は、bot が Slack に全文を表示し、`routine_approvers` の人が番号を付けて承認した操作だけを実行する。
+- Routines の API は experimental である。起動の回数には、Routine ごとに 1 時間 30 回の上限がある。
+
+準備:
+
+1. Routines 専用の非公開のリポジトリを作る。`.github/workflows/slackbot.yml` は置かない。
+2. リポジトリの [`cloud/routine/.claude`](cloud/routine/.claude) をコピーし、既定のブランチに push する。この hook は、参照用に設定した tool・承認された操作・依頼の課題へのコメントのほかを拒否する。
+3. `.claude/slackbot-routine.json` の `read` に、使用を許可する参照だけの tool の正式な名前を書く（例: `mcp__example__get`）。登録もできる tool を書かない。
+4. claude.ai の Routines で Routine を 2 つ作る。どちらも、リポジトリは 1 の 1 つだけを選ぶ（2 つ以上選ぶと hook が動かない）。
+   - 参照用: 指示文に [`cloud/routine/reference.md`](cloud/routine/reference.md) を貼り付ける。
+   - 書き込み用: 指示文に [`cloud/routine/write.md`](cloud/routine/write.md) を貼り付ける。
+   - コネクタは、使用するものだけを残す。
+5. それぞれの Routine に API の trigger を追加し、URL とトークンを `~/.config/slackbot/cloud/.env` の `ROUTINE_` で始まる 4 つの欄に書く。
+6. `channels.yml` の対象のチャンネルに、`repo` と `routine_approvers`（登録案を承認できる人の Slack のメンバー ID の並び。例: `[U0123456789]`）を書く。承認できる人は `allowed_users` にも書く。登録を許可しないなら `[]` と書く。
+7. 上の 3 の GitHub のトークンの対象と、5 の webhook を、このリポジトリに設定する。webhook のイベントは「Issue comments」（`issue_comment`）を選ぶ。
+8. `spin-slackbot check --cloud` を実行し、`spin-slackbot cloud deploy` で受付に反映する。
+
+使い始める前に、[`safety/routines.md`](safety/routines.md) の手順で動作を確認する。
+
 ## チャンネルの設定
 
 `channels.yml` の例（PC の形）:
@@ -319,6 +351,7 @@ channels:
 3. すべてのチャンネルの `claude_args` に、`bypassPermissions` でない権限モードがある（PC の形）。
 4. すべてのチャンネルの `claude_args` に `--max-budget-usd`（1 件の依頼の費用の上限）がある（PC の形）。
 5. Slack のアプリに `users:read` の権限がある。
+6. Routines で起動するチャンネル（`routine_approvers` を書いたチャンネル）が無い（クラウドの形）。Routines は API キーではなく、保存した人の契約とコネクタで動くため。
 
 クラウドの形の権限モードと費用の上限は workflow に書くので、bot は確かめない。雛形の `claude_args` は費用の上限を含まないので、`--permission-mode acceptEdits --max-budget-usd 5` のように自分で足す。
 
@@ -413,14 +446,14 @@ v0.3.0 に更新すると、権限モードを省略したローカルチャン�
 | --- | --- | --- |
 | bot が動く場所 | 自分の PC（`spin-slackbot start`・常駐） | Cloudflare Workers（`spin-slackbot cloud deploy`） |
 | Slack とのつなぎ方 | Socket Mode（公開の URL は要らない） | 送信先の URL（Events API） |
-| 作業する Claude Code | 実行の方法 `local`（`claude -p`）か `cloud`（`claude --cloud`） | 作業のリポジトリの GitHub Actions の claude-code-action |
+| 作業する Claude Code | 実行の方法 `local`（`claude -p`）か `cloud`（`claude --cloud`） | 作業のリポジトリの GitHub Actions の claude-code-action（チャンネルごとに claude.ai の Routines も選べる） |
 | 設定の置き場所 | `~/.config/slackbot/` | `~/.config/slackbot/cloud/`（deploy で受付に載せる） |
 | `channels.yml` | 実行の方法と作業フォルダを書く | 実行の方法と作業フォルダを書かない |
 | 時間の上限 | Claude Code に対応を頼んだときから数え、超えたら依頼を打ち切る時間（Q-R-016）。PC の形では .env の 1 つの値で、クラウドの形では作業のリポジトリの workflow に書く（Q-R-021） |
 | 同時の依頼 | 同じチャンネルで 1 件ずつ（API 接続モードの `local` は同時に動く） | 同じ課題で 1 件ずつ（別の課題は並べて動く） |
 | 途中で止める | 手段が無い（bot を止めるか時間の上限まで待つ） | GitHub の画面で作業を取り消せる |
 | PC が止まっているとき | 依頼を受けない | 依頼を受ける |
-| PC のコネクタが要る仕事（freee・Gmail など） | 扱える | 扱わない（PC の形で扱う） |
+| コネクタが要る仕事（freee・Gmail など） | 扱える | [Routines で起動する](#6-routines-で起動する任意)チャンネルで扱える |
 
 ## 注意
 

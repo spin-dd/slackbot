@@ -227,9 +227,16 @@
 - Slack のトークンと署名の鍵、GitHub のトークンと webhook の鍵は `wrangler secret` に置く（Issue #2）。
 - Claude Code のトークンは作業のリポジトリの GitHub の secrets に置く（Issue #2）。
 
+**チャンネルごとに、作業を GitHub Actions か claude.ai の Routines で起動する（Q-R-070）**
+
+- Routines のチャンネルでは、Routine を保存した本人の claude.ai に接続したコネクタを使用できる（Issue #276）。
+- 依頼できるのは許可リストの人である。契約の規約に合う使い方かは利用者が判断し、bot は検査しない（Q-R-072）。
+- 登録・更新・削除・送信は、設定した承認できる人が Slack で全文を確認して承認した操作だけを、承認の後に実行する（Q-R-071）。
+- 承認した内容と実行する内容が同じことは、作業のリポジトリの hook が検査する（Issue #276）。
+
 **クラウドの形では扱わないもの**
 
-- PC のコネクタが要る仕事（freee・Gmail など）は、PC の形で扱う（Issue #2）。
+- コネクタが要る仕事（freee・Gmail など）は、GitHub Actions のチャンネルでは扱わない。PC の形か、claude.ai の Routines で起動するチャンネルで扱う（Issue #2・#276・Q-R-070）。
 - Cloudflare の Sandbox（コンテナで Claude Code の CLI を動かす形）は、Workers の有料プランが要るので採らない（Issue #2）。
 
 ## 入れ方とコマンド
