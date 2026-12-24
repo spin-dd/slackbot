@@ -8,11 +8,15 @@
 // 作業が取り消しか時間切れで終わったら（G5）、依頼を `打ち切った` にし、スレッドと課題に「打ち切った」を 1 回ずつ書く（送り直さない）。
 // 外の世界は口（deps.ts の WorkerDeps）だけを通して呼ぶ。
 import { decideAccess, membershipOf, type Membership } from "./access.js";
+import { ApprovalDesk, isMalformedApproval, type Operation, parseApproval, type Proposal, readProposal } from "./approval.js";
 import type { ScheduledTick, WorkerDeps } from "./deps.js";
 import { errorText, redact, type Logger } from "./log.js";
 import { codePoints, RESULT_REPLY_LIMIT, resultHeadline, resultReplyText, summaryLines } from "./result.js";
+import { type CreatedComment, isRoutineResult, readCreatedComment } from "./routine-result.js";
+import { APPROVAL_REPLIES, approvedText, proposalReply, routineFailedText, routineMarker } from "./routine-text.js";
+import { RoutineLauncher, type RoutineRequest, routineText } from "./routine.js";
 import type { ChannelSetting, SettingsResult } from "./settings.js";
-import { cutReply, cutText, failedReply, failedText, followUpBody, isBlank, issueBody, issueTitle, REPLIES, requestText, resultMarker, workComment } from "./text.js";
+import { cutReply, cutText, failedReply, failedText, followUpBody, isBlank, issueBody, issueTitle, neutralizeClaude, REPLIES, requestText, resultMarker, workComment } from "./text.js";
 import { findResultComment, parseWorkRunName, readIssueComments, readWorkflowRun, workOutcome, type IssueCommentLike, type WorkflowRunCompleted } from "./workflow.js";
 
 /** 依頼の状態（共通「依頼の状態」）。 */
@@ -57,6 +61,12 @@ export interface RequestRecord {
   attempt?: number;
   /** 結果のコメントの印。 */
   marker: string;
+  /** Routines で起動する依頼なら、使う Routine（G6）。 */
+  routine?: "reference" | "write";
+  /** 起動の要求を Routine に送り始めた（断られたら消す）。 */
+  routineRequested?: boolean;
+  /** 承認された操作（書き込み用だけ）。 */
+  operations?: Operation[];
 }
 
 /** 依頼にならなかった発言（反応しない・空・課題の無いスレッド）の印。送り直しに何も書かないために覚える。 */
@@ -197,6 +207,8 @@ export class Receptionist {
 
   /** 結果の要約で伏せる値（受付の秘密。原則 P-1・G3 の入出力）。 */
   private readonly secrets: readonly string[];
+  private readonly launcher: RoutineLauncher;
+  private readonly approvals: ApprovalDesk;
 
   constructor(
     private readonly deps: WorkerDeps,
@@ -205,6 +217,8 @@ export class Receptionist {
     options: { secrets?: readonly string[] } = {},
   ) {
     this.secrets = options.secrets ?? [];
+    this.launcher = new RoutineLauncher(deps.storage, deps.clock);
+    this.approvals = new ApprovalDesk(deps.storage, deps.clock);
   }
 
   private log(line: string): void {
@@ -243,18 +257,16 @@ export class Receptionist {
       return { response: empty(401) };
     }
     const event = request.headers.get("X-GitHub-Event") ?? "";
+    if (event === "issue_comment") {
+      const comment = readCreatedComment(parseJson(body));
+      return { response: empty(200), after: comment === undefined ? undefined : () => this.routineCommented(comment) };
+    }
     if (event !== "workflow_run") {
       // ping など扱わない種類の知らせには成功を返し、何もしない（共通「連携」）。
       this.log(`GitHub の知らせ（${event}）には何もしない`);
       return { response: empty(200) };
     }
-    let payload: unknown;
-    try {
-      payload = JSON.parse(body);
-    } catch {
-      payload = undefined;
-    }
-    const run = readWorkflowRun(payload);
+    const run = readWorkflowRun(parseJson(body));
     if (run === "not-completed") return { response: empty(200) };
     if (run === undefined) {
       this.log("作業の終わりの知らせの形が読めないので何もしない（どの依頼の作業か引けない）");
@@ -413,7 +425,7 @@ export class Receptionist {
       createdNoticeDelivered: false,
       createFailed: false,
       attempt: previous !== undefined && previous.kind === "request" ? attemptOf(previous) + 1 : 1,
-      marker: resultMarker(channel, ts),
+      ...workFields(setting, channel, ts),
     };
     await storage.put<MessageRecord>(key, record);
     this.log(`受け付けた: ${where} repo=${setting.repo}${previous !== undefined ? "（前に課題を作れなかった発言を受け付け直す）" : ""}`);
@@ -448,6 +460,22 @@ export class Receptionist {
       return () => this.reply(m.channel, m.threadTs, REPLIES.empty).then(() => undefined);
     }
     const active = await this.activeRequestFor(parent.repo, issue.number);
+    if (active === undefined && setting.routineApprovers !== undefined && isMalformedApproval(text)) {
+      await storage.put<MessageRecord>(m.key, { kind: "seen", reason: "番号の形が違う承認" });
+      return () => this.reply(m.channel, m.threadTs, APPROVAL_REPLIES.withoutCode).then(() => undefined);
+    }
+    const code = setting.routineApprovers === undefined ? undefined : parseApproval(text);
+    let operations: Operation[] | undefined;
+    if (active === undefined && code !== undefined) {
+      const approval = await this.approvals.approve(threadKey(m), m.user, code, setting.routineApprovers ?? []);
+      if (approval.kind !== "approved") {
+        await storage.put<MessageRecord>(m.key, { kind: "seen", reason: "承認できない番号" });
+        this.log(`承認を受け付けない（${approval.kind}）: ${where}`);
+        const text = approval.kind === "not-approver" ? APPROVAL_REPLIES.notApprover : APPROVAL_REPLIES.notCurrent;
+        return () => this.reply(m.channel, m.threadTs, text).then(() => undefined);
+      }
+      operations = approval.operations;
+    } else if (active === undefined && setting.routineApprovers !== undefined) await this.approvals.withdraw(threadKey(m));
     const record: RequestRecord = {
       kind: "request",
       channel: m.channel,
@@ -455,14 +483,14 @@ export class Receptionist {
       threadTs: m.threadTs,
       user: m.user,
       repo: parent.repo,
-      text,
+      text: operations === undefined ? text : neutralizeClaude(approvedText(operations)),
       state: active === undefined ? "受け付けた" : "断った",
       acceptedAt: this.deps.clock.now().getTime(),
       issue: { number: issue.number, url: issue.url },
       createdNoticeDelivered: false,
       createFailed: false,
       attempt: m.previous !== undefined && m.previous.kind === "request" ? attemptOf(m.previous) + 1 : 1,
-      marker: resultMarker(m.channel, m.ts),
+      ...workFields(setting, m.channel, m.ts, operations),
     };
     await storage.put<MessageRecord>(m.key, record);
     if (active !== undefined) {
@@ -585,8 +613,8 @@ export class Receptionist {
    */
   private async reportFailure(r: RequestRecord, deadline?: number): Promise<void> {
     const issue = r.issue;
-    const onIssue = issue !== undefined && writtenOnIssue(r) ? { number: issue.number, text: failedText(issue) } : undefined;
-    await this.writeEnd(r, "失敗の文", failedReply(issue), onIssue, deadline);
+    const onIssue = issue !== undefined && writtenOnIssue(r) ? { number: issue.number, text: failureText(r, issue) } : undefined;
+    await this.writeEnd(r, "失敗の文", issue !== undefined && r.routine !== undefined ? `${failureText(r, issue)} <${issue.url}>` : failedReply(issue), onIssue, deadline);
   }
 
   /**
@@ -656,7 +684,8 @@ export class Receptionist {
           ? `課題 #${issue.number} を立てたが、依頼は既に終わっていた（課題に失敗の文を書く）: ${where}`
           : `課題 #${issue.number} を立てたが、同じ発言は受け付け直した後だった（記録せず、課題に失敗の文を書く）: ${where}`,
       );
-      await this.commentOnIssue(settled.kind === "adopted" ? settled.record : first, issue.number, failedText(issue), "失敗の文");
+      const target = settled.kind === "adopted" ? settled.record : first;
+      await this.commentOnIssue(target, issue.number, failureText(target, issue), "失敗の文");
       return;
     }
     const written = settled.record;
@@ -682,6 +711,10 @@ export class Receptionist {
       attempt,
     );
     if (working === undefined) return;
+    if (working.routine !== undefined) {
+      await this.startRoutine(key, attempt, working, issue.number);
+      return;
+    }
     const commented = await this.commentOnIssue(working, issue.number, workComment(issue.number, working.marker, working.followUpCommentUrl), "作業を頼むコメント");
     if (commented !== false) {
       await this.update(
@@ -706,6 +739,91 @@ export class Receptionist {
       attempt,
     );
     if (failed !== undefined) await this.reportFailure(failed);
+  }
+
+  /** 作業を Routine で起動する（G6）。起動したか分からなければ `作業中` のまま、結果のコメントか見回りを待つ。 */
+  private async startRoutine(key: string, attempt: number, working: RequestRecord, issue: number): Promise<void> {
+    const where = `channel=${working.channel} ts=${working.ts} issue=#${issue}`;
+    const common = { marker: working.marker, repo: working.repo, issue };
+    const request: RoutineRequest = working.operations === undefined ? { ...common, mode: "reference", request: working.text } : { ...common, mode: "write", operations: working.operations };
+    const api = this.deps.routines?.[request.mode];
+    const requested = await this.update(key, (r) => (r.routineRequested = true), attempt);
+    if (requested === undefined) return;
+    const result = api === undefined ? ({ kind: "not-configured" } as const) : await this.launcher.launch(api, `${key}#${attempt}`, routineText(request));
+    if (result.kind === "started") {
+      this.log(`Routine（${request.mode}）を起動した: ${where} session=${result.sessionUrl}`);
+      return;
+    }
+    if (result.kind === "unknown" || result.kind === "already-requested") {
+      this.log(`Routine（${request.mode}）を起動したか分からないので、送り直さずに結果を待つ（${result.kind === "unknown" ? result.reason : result.kind}）: ${where}`);
+      return;
+    }
+    const detail = result.kind === "rejected" ? `状態 ${result.status}、Retry-After ${result.retryAfterSeconds ?? "なし"}` : result.kind;
+    this.log(`Routine（${request.mode}）を起動できなかった（${detail}）: ${where}`);
+    const failed = await this.update(
+      key,
+      (r) => {
+        r.state = "失敗した";
+        r.routineRequested = false;
+        return true;
+      },
+      attempt,
+    );
+    if (failed !== undefined) await this.reportFailure(failed);
+  }
+
+  /** 課題の新しいコメントの知らせ（G6）。待っている依頼の印を含むものを、その依頼の結果にする。 */
+  private async routineCommented(comment: CreatedComment): Promise<void> {
+    const startedAt = this.deps.clock.now().getTime();
+    const all = await this.deps.storage.list<MessageRecord>({ prefix: MESSAGE_PREFIX });
+    for (const [key, record] of all) {
+      if (record.kind !== "request" || record.routine === undefined || record.state !== "作業中" || record.issue === undefined) continue;
+      if (!isRoutineResult(comment, { repo: record.repo, issue: record.issue.number, marker: record.marker })) continue;
+      await this.returnRoutineResult(key, comment, startedAt);
+      return;
+    }
+  }
+
+  /** 結果をスレッドに返し、参照用の結果に登録案があれば、続けて全文と承認の番号を返す。 */
+  private async returnRoutineResult(key: string, comment: IssueCommentLike, startedAt: number): Promise<void> {
+    const done = await this.update(key, (r) => {
+      if (r.state !== "作業中") return false;
+      r.state = "結果を返した";
+      return true;
+    });
+    if (done === undefined) return;
+    const what = `channel=${done.channel} ts=${done.ts} result=${comment.url} login=${comment.login}`;
+    await this.replyResult(done, comment, startedAt, what);
+    if (done.routine !== "reference") return;
+    const proposal = readProposal(comment.body);
+    if (proposal.kind === "none") {
+      await this.approvals.withdraw(threadKey(done));
+      return;
+    }
+    const text = await this.offerProposal(done, proposal);
+    await this.deliverResult(done, text, text, startedAt + AFTER_BUDGET_MS, `登録案 ${what}`);
+  }
+
+  /** 登録案について返す文。承認できない案なら、前の案も無効にする。 */
+  private async offerProposal(done: RequestRecord, proposal: Exclude<Proposal, { kind: "none" }>): Promise<string> {
+    const channel = this.settings.ok ? this.settings.settings.channels.find((c) => c.id.toLowerCase() === done.channel.toLowerCase()) : undefined;
+    const json = JSON.stringify(proposal);
+    const hasApprovers = (channel?.routineApprovers ?? []).length > 0;
+    if (hasApprovers && proposal.kind === "proposal" && redact(json, this.secrets) === json) {
+      return proposalReply(proposal.operations, await this.approvals.propose(threadKey(done), proposal.operations));
+    }
+    await this.approvals.withdraw(threadKey(done));
+    return hasApprovers ? APPROVAL_REPLIES.invalidProposal : APPROVAL_REPLIES.noApprovers;
+  }
+
+  /** 結果のコメントの知らせが届かないまま待つ時間を過ぎた依頼について、課題のコメントを読む。結果があれば返して true。 */
+  private async recoverRoutineResult(key: string, record: RequestRecord): Promise<boolean> {
+    if (record.issue === undefined) return false;
+    const startedAt = this.deps.clock.now().getTime();
+    const found = (await this.readComments(record, record.issue.number, startedAt + READ_BUDGET_MS))?.find((c) => c.body.includes(record.marker));
+    if (found === undefined) return false;
+    await this.returnRoutineResult(key, found, startedAt);
+    return true;
   }
 
   /** 課題に続きの依頼のコメントを付ける。付けたらコメントへのリンク、付けられなければ理由をログに残して undefined。本文の長さは受付で比べない（GitHub が断れば失敗）。 */
@@ -788,7 +906,8 @@ export class Receptionist {
           ? `続きの依頼を課題に書いたが、依頼は既に終わっていた（課題に失敗の文を書く）: ${where}`
           : `続きの依頼を課題に書いたが、同じ発言は受け付け直した後だった（記録せず、課題に失敗の文を書く）: ${where}`,
       );
-      await this.commentOnIssue(settled.kind === "adopted" ? settled.record : first, issue.number, failedText(issue), "失敗の文");
+      const target = settled.kind === "adopted" ? settled.record : first;
+      await this.commentOnIssue(target, issue.number, failureText(target, issue), "失敗の文");
       return;
     }
     this.log(`続きの依頼を課題に書いた: ${where} comment=${url}`);
@@ -806,6 +925,7 @@ export class Receptionist {
     for (const [key, record] of all) {
       if (record.kind !== "request" || !patrolDue(record, now)) continue;
       const working = record.state === "作業中";
+      if (working && record.routine !== undefined && (await this.recoverRoutineResult(key, record))) continue;
       const failed = await this.update(key, (r) => {
         if (!patrolDue(r, now)) return false;
         if (r.state !== "作業中") r.createFailed = !writtenOnIssue(r);
@@ -981,8 +1101,11 @@ export class Receptionist {
       return true;
     });
     if (done === undefined) return;
-    this.log(`結果を返す: ${what} result=${result.url}`);
+    await this.replyResult(done, result, startedAt, `${what} result=${result.url}`);
+  }
 
+  private async replyResult(done: RequestRecord, result: IssueCommentLike, startedAt: number, what: string): Promise<void> {
+    this.log(`結果を返す: ${what}`);
     // 返す文（F3 の入出力・エラー・境界の細部）: 1 行目はリンク（GitHub が返した URL だけなので伏せない）、要約は伏せてから逃がす。
     // 全文（伏せた後）が上限を超えるなら、初めから要約を付けずにリンクだけを返す。
     const headline = resultHeadlineFor(result.url, done);
@@ -1043,6 +1166,29 @@ export class Receptionist {
       return "unreachable";
     }
   }
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+function threadKey(r: { channel: string; threadTs: string }): string {
+  return `${r.channel.toLowerCase()}:${r.threadTs}`;
+}
+
+/** 依頼の記録のうち、作業の起動のしかたで変わる欄。 */
+function workFields(setting: ChannelSetting, channel: string, ts: string, operations?: Operation[]): Pick<RequestRecord, "marker" | "routine" | "operations"> {
+  if (setting.routineApprovers === undefined) return { marker: resultMarker(channel, ts) };
+  const marker = routineMarker(channel, ts);
+  return operations === undefined ? { marker, routine: "reference" } : { marker, routine: "write", operations };
+}
+
+function failureText(r: RequestRecord, issue: { number: number }): string {
+  return r.routine === undefined ? failedText(issue) : routineFailedText(issue.number, r);
 }
 
 function githubMessage(body: unknown): string {

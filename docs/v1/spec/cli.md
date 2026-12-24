@@ -68,6 +68,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 
 - `auth: api_key` がある（2 つの形とも）。
 - PC の形では、実行の方法が `cloud` のチャンネルが無く、すべてのチャンネルの `claude_args` に `bypassPermissions` でない権限モードと `--max-budget-usd` がある（権限モードの省略は `bypassPermissions` と同じに扱う）。
+- Routines で起動するチャンネル（`routine_approvers` がある）が無い。Routines は API キーでなく、保存した人の契約とコネクタで動く（Q-R-072）。
 - クラウドの形の権限モードと費用の上限は作業のリポジトリの workflow に書くので、検査しない。
 - 欠けた条件は、1 度にすべて直し方とともに知らせる。
 
@@ -101,6 +102,14 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 
 - 雛形の欄の案内は、欄ごとに 1 行の説明を欄の上に置く（Q-S-028）。
 - 空の値は、欄の名前の後に何も書かない形で表す（Q-S-028）。
+
+### Routines の設定の検査
+
+クラウドの形の `channels.yml` に `routine_approvers` を書いたチャンネルがあるときだけ、次の 2 項目を確かめる（Q-R-070）。
+
+- `Routines の設定`（起動の検査 ○・オフライン診断 ○）: `routine_approvers` がメンバー ID の並び（空の並びは可）で、どれも `allowed_users` にある。Routines のチャンネルの作業のリポジトリが 1 つで、GitHub Actions のチャンネルと同じでない。`.env` の `ROUTINE_REFERENCE_URL`・`ROUTINE_WRITE_URL` が別々の Routine の起動の URL で、`ROUTINE_REFERENCE_TOKEN`・`ROUTINE_WRITE_TOKEN` が空でない。PC の形に `routine_approvers` を書いたら誤りにする。
+- `Routines のリポジトリ`（起動の検査 ○・オフライン診断 ×）: 作業のリポジトリが非公開である。確かめられなければ `届かなかった` にする。
+- `spin-slackbot cloud deploy` は、`routine_approvers` を受付の設定に、4 つの `ROUTINE_` の欄を秘密に載せる。Routines のチャンネルが無ければ載せない。
 
 ## C1 spin-slackbot init
 
@@ -531,6 +540,7 @@ PC の形の設定の置き場所は `~/.config/slackbot/`、クラウドの形�
 | C4-50 | `max_parallel` の値が空 | `spin-slackbot check --offline` | 書いていないものとして 0 で終わる | 共通「設定の検査の項目」 |
 | C4-51 | クラウドの形・Wrangler が無いか版が 4.73.9・ほかは正しい | `spin-slackbot check --cloud` | Wrangler を誤りとして名指し、直し方を添えて 0 以外で終わる | C4 入出力 |
 | C4-52 | Windows・npm で入れた `claude`（`claude.cmd`） | `claude --version` を走らせる確かめ | `claude` を起動でき、`claude` が無いとしない | 共通「Windows のコマンド」 |
+| C4-53 | クラウドの形・許可リストが `*`・`auth: api_key`・`routine_approvers` のあるチャンネルがある | `spin-slackbot check --cloud --offline` | 全員の許可を名指し、`routine_approvers` を消すよう知らせて 0 以外で終わる | Q-S-090・Q-R-072 |
 
 ## C5 spin-slackbot cloud deploy
 

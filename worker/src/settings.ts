@@ -1,6 +1,6 @@
 // 受付が読むチャンネルの設定と許可リスト（cli.md の C5「チャンネルの設定と許可リストは、受付が読める場所に載せる」・Q-R-023）。
 // C5（spin-slackbot cloud deploy）が Worker の平文の変数 SLACKBOT_SETTINGS に JSON で載せる。欄の名前は channels.yml と同じ。
-//   {"allowed_users": ["U…"], "denied_users": ["U…"], "channels": [{"id": "C…", "repo": "owner/name"}]}
+//   {"allowed_users": ["U…"], "denied_users": ["U…"], "channels": [{"id": "C…", "repo": "owner/name", "routine_approvers": ["U…"]}]}（routine_approvers は Routines を使うチャンネルだけ）
 // 秘密ではないので secrets にしない（秘密は env.ts の SECRET_NAMES）。
 
 export const SETTINGS_VAR = "SLACKBOT_SETTINGS";
@@ -10,6 +10,8 @@ export interface ChannelSetting {
   readonly id: string;
   /** 作業のリポジトリ（owner/name）。 */
   readonly repo: string;
+  /** 登録案を承認できる人のメンバー ID。あれば（空でも）、このチャンネルの作業を Routines で起動する。 */
+  readonly routineApprovers?: readonly string[];
 }
 
 export interface ReceptionSettings {
@@ -49,7 +51,9 @@ export function readSettings(env: Readonly<Record<string, unknown>>): SettingsRe
     if (typeof ch !== "object" || ch === null || typeof ch["id"] !== "string" || ch["id"] === "" || typeof ch["repo"] !== "string" || !REPO.test(ch["repo"])) {
       return { ok: false, reason: `${SETTINGS_VAR} の channels の ${i + 1} 番目に id か owner/name の形の repo が無い` };
     }
-    out.push({ id: ch["id"], repo: ch["repo"] });
+    const approvers = ch["routine_approvers"];
+    if (approvers !== undefined && !isStringArray(approvers)) return { ok: false, reason: `${SETTINGS_VAR} の channels の ${i + 1} 番目の routine_approvers が文字列の並びでない` };
+    out.push({ id: ch["id"], repo: ch["repo"], ...(approvers === undefined ? {} : { routineApprovers: approvers }) });
   }
   return { ok: true, settings: { allowedUsers: obj["allowed_users"], deniedUsers, channels: out } };
 }
