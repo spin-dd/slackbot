@@ -77,7 +77,7 @@ test("承認: 「承認 <番号>」だけを承認とし、条件や質問の付
 
 test("承認: 空白が長く続く文でも、書き間違いの判定がすぐに終わる", () => {
   const started = performance.now();
-  assert.equal(isMalformedApproval(`承認${" ".repeat(300)}!`), false);
+  assert.equal(isMalformedApproval(`承認${" !".repeat(20_000)}件`), false);
   assert.ok(performance.now() - started < 100);
 });
 

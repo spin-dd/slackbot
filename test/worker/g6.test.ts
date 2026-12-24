@@ -136,8 +136,8 @@ test("G6-6: 登録案の全文と番号を返し、承認の後だけ、同じ�
 test("G6-7: 番号の違う承認・番号の無い承認・ほかの人の承認では起動しない", async () => {
   const { s, fired, code } = await proposed();
   await reply(s, `承認 ${code === "000000" ? "000001" : "000000"}`, "1700000100.000100");
-  for (const [i, text] of ["承認します", "承認 12345", "承認 xyz", `承認 ${code} します`].entries()) {
-    await reply(s, text, `170000010${i + 4}.000100`);
+  for (const [i, text] of ["承認します", "承認 12345", "承認 xyz", "承認 123 456", "承認 12-34", `承認：${code}`, `承認 ${code}!`, `承認 ${code} ください`, `承認 ${code} します`].entries()) {
+    await reply(s, text, `17000002${10 + i}.000100`);
     assert.match(lastPost(s), /「承認 <番号>」の形で/, text);
   }
   await mention(s, { user: OTHER, text: `<@UBOT0001> 承認 ${code}`, ts: "1700000102.000100", thread_ts: ROOT });

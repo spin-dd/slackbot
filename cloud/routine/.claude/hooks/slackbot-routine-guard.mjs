@@ -67,7 +67,7 @@ if (!isCloud && request === undefined) process.exit(0);
 const policy = JSON.parse(readFileSync(new URL("../slackbot-routine.json", import.meta.url), "utf8"));
 if (!Array.isArray(policy.read)) deny("slackbot-routine.json の read が配列でないため、拒否しました。");
 if (request === undefined) deny("Slack の依頼を確認できないため、tool の実行を拒否しました。");
-if (LOCAL_READ_TOOLS.has(call.tool_name) || policy.read.includes(call.tool_name)) process.exit(0);
+if (LOCAL_READ_TOOLS.has(call.tool_name) || (request.mode !== "write" && policy.read.includes(call.tool_name))) process.exit(0);
 if (isResultComment(policy, request, call)) process.exit(0);
 if (request.mode !== "write") deny(`${call.tool_name} は参照用の設定にないため、拒否しました。書き込みは「### 承認が必要な操作」の登録案に書いてください。`);
 

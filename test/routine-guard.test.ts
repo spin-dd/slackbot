@@ -43,6 +43,7 @@ test("G6-20: 書き込み用のセッションは、承認された操作と too
   assert.equal(call(WRITE, { ...DEAL, body: { ...DEAL.body, amount: 1101 } }), DENIED);
   assert.equal(call(WRITE, { ...DEAL, company: 2 }), DENIED);
   assert.equal(call("mcp__accounting__delete", DEAL), DENIED);
+  assert.equal(call(READ, {}), DENIED, "参照用の設定は適用しない");
   assert.equal(call(WRITE, { body: { partner: "A", amount: 1100 }, path: "/deals" }), ALLOWED);
   assert.equal(call(WRITE, DEAL), DENIED);
 });
