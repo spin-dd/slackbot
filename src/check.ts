@@ -400,29 +400,31 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
 
   // git が無いとして誤りにしたら、git に依る作業フォルダは確かめず名指さない（cli.md C4 オフライン診断・C4-37）。
   let gitMissing = false;
+  const checkVersion = async (command: string, fix: string): Promise<RunResult | undefined> => {
+    const result = await runTool(deps.proc, command, ["--version"]);
+    if (!("notFound" in result) && result.code === 0) return result;
+    fail(command, `${command} --version の実行に失敗した`, fix);
+    return undefined;
+  };
   if (offline !== undefined) {
     if (Number(offline.nodeVersion.split(".")[0]) >= 22) pass("Node.js");
     else fail("Node.js", "22 以上が必要", "Node.js 22 以上をインストールする");
-    const checkVersion = async (command: string, fix: string): Promise<RunResult | undefined> => {
-      const result = await runTool(deps.proc, command, ["--version"]);
-      if (!("notFound" in result) && result.code === 0) return result;
-      fail(command, `${command} --version の実行に失敗した`, fix);
-      return undefined;
-    };
     if (await checkVersion("git", "git をインストールして PATH に追加する")) pass("git");
     else gitMissing = true;
     if (form === "pc") {
       if (await checkVersion("gh", "GitHub CLI をインストールして PATH に追加する")) pass("gh");
       if (await checkVersion("claude", "Claude Code をインストールして PATH に追加する")) pass("claude");
-    } else {
-      const min = MIN_WRANGLER.join(".");
-      const fix = `npm view wrangler engines.node の要件を満たさなければ Node.js を更新し、npm install -g --engine-strict wrangler で wrangler ${min} 以上をインストールする。Node.js の切り替えで spin-slackbot が見つからない場合は、同じリビジョンを再インストールして診断を再実行する`;
-      const result = await checkVersion("wrangler", fix);
-      if (result !== undefined) {
-        const version = parseWranglerVersion(`${result.stdout}\n${result.stderr}`);
-        if (version !== undefined && supportedWranglerVersion(version)) pass("wrangler");
-        else fail("wrangler", `${min} 以上が必要`, fix);
-      }
+    }
+  }
+  // cloud deploy（起動の検査）は、設定を確かめた後に自分で wrangler の版とログインを確かめる（C5）。
+  if (form === "cloud" && !startupOnly) {
+    const min = MIN_WRANGLER.join(".");
+    const fix = `npm view wrangler engines.node の要件を満たさなければ Node.js を更新し、npm install -g --engine-strict wrangler で wrangler ${min} 以上をインストールする。Node.js の切り替えで spin-slackbot が見つからない場合は、同じリビジョンを再インストールして診断を再実行する`;
+    const result = await checkVersion("wrangler", fix);
+    if (result !== undefined) {
+      const version = parseWranglerVersion(`${result.stdout}\n${result.stderr}`);
+      if (version !== undefined && supportedWranglerVersion(version)) pass("wrangler");
+      else fail("wrangler", `${min} 以上が必要`, fix);
     }
   }
 

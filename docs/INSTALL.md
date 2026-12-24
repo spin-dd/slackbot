@@ -8,7 +8,7 @@ PC の形では手元の PC で Slack の依頼を受け付けます。PC を停
 
 PC の形は macOS・Linux のシェル、または Windows の PowerShell（Windows PowerShell 5.1 または PowerShell 7）で設定します。Windows 版 Node.js 22 以上・Git・GitHub CLI・Claude Code をインストールし、PowerShell で各コマンドを確認してください。PowerShell で npm のスクリプトを実行できない場合は `npm.cmd`、ボットの実行には `spin-slackbot.cmd` を使用します。
 
-クラウドの設定手順は macOS または Linux のシェルで実行します。Windows でクラウドを設定する場合は WSL の Linux 環境を使用します。
+クラウドの形は macOS・Linux のシェル、または Windows の PowerShell で設定します。Windows の PowerShell では v0.4.1 以降を使用します。v0.4.0 以前は Windows で Wrangler を起動できないため、WSL の Linux 環境で設定します。
 
 導入済みの場合は、[更新手順](../README.md#インストール済みのボットの更新)を参照します。
 
@@ -24,7 +24,7 @@ PC の形は macOS・Linux のシェル、または Windows の PowerShell（Win
 
    クラウドの形では、bot をインストールする前に `npm view wrangler engines.node` を実行して Wrangler の Node.js 要件を確認します。たとえば `>=22.19.0` と表示された場合は Node.js 22.19.0 以上が必要です。条件を満たさない場合は最新の LTS に更新し、その Node.js 環境で bot と Wrangler をインストールします。[Wrangler のシステム要件](https://developers.cloudflare.com/workers/wrangler/install-and-update/)
 
-2. Windows の PowerShell では、[公開リリース](https://github.com/spin-dd/slackbot/releases)に Windows 対応を記載したリリースが公開されたら、そのタグを選択します。新規導入・更新ともに、下のコマンドを PowerShell に貼り付け、選択したタグを入力します。
+2. Windows の PowerShell では、Windows 対応を記載した[公開リリース](https://github.com/spin-dd/slackbot/releases)のタグを選択します。クラウドの形では v0.4.1 以降を選択します。新規導入・更新ともに、下のコマンドを PowerShell に貼り付け、選択したタグを入力します。
 
    ```powershell
    $releaseTag = Read-Host '公開リリースのタグ'
@@ -123,6 +123,26 @@ Windows の PowerShell では、以下の手順の各段階で次のコマンド
 5. 利用者が起動を依頼したら `spin-slackbot start` を実行します。Slack に接続し、依頼を待機します。手動で停止するには Ctrl-C を押します。macOS でログイン時に起動する設定は、必要に応じて `spin-slackbot service install` で登録します。
 
 ## クラウドの形
+
+Windows の PowerShell では、以下の手順の各段階で次のコマンドを使用します。GitHub CLI のインストールは不要です。
+
+| 段階 | Windows のコマンド |
+| --- | --- |
+| Wrangler の Node.js 要件を確認 | `npm.cmd view wrangler engines.node` |
+| Wrangler をインストール | `npm.cmd install --global --engine-strict wrangler` |
+| Wrangler のバージョンを確認 | `wrangler.cmd --version` |
+| 設定ファイルを作成 | `spin-slackbot.cmd init --cloud` |
+| `.env` を編集 | `notepad.exe (Join-Path $HOME '.config\slackbot\cloud\.env')` |
+| `channels.yml` を編集 | `notepad.exe (Join-Path $HOME '.config\slackbot\cloud\channels.yml')` |
+| Cloudflare にログイン | `wrangler.cmd login` |
+| webhook の秘密を生成 | `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` |
+| 設定を確認 | `spin-slackbot.cmd check --cloud --offline` |
+| Slack と GitHub のトークンを確認 | `spin-slackbot.cmd check --cloud` |
+| Cloudflare のログインを確認 | `wrangler.cmd whoami --json` |
+| 受付を公開 | `spin-slackbot.cmd cloud deploy` |
+| GitHub Actions 用のトークンを発行 | `claude setup-token`（npm でインストールした場合は `claude.cmd setup-token`） |
+
+コマンドは 1 行ずつ実行し、表示された結果を確認してから次に進みます。
 
 1. bot をインストールした Node.js の環境で Wrangler をインストールして、クラウドの設定を初期化します。
 
