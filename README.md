@@ -264,7 +264,7 @@ GitHub Actions の代わりに claude.ai の Routines で作業を起動する�
 
 1. Routines 専用の非公開のリポジトリを作る。`.github/workflows/slackbot.yml` は置かない。
 2. リポジトリの [`cloud/routine/.claude`](cloud/routine/.claude) をコピーし、既定のブランチに push する。この hook は、参照用に設定した tool・承認された操作・依頼の課題へのコメントのほかを拒否する。
-3. `.claude/slackbot-routine.json` の `read` に、使用を許可する参照だけの tool の正式な名前を書く（例: `mcp__example__get`）。登録もできる tool を書かない。コメントの tool の名前と入力の欄が違う場合は `comment` を直す。
+3. `.claude/slackbot-routine.json` の `read` に、使用を許可する参照だけの tool の正式な名前を書く（例: `mcp__example__get`）。登録もできる tool を書かない。
 4. claude.ai の Routines で Routine を 2 つ作る。どちらも、リポジトリは 1 の 1 つだけを選ぶ（2 つ以上選ぶと hook が動かない）。
    - 参照用: 指示文に [`cloud/routine/reference.md`](cloud/routine/reference.md) を貼り付ける。
    - 書き込み用: 指示文に [`cloud/routine/write.md`](cloud/routine/write.md) を貼り付ける。

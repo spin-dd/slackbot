@@ -10,7 +10,7 @@ import { routineText, type RoutineRequest } from "../worker/src/routine.js";
 const TEMPLATE = fileURLToPath(new URL("../../cloud/routine/.claude", import.meta.url));
 const READ = "mcp__accounting__get";
 const WRITE = "mcp__accounting__post";
-const COMMENT = "mcp__github__add_issue_comment";
+const comment = (issue: number, body: string, repo = "owner/repo") => ({ command: `gh api repos/${repo}/issues/${issue}/comments -f body='${body}'`, description: "結果を投稿する" });
 const DEAL = { path: "/deals", body: { amount: 1100, partner: "A" } };
 const base = { marker: "[slackbot-request: C1-1.0-n]", repo: "Owner/Repo", issue: 7 };
 const writeRequest: RoutineRequest = { ...base, mode: "write", operations: [{ tool: WRITE, input: DEAL }] };
@@ -46,14 +46,25 @@ test("G6-20: 書き込み用のセッションは、承認された操作と too
   assert.equal(call(READ, {}), DENIED, "参照用の設定は適用しない");
   assert.equal(call(WRITE, { body: { partner: "A", amount: 1100 }, path: "/deals" }), ALLOWED);
   assert.equal(call(WRITE, DEAL), DENIED);
+  assert.equal(call("Bash", comment(7, "登録しました")), ALLOWED);
 });
 
 test("G6-21: 参照用のセッションは、設定した参照の tool と、その課題へのコメントだけを実行できる", (t) => {
   const call = session(t, readRequest);
   assert.equal(call(READ, { path: "/deals" }), ALLOWED);
   assert.equal(call("Read", { file_path: "README.md" }), ALLOWED);
-  assert.equal(call(COMMENT, { owner: "owner", repo: "repo", issue_number: 7, body: "結果" }), ALLOWED);
-  assert.equal(call(COMMENT, { owner: "owner", repo: "repo", issue_number: 8, body: "結果" }), DENIED);
+  assert.equal(call("Bash", comment(7, "結果\n\n```json\n[]\n```\n$(date) `id` \"a\" \\")), ALLOWED);
+  const rejected = [
+    comment(8, "結果"),
+    comment(7, "結果", "owner/other"),
+    comment(7, "結果' ; date; echo '"),
+    comment(7, "結果'$(date)'"),
+    { command: `${comment(7, "結果").command}\ndate` },
+    { command: `${comment(7, "結果").command} --hostname example.com` },
+    { command: `date; ${comment(7, "結果").command}` },
+    { command: "gh api repos/owner/repo/issues/7/comments -F body=@/etc/hosts" },
+  ];
+  for (const input of rejected) assert.equal(call("Bash", input), DENIED, input.command);
   for (const tool of [WRITE, "Bash", "Write", "Edit", "Agent"]) assert.equal(call(tool, DEAL), DENIED, tool);
 });
 
