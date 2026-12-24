@@ -1,6 +1,7 @@
 // Routine（claude.ai の定期タスク）を API で起動する（#276）。
 // 契約の正: https://platform.claude.com/docs/en/api/claude-code/routines-fire
 // API には冪等キーが無く、成功した要求ごとに別のセッションが起動する。
+import type { Operation } from "./approval.js";
 import type { Clock, HttpSend, StateStorage } from "./deps.js";
 import { errorText } from "./log.js";
 
@@ -19,13 +20,19 @@ export interface RoutineApi {
   fire(text: string): Promise<RoutineFireResult>;
 }
 
-export interface RoutineRequest {
+/** 参照用と書き込み用の Routine。 */
+export interface Routines {
+  reference: RoutineApi;
+  write: RoutineApi;
+}
+
+/** Routine に渡す依頼。cloud/routine/ の指示文と hook が、この形を読み込む。 */
+export type RoutineRequest = {
   /** 結果のコメントの印。推測できない値を含み、課題には書かない。 */
   marker: string;
   repo: string;
   issue: number;
-  request: string;
-}
+} & ({ mode: "reference"; request: string } | { mode: "write"; operations: readonly Operation[] });
 
 const FIRE_URL = /^https:\/\/api\.anthropic\.com\/v1\/claude_code\/routines\/trig_[A-Za-z0-9_-]+\/fire$/;
 const HEADER_TOKEN = /^[\x21-\x7e]+$/;
@@ -88,16 +95,15 @@ export class RoutineLauncher {
   private chain: Promise<unknown> = Promise.resolve();
 
   constructor(
-    private readonly api: RoutineApi,
     private readonly storage: StateStorage,
     private readonly clock: Clock,
   ) {}
 
-  async launch(requestKey: string, text: string): Promise<RoutineLaunchResult> {
+  async launch(api: RoutineApi, requestKey: string, text: string): Promise<RoutineLaunchResult> {
     if (text.length > ROUTINE_TEXT_LIMIT) return { kind: "too-long" };
     if (!(await this.reserve(requestKey))) return { kind: "already-requested" };
     for (const interval of [...BUSY_RETRY_INTERVALS_MS, undefined]) {
-      const result = await this.fireOnce(text);
+      const result = await this.fireOnce(api, text);
       if (result.kind !== "busy") return result;
       if (interval !== undefined) await this.clock.sleep(interval);
     }
@@ -115,10 +121,10 @@ export class RoutineLauncher {
     return run;
   }
 
-  private async fireOnce(text: string): Promise<RoutineFireResult> {
+  private async fireOnce(api: RoutineApi, text: string): Promise<RoutineFireResult> {
     const stop = new AbortController();
     const timedOut = this.clock.sleep(FIRE_TIMEOUT_MS, stop.signal).then((): RoutineFireResult => ({ kind: "unknown", reason: "応答が無い" }));
-    const fired = this.api.fire(text).catch((error: unknown): RoutineFireResult => ({ kind: "unknown", reason: errorText(error) }));
+    const fired = api.fire(text).catch((error: unknown): RoutineFireResult => ({ kind: "unknown", reason: errorText(error) }));
     try {
       return await Promise.race([fired, timedOut]);
     } finally {

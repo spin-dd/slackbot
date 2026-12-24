@@ -1,0 +1,60 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import { routineText, type RoutineRequest } from "../worker/src/routine.js";
+
+const TEMPLATE = fileURLToPath(new URL("../../cloud/routine/.claude", import.meta.url));
+const READ = "mcp__accounting__get";
+const WRITE = "mcp__accounting__post";
+const COMMENT = "mcp__github__add_issue_comment";
+const DEAL = { path: "/deals", body: { amount: 1100, partner: "A" } };
+const base = { marker: "[slackbot-request: C1-1.0-n]", repo: "Owner/Repo", issue: 7 };
+const writeRequest: RoutineRequest = { ...base, mode: "write", operations: [{ tool: WRITE, input: DEAL }] };
+const readRequest: RoutineRequest = { ...base, mode: "reference", request: "試算表を調べて" };
+
+function session(t: TestContext, request: RoutineRequest | undefined, remote = "true") {
+  const dir = mkdtempSync(join(tmpdir(), "routine-guard-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  cpSync(TEMPLATE, join(dir, ".claude"), { recursive: true });
+  const policyPath = join(dir, ".claude", "slackbot-routine.json");
+  const policy = JSON.parse(readFileSync(policyPath, "utf8")) as Record<string, unknown>;
+  writeFileSync(policyPath, JSON.stringify({ ...policy, read: [READ] }));
+  const transcript = join(dir, "transcript.jsonl");
+  const text = request === undefined ? "調べて" : `保存した指示\n<routine-fire-payload>\n${routineText(request)}\n</routine-fire-payload>`;
+  writeFileSync(transcript, `${JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text }] } })}\n`);
+  return (tool_name: string, tool_input: unknown): number | null =>
+    spawnSync(process.execPath, [join(dir, ".claude", "hooks", "slackbot-routine-guard.mjs")], {
+      input: JSON.stringify({ session_id: "session-1", transcript_path: transcript, tool_name, tool_input }),
+      env: { ...process.env, CLAUDE_CODE_REMOTE: remote, TMPDIR: dir },
+    }).status;
+}
+
+const ALLOWED = 0;
+const DENIED = 2;
+
+test("G6-20: 書き込み用のセッションは、承認された操作と tool も入力も同じ呼び出しだけを 1 回実行できる", (t) => {
+  const call = session(t, writeRequest);
+  assert.equal(call(WRITE, { ...DEAL, body: { ...DEAL.body, amount: 1101 } }), DENIED);
+  assert.equal(call(WRITE, { ...DEAL, company: 2 }), DENIED);
+  assert.equal(call("mcp__accounting__delete", DEAL), DENIED);
+  assert.equal(call(WRITE, { body: { partner: "A", amount: 1100 }, path: "/deals" }), ALLOWED);
+  assert.equal(call(WRITE, DEAL), DENIED);
+});
+
+test("G6-21: 参照用のセッションは、設定した参照の tool と、その課題へのコメントだけを実行できる", (t) => {
+  const call = session(t, readRequest);
+  assert.equal(call(READ, { path: "/deals" }), ALLOWED);
+  assert.equal(call("Read", { file_path: "README.md" }), ALLOWED);
+  assert.equal(call(COMMENT, { owner: "owner", repo: "repo", issue_number: 7, body: "結果" }), ALLOWED);
+  assert.equal(call(COMMENT, { owner: "owner", repo: "repo", issue_number: 8, body: "結果" }), DENIED);
+  for (const tool of [WRITE, "Bash", "Write", "Edit", "Agent"]) assert.equal(call(tool, DEAL), DENIED, tool);
+});
+
+test("G6-22: Slack の依頼を確認できないクラウドのセッションでは拒否し、手元のセッションには影響しない", (t) => {
+  assert.equal(session(t, undefined)(READ, {}), DENIED);
+  assert.equal(session(t, undefined, "")(WRITE, DEAL), ALLOWED);
+});

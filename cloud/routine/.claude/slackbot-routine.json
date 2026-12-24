@@ -1,0 +1,9 @@
+{
+  "read": [],
+  "comment": {
+    "tool": "mcp__github__add_issue_comment",
+    "owner": "owner",
+    "repo": "repo",
+    "issue": "issue_number"
+  }
+}

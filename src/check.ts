@@ -85,6 +85,8 @@ const HELP: Readonly<Record<string, string>> = {
   "GitHub のログイン": "説明: PC の形の bot は gh コマンドのログインで課題を立て・読む",
   "Claude Code のログイン": "説明: PC の形の bot は claude コマンドのログインで Claude Code に対応を頼む",
   "Claude Code のログインの種類": "説明: 実行の方法が cloud のチャンネル（claude --cloud）は、claude.ai のアカウントでログインしていないと動かない（API キーでは使えない）",
+  "Routines の設定": "説明: routine_owner（Routine を保存した本人のメンバー ID）を書いたチャンネルは、GitHub Actions の代わりに claude.ai の Routines で作業を起動する。.env の ROUTINE_ で始まる 4 つの欄に、参照用と書き込み用の Routine の起動の URL とトークンを書く",
+  "Routines のリポジトリ": "説明: コネクタから取得した内容が課題のコメントに残るため、Routines を使うチャンネルの作業のリポジトリは非公開に限る",
   "GitHub のトークン": "説明: クラウドの形の Worker が課題を立て・コメントするのに使う、作業のリポジトリの課題（Issues）を読み書きできる個人のアクセストークン（.env の GITHUB_TOKEN）",
 };
 
@@ -148,6 +150,8 @@ export interface ChannelEntry {
   repo: Field;
   mode: Field;
   workdir: Field;
+  /** 欄があって値が無ければ空の文字列。 */
+  routineOwner?: Field;
   claudeArgs?: ClaudeArguments;
 }
 
@@ -204,6 +208,7 @@ export function parseChannels(text: string): ChannelsParse {
       if (!isMap(n)) return { index: i + 1, wrongType: true, id: undefined, repo: undefined, mode: undefined, workdir: undefined };
       const f = (k: string) => scalarField(n.get(k, true));
       const entry: ChannelEntry = { index: i + 1, wrongType: false, id: f("id"), repo: f("repo"), mode: f("mode"), workdir: f("workdir") };
+      if (n.has("routine_owner")) entry.routineOwner = f("routine_owner") ?? "";
       const args = n.get("claude_args", true);
       if (args !== undefined && !(isScalar(args) && args.value === null)) {
         entry.claudeArgs = isSeq(args)
@@ -257,6 +262,10 @@ export function parseRemote(url: string): { host: string; path: string } | undef
 }
 
 // ---- 確かめる ----
+
+export const ROUTINE_URL_NAMES = ["ROUTINE_REFERENCE_URL", "ROUTINE_WRITE_URL"] as const;
+export const ROUTINE_TOKEN_NAMES = ["ROUTINE_REFERENCE_TOKEN", "ROUTINE_WRITE_TOKEN"] as const;
+const ROUTINE_FIRE_URL = /^https:\/\/api\.anthropic\.com\/v1\/claude_code\/routines\/trig_[A-Za-z0-9_-]+\/fire$/;
 
 const ENV_NAMES: Readonly<Record<CheckForm, { env: string; channels: string }>> = {
   pc: { env: ".env", channels: "channels.yml" },
@@ -437,7 +446,7 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
         else {
           for (const c of channels.channels) {
             if (c.wrongType) readErrors.push(`${where(names.channels)} の ${c.index} 番目のチャンネルが「名前: 値」の対応表でない`);
-            for (const [k, v] of [["id", c.id], ["repo", c.repo], ["mode", c.mode], ["workdir", c.workdir]] as const) {
+            for (const [k, v] of [["id", c.id], ["repo", c.repo], ["mode", c.mode], ["workdir", c.workdir], ["routine_owner", c.routineOwner]] as const) {
               if (isWrong(v)) readErrors.push(`${where(names.channels)} の ${c.index} 番目のチャンネルの ${k} が 1 つの値でない`);
             }
             if (c.claudeArgs !== undefined) {
@@ -583,6 +592,26 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
         fail("実行の方法と作業フォルダ", `${written.map(label).join("・")} に mode か workdir が書いてある`, "クラウドの形の channels.yml から mode と workdir を消す");
       } else if (chList.length > 0) pass("実行の方法と作業フォルダ");
     }
+  }
+
+  const routineChannels = (chList ?? []).filter((c) => c.routineOwner !== undefined && !isWrong(c.routineOwner));
+  if (chList !== undefined && env !== undefined && routineChannels.length > 0) {
+    const allowed = Array.isArray(channels?.allowedUsers) ? channels.allowedUsers.map((u) => (typeof u === "string" ? lower(trimSpace(u)) : "")) : [];
+    const repoOf = (c: ChannelEntry): string => (typeof c.repo === "string" ? lower(trimSpace(c.repo)) : "");
+    const errs: string[] = [];
+    if (form === "pc") errs.push("routine_owner はクラウドの形だけで使える");
+    for (const c of routineChannels) {
+      const owner = typeof c.routineOwner === "string" ? lower(trimSpace(c.routineOwner)) : "";
+      if (owner === "" || !allowed.includes(owner)) errs.push(`${label(c)} の routine_owner が空か、allowed_users に無い`);
+    }
+    const repo = repoOf(routineChannels[0]!);
+    if (routineChannels.some((c) => repoOf(c) !== repo)) errs.push("Routines を使うチャンネルの作業のリポジトリが 2 つ以上ある");
+    if (chList.some((c) => c.routineOwner === undefined && repoOf(c) === repo)) errs.push("Routines と GitHub Actions のチャンネルが、同じ作業のリポジトリを使っている");
+    for (const name of ROUTINE_URL_NAMES) if (!ROUTINE_FIRE_URL.test(envValue(name) ?? "")) errs.push(`${names.env} の ${name} が Routine の起動の URL でない`);
+    for (const name of ROUTINE_TOKEN_NAMES) if (!/^[\x21-\x7e]+$/.test(envValue(name) ?? "")) errs.push(`${names.env} の ${name} が無いか空か、空白か全角の文字を含む`);
+    if (envValue(ROUTINE_URL_NAMES[0]) !== undefined && envValue(ROUTINE_URL_NAMES[0]) === envValue(ROUTINE_URL_NAMES[1])) errs.push("参照用と書き込み用に同じ Routine を設定している");
+    if (errs.length > 0) fail("Routines の設定", errs.join("。"), "README の「Routines で起動する」のとおりに、routine_owner と 4 つの欄を書く");
+    else pass("Routines の設定");
   }
 
   // 4. 作業フォルダ・同じ作業フォルダ（PC）
@@ -786,10 +815,31 @@ export async function runCheck(form: CheckForm, checkDeps: CheckDeps, options: C
       if (errs.length > 0) fail("GitHub のトークン", errs.join("。"), "作業のリポジトリの Issues を読み書きできる（Read and write）個人のアクセストークンを作り直して GITHUB_TOKEN に書く");
       else if (unreached.length > 0) unreachable("GitHub のトークン", `GitHub に届かず確かめられなかった: ${unreached.join("、")}`, recheck);
       else pass("GitHub のトークン");
+      const routineRepo = routineChannels.map((c) => str(c.repo)).find((r) => r !== undefined && validRepo(r));
+      if (routineRepo !== undefined) {
+        const visibility = await repoVisibility(deps.http, token, routineRepo);
+        if (visibility === "private") pass("Routines のリポジトリ");
+        else if (visibility === "public") fail("Routines のリポジトリ", `${routineRepo} が公開されている`, "非公開のリポジトリを作り、repo に書く");
+        else unreachable("Routines のリポジトリ", `${routineRepo} が非公開か確かめられなかった`, recheck);
+      }
     }
   }
 
   return { lines, ok: lines.every((l) => l.status === "通った") };
+}
+
+async function repoVisibility(http: HttpClient, token: string, repo: string): Promise<"private" | "public" | "unknown"> {
+  try {
+    const res = await http.request({
+      method: "GET",
+      url: `https://api.github.com/repos/${repo}`,
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "slackbot-check" },
+    });
+    const isPrivate = res.status === 200 ? (JSON.parse(res.body) as { private?: unknown }).private : undefined;
+    return isPrivate === true ? "private" : isPrivate === false ? "public" : "unknown";
+  } catch {
+    return "unknown";
+  }
 }
 
 type GithubCheck = "ok" | { kind: "unreachable"; why: string } | { kind: "denied"; what: string };
