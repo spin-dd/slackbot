@@ -1,6 +1,7 @@
 // 受付の本物の口。Worker の入口だけが呼ぶ。テストでは作れない（SLACKBOT_NO_REAL=1 のとき作ると投げる。PC の形の src/real.ts と同じ決まり）。
 import { createGitHubApi, createSlackApi, type Clock, type HttpSend, type StateStorage, type WorkerDeps } from "./deps.js";
-import { readSecrets } from "./env.js";
+import { readRoutineEnv, readSecrets } from "./env.js";
+import { createRoutineApi } from "./routine.js";
 import { createGitHubSignatureVerifier, createSlackSignatureVerifier } from "./signature.js";
 
 /** この環境変数が "1" のとき、本物の口を作らない。npm test が付ける。 */
@@ -63,6 +64,7 @@ export function createRealWorkerDeps(input: RealWorkerInput, guard: GuardEnv = p
   assertRealAllowed(guard, "口");
   const secrets = readSecrets(input.env);
   const send = createRealHttpSend(guard);
+  const routine = readRoutineEnv(input.env);
   return {
     clock: createRealClock(guard),
     slack: createSlackApi(send, secrets.SLACK_BOT_TOKEN),
@@ -70,5 +72,13 @@ export function createRealWorkerDeps(input: RealWorkerInput, guard: GuardEnv = p
     verifySlack: createSlackSignatureVerifier(secrets.SLACK_SIGNING_SECRET),
     verifyGitHub: createGitHubSignatureVerifier(secrets.GITHUB_WEBHOOK_SECRET),
     storage: input.storage,
+    ...(routine === undefined
+      ? {}
+      : {
+          routines: {
+            reference: createRoutineApi(send, { url: routine.ROUTINE_REFERENCE_URL, token: routine.ROUTINE_REFERENCE_TOKEN }),
+            write: createRoutineApi(send, { url: routine.ROUTINE_WRITE_URL, token: routine.ROUTINE_WRITE_TOKEN }),
+          },
+        }),
   };
 }

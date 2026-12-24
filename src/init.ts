@@ -48,6 +48,11 @@ SLACK_SIGNING_SECRET=
 GITHUB_TOKEN=
 # GitHub の webhook の鍵: 作業のリポジトリの webhook に登録する Secret と同じ値
 GITHUB_WEBHOOK_SECRET=
+# Routines で起動するチャンネルがあるときだけ書く: 参照用と書き込み用の Routine の、起動の URL とトークン
+ROUTINE_REFERENCE_URL=
+ROUTINE_REFERENCE_TOKEN=
+ROUTINE_WRITE_URL=
+ROUTINE_WRITE_TOKEN=
 `,
     channels: `# 許可リスト: 依頼できる人の Slack のメンバー ID の並び（例: [U0123456789]）。全チャンネルで共通で、載っていない人の依頼には反応しない。["*"] は正式メンバーの全員（auth: api_key などの条件がある。README の「API 接続モード」）
 allowed_users:
@@ -61,6 +66,8 @@ channels:
   - id:
     # 作業のリポジトリ: チャンネルに対応する GitHub のリポジトリを owner/name の形で書く（例: octo-org/octo-repo）
     repo:
+    # Routines で起動するなら、次の行の # を消して、登録案を承認できる人のメンバー ID の並びを書く（書かなければ GitHub Actions で起動する）
+    # routine_approvers: [U0123456789]
 `,
   },
 };

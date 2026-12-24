@@ -6,7 +6,7 @@
 //   秘密を wrangler secret put で別に載せない——途中で失敗すると、新しい秘密と古いコードが混ざる（cli.md C5「エラー」）。
 // - 秘密は OS の一時のフォルダに権限 0600 の JSON で書き、wrangler に渡したら成否に依らず消す。コマンドの引数・wrangler の設定・出力に秘密の値を書かない（原則 P-1）。
 // - wrangler は依存に入れず、利用者の PATH の wrangler を使う（仕様が「wrangler が無い」を誤りに挙げる）。
-import { formatLine, parseChannels, parseEnv, runCheck, trimSpace, type CheckDeps, type CheckLine } from "./check.js";
+import { formatLine, parseChannels, parseEnv, ROUTINE_TOKEN_NAMES, ROUTINE_URL_NAMES, runCheck, trimSpace, type CheckDeps, type CheckLine } from "./check.js";
 import { EXIT_FAILURE, type CliIo } from "./cli.js";
 import type { ProcessRunner, RunResult } from "./deps.js";
 import { redact } from "./redact.js";
@@ -15,6 +15,9 @@ import { MIN_WRANGLER, parseWranglerVersion, supportedWranglerVersion } from "./
 
 /** 受付が env から読む秘密の名前（worker/src/env.ts の SECRET_NAMES と同じ。test/cloud-deploy.test.ts が一致を見る）。 */
 export const DEPLOY_SECRET_NAMES = ["SLACK_BOT_TOKEN", "SLACK_SIGNING_SECRET", "GITHUB_TOKEN", "GITHUB_WEBHOOK_SECRET"] as const;
+
+/** Routines を使うチャンネルがあるときだけ載せる欄の名前（worker/src/env.ts の ROUTINE_ENV_NAMES と同じ）。 */
+export const DEPLOY_ROUTINE_NAMES = [...ROUTINE_URL_NAMES, ...ROUTINE_TOKEN_NAMES] as const;
 
 /** 受付が読むチャンネルの設定と許可リストの、平文の変数の名前（#103 G1 と合わせた）。 */
 export const SETTINGS_VAR = "SLACKBOT_SETTINGS";
@@ -73,7 +76,13 @@ const WORKER_URL_ALL = /https:\/\/[A-Za-z0-9.-]+\.workers\.dev\b/g;
 export interface DeployedSettings {
   allowed_users: string[];
   denied_users?: string[];
-  channels: { id: string; repo: string }[];
+  channels: DeployedChannel[];
+}
+
+interface DeployedChannel {
+  id: string;
+  repo: string;
+  routine_approvers?: string[];
 }
 
 /** 起動の検査を通った channels.yml から、受付に載せる設定を作る。値の前後の空白は除く。 */
@@ -84,10 +93,12 @@ export function settingsFromChannels(text: string): DeployedSettings | undefined
   if (!Array.isArray(allowedUsers) || !Array.isArray(deniedUsers) || !Array.isArray(channels)) return undefined;
   if (![...allowedUsers, ...deniedUsers].every((u) => typeof u === "string")) return undefined;
   const ids = (list: readonly unknown[]) => list.map((u) => trimSpace(String(u)));
-  const list: { id: string; repo: string }[] = [];
+  const list: DeployedChannel[] = [];
   for (const c of channels) {
     if (c.wrongType || typeof c.id !== "string" || typeof c.repo !== "string") return undefined;
-    list.push({ id: trimSpace(c.id), repo: trimSpace(c.repo) });
+    const approvers = c.routineApprovers;
+    if (approvers !== undefined && !(Array.isArray(approvers) && approvers.every((a) => typeof a === "string"))) return undefined;
+    list.push({ id: trimSpace(c.id), repo: trimSpace(c.repo), ...(approvers === undefined ? {} : { routine_approvers: approvers.map(trimSpace) }) });
   }
   return { allowed_users: ids(allowedUsers), ...(deniedUsers.length > 0 ? { denied_users: ids(deniedUsers) } : {}), channels: list };
 }
@@ -144,7 +155,7 @@ export async function runCloudDeploy(io: CliIo, deps: CloudDeployDeps): Promise<
 async function deployOnce(io: CliIo, deps: CloudDeployDeps, stoppedBy: () => string | undefined, stopSignal: AbortSignal): Promise<number> {
   const secretsOf = (envText: string): string[] => {
     const env = parseEnv(envText);
-    return DEPLOY_SECRET_NAMES.map((n) => env.values.get(n) ?? "").filter((v) => v !== "");
+    return [...DEPLOY_SECRET_NAMES, ...DEPLOY_ROUTINE_NAMES].map((n) => env.values.get(n) ?? "").filter((v) => v !== "");
   };
   let secretValues: string[] = [];
   const err = (text: string) => io.stderr(redact(text, secretValues));
@@ -186,6 +197,7 @@ async function deployOnce(io: CliIo, deps: CloudDeployDeps, stoppedBy: () => str
   const secrets: Record<string, string> = {};
   for (const name of DEPLOY_SECRET_NAMES) secrets[name] = env.values.get(name) ?? "";
   const settings = settingsFromChannels(channelsText);
+  if (settings?.channels.some((c) => c.routine_approvers !== undefined)) for (const name of DEPLOY_ROUTINE_NAMES) secrets[name] = env.values.get(name) ?? "";
   if (settings === undefined || Object.values(secrets).some((v) => v === "")) {
     err("設定のファイルが起動の検査の後に変わったので、受付に何も載せずに止まった。spin-slackbot check --cloud で確かめてから、もう一度走らせる。\n");
     return EXIT_FAILURE;
