@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -16,20 +16,22 @@ const base = { marker: "[slackbot-request: C1-1.0-n]", repo: "Owner/Repo", issue
 const writeRequest: RoutineRequest = { ...base, mode: "write", operations: [{ tool: WRITE, input: DEAL }] };
 const readRequest: RoutineRequest = { ...base, mode: "reference", request: "試算表を調べて" };
 
-function session(t: TestContext, request: RoutineRequest | undefined, remote = "true") {
+function session(t: TestContext, request: RoutineRequest | undefined, remote = "true", damage: (dir: string) => void = () => undefined) {
   const dir = mkdtempSync(join(tmpdir(), "routine-guard-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   cpSync(TEMPLATE, join(dir, ".claude"), { recursive: true });
   const policyPath = join(dir, ".claude", "slackbot-routine.json");
   const policy = JSON.parse(readFileSync(policyPath, "utf8")) as Record<string, unknown>;
   writeFileSync(policyPath, JSON.stringify({ ...policy, read: [READ] }));
+  mkdirSync(join(dir, "tmp"));
   const transcript = join(dir, "transcript.jsonl");
   const text = request === undefined ? "調べて" : `保存した指示\n<routine-fire-payload>\n${routineText(request)}\n</routine-fire-payload>`;
   writeFileSync(transcript, `${JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text }] } })}\n`);
+  damage(dir);
   return (tool_name: string, tool_input: unknown): number | null =>
     spawnSync(process.execPath, [join(dir, ".claude", "hooks", "slackbot-routine-guard.mjs")], {
       input: JSON.stringify({ session_id: "session-1", transcript_path: transcript, tool_name, tool_input }),
-      env: { ...process.env, CLAUDE_CODE_REMOTE: remote, TMPDIR: dir },
+      env: { ...process.env, CLAUDE_CODE_REMOTE: remote, TMPDIR: join(dir, "tmp") },
     }).status;
 }
 
@@ -57,4 +59,12 @@ test("G6-21: 参照用のセッションは、設定した参照の tool と、�
 test("G6-22: Slack の依頼を確認できないクラウドのセッションでは拒否し、手元のセッションには影響しない", (t) => {
   assert.equal(session(t, undefined)(READ, {}), DENIED);
   assert.equal(session(t, undefined, "")(WRITE, DEAL), ALLOWED);
+});
+
+test("G6-23: 設定・セッションの記録・実行済みの記録を扱えないときは、hook 自身が拒否する", (t) => {
+  const policy = (text: string) => (dir: string) => writeFileSync(join(dir, ".claude", "slackbot-routine.json"), text);
+  assert.equal(session(t, readRequest, "true", policy("{"))(READ, {}), DENIED);
+  assert.equal(session(t, readRequest, "true", policy(JSON.stringify({ read: READ })))(READ, {}), DENIED);
+  assert.equal(session(t, readRequest, "true", (dir) => rmSync(join(dir, "transcript.jsonl")))(READ, {}), DENIED);
+  assert.equal(session(t, writeRequest, "true", (dir) => rmSync(join(dir, "tmp"), { recursive: true }))(WRITE, DEAL), DENIED);
 });

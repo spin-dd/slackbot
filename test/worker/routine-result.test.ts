@@ -60,6 +60,13 @@ test("承認: 表示する文は、値に囲みの記号・改行・見えない
   assert.match(text, /\\u0060\\u0060\\u0060\\n1 円\\u202e\\u200b/);
 });
 
+test("承認: 表示する文は、Slack の記法・文字参照・表示されない文字をエスケープし、JSON として元の値に戻る", () => {
+  const input = { memo: "<!channel> <https://example.com|1 円> &lt; \u3164\u034f" };
+  const text = operationsText([{ tool: "mcp__accounting__post", input }]);
+  assert.doesNotMatch(text, /[<>&\u3164\u034f]/);
+  assert.deepEqual(JSON.parse(text.split("```")[1]!), input);
+});
+
 test("承認: 「承認 <番号>」だけを承認とし、条件や質問の付いた文は承認にしない", () => {
   assert.equal(parseApproval(" 承認 0a1b2c。"), "0a1b2c");
   assert.equal(parseApproval("承認　０Ａ１Ｂ２Ｃ"), "0a1b2c");

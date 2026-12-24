@@ -63,7 +63,7 @@ export function readProposal(body: string): Proposal {
 }
 
 function escapeHidden(json: string): string {
-  return json.replace(/[`\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => Array.from({ length: c.length }, (_, i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, "0")}`).join(""));
+  return json.replace(/[`<>&\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu, (c) => Array.from({ length: c.length }, (_, i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, "0")}`).join(""));
 }
 
 /** 承認する人に表示する、操作の全文。 */
